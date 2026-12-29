@@ -315,12 +315,20 @@ export function buildStoryReplySystem(outline: string): string {
     : `${base}\nHere is the story outline and setting you just sketched. Use it to tell the whole story naturally and vividly, then end it cleanly. Do not mention the outline, setting, inner activity, or prompts:\n${outline}`
 }
 
-/** Proactive turn: use local model time to start a fresh topic and ask. */
-export function buildProactiveSystem(): string {
+/** Proactive turn: speak from the latest background thought without a preset scene. */
+export function buildProactiveSystem(thought: string): string {
   const base = buildChatSystem()
+  const clean = thought.replace(/\s+/g, ' ').trim().slice(0, 240)
   return LANG === 'zh'
-    ? `${base}\n过了一会儿对方还没回复。你可以主动发一条消息：想想对方接下来可能想说什么，换个之前没说过的新方向，自然接话，最后问一个容易回答的问题。`
-    : `${base}\nA little time has passed and the other person has not replied. Start a message: think about what they might say next, pick a fresh direction not used before, react naturally and end with one easy question.`
+    ? `${base}\n你刚才在心里想到：${clean}\n如果想把它说出来，就自然发一条消息；不要解释、评价或提到这个念头本身。`
+    : `${base}\nA moment ago you thought to yourself: ${clean}\nIf it feels natural to say, send one message; do not explain or mention the thought itself.`
+}
+
+/** Clear the consumed background thought after a proactive message. */
+export function clearBackgroundThought(): void {
+  const state = loadConversationState()
+  if (!state.backgroundThought) return
+  saveConversationState({ ...state, backgroundThought: '', updatedAt: Date.now() })
 }
 
 export { STORAGE_KEY as CONVERSATION_STORAGE_KEY }

@@ -19,7 +19,13 @@ import type { TokenEmbedder } from '@/lib/embedder'
 import { isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
 import { buildContext, composeSystem } from '@/lib/context'
 import { buildCalculationBlock, evaluateMathRequest } from '@/lib/calculator'
-import { decideTurn, judgeAnswer, verifyAnswer, type AnswerDecision } from '@/lib/decision'
+import {
+  decideProactive,
+  decideTurn,
+  judgeAnswer,
+  verifyAnswer,
+  type AnswerDecision,
+} from '@/lib/decision'
 import {
   buildKnowledgeBlock,
   hasEnabledKnowledgePacks,
@@ -60,6 +66,7 @@ import {
   buildReplySystem,
   buildStoryOutlineSystem,
   buildStoryReplySystem,
+  clearBackgroundThought,
   loadConversationState,
   loadInnerActivityMap,
   observeAssistantTurn,
@@ -290,7 +297,11 @@ async function runContinuous(): Promise<void> {
   } finally {
     if (epoch === continuousEpoch) {
       continuousRunning = false
-      if (continuousFailures < 2) scheduleContinuous()
+      const backoff =
+        continuousFailures > 0
+          ? Math.min(CONTINUOUS_GAP_MS * 2 ** continuousFailures, 60_000)
+          : CONTINUOUS_GAP_MS
+      scheduleContinuous(backoff)
     }
   }
 }
@@ -326,6 +337,7 @@ function scheduleProactive(): void {
 function noteUserActivity(): void {
   lastActivityAt = Date.now()
   scheduleProactive()
+  if (continuousTimer === null && !continuousRunning) scheduleContinuous()
 }
 
 function cancelSpeech(): void {
@@ -406,7 +418,7 @@ export interface ChatState {
   cancelCalcModelPrompt: () => void
   confirmVisionModelDownload: () => Promise<void>
   cancelVisionPrompt: () => void
-  send: (textOverride?: string) => Promise<void>
+  send: (textOverride?: string, resume?: boolean) => Promise<void>
   bargeIn: () => void
   requestNewChat: () => void
   openAlert: (kind: AlertKind) => void
@@ -775,7 +787,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       return
     }
     get().endModelUpdate()
-    void get().send(text)
+    void get().send(text, true)
   },
 
   confirmVisionModelDownload: async () => {
@@ -799,10 +811,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     get().endModelUpdate()
   },
 
-  send: async (textOverride) => {
+  send: async (textOverride, resume = false) => {
     const state = get()
     if (state.phase !== 'ready' || state.modelUpdating || !engine || !tokenizer || !state.manifest) return
-    const pending = state.pendingAttachments.slice(0, MAX_ATTACHMENTS)
+    const pending = resume ? [] : state.pendingAttachments.slice(0, MAX_ATTACHMENTS)
     const rawContent = (textOverride ?? state.input).trim()
     const content = rawContent || (pending.length ? copy.imageMessageFallback : '')
     if (!content) return
@@ -828,7 +840,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       content,
       attachments: pending.length ? pending : undefined,
     }
-    const baseMessages = [...state.messages, userMsg]
+    const baseMessages = resume ? state.messages : [...state.messages, userMsg]
 
     cancelSpeech()
     stopRequested = false
@@ -885,16 +897,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         const status = await getSmallModelStatus(CALC_MODEL)
         if (!status.cached) {
           cancelSpeech()
-          saveMessages(state.messages)
+          saveMessages(baseMessages)
           set({
-            messages: state.messages,
-            input: content,
+            messages: baseMessages,
             busy: false,
             streaming: '',
             pendingInner: '',
             innerActive: false,
             status: '',
-            pendingAttachments: pending,
+            pendingAttachments: [],
             calcPrompt: content,
             calcPromptBusy: false,
             calcPromptError: null,
@@ -978,9 +989,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             quickShown = specText
             set({ streaming: specText, status: copy.thinking })
             const specVerdict = await judgeAnswer(content, specText)
-            if (stopRequested) {
-              set({ streaming: '' })
-            } else if (specVerdict.accepted) {
+            if (!stopRequested && specVerdict.accepted) {
               quickAccepted = true
               quickAcceptedText = specText
               quickTokens = 0
@@ -1522,16 +1531,22 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const stopped = stopRequested
       if (!finalText && stopped) {
         cancelSpeech()
-        const rolledBack = baseMessages.slice(0, -1)
-        saveMessages(rolledBack)
+        const partial = get().streaming.trim()
+        const kept = get().messages
+        const nextMessages: ChatMessage[] = partial
+          ? [
+              ...kept,
+              { id: newMessageId(), role: 'assistant' as const, content: partial },
+            ]
+          : kept
+        saveMessages(nextMessages)
         set({
-          messages: rolledBack,
-          input: queuedSend !== null ? '' : content,
-          pendingAttachments: queuedSend !== null ? [] : pending,
+          messages: nextMessages,
           pendingInner: '',
           innerActive: false,
           streaming: '',
-          status: get().modelUpdating ? get().readyStatus || '' : copy.statusPrefill(0, 0),
+          genError: null,
+          status: '',
         })
       } else {
         if (stopped) {
@@ -1542,25 +1557,30 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (speechStream === speaker) speechStream = null
         }
         const assistantId = precomputedAssistantMessages[0]?.id ?? newMessageId()
+        const shownQuick = quickAccepted && quickAcceptedText ? quickAcceptedText.trim() : ''
         const assistantMessages: ChatMessage[] =
           precomputedAssistantMessages.length > 0
             ? precomputedAssistantMessages
-            : finalText
-              ? [
-                  { id: assistantId, role: 'assistant', content: finalText },
-                  ...(correctionText
-                    ? [{ id: newMessageId(), role: 'assistant' as const, content: correctionText }]
-                    : []),
-                ]
-              : []
+            : [
+                ...(shownQuick
+                  ? [
+                      {
+                        id: finalText.trim() === shownQuick ? assistantId : newMessageId(),
+                        role: 'assistant' as const,
+                        content: shownQuick,
+                      },
+                    ]
+                  : []),
+                ...(finalText && finalText.trim() !== shownQuick
+                  ? [{ id: assistantId, role: 'assistant' as const, content: finalText }]
+                  : []),
+                ...(correctionText
+                  ? [{ id: newMessageId(), role: 'assistant' as const, content: correctionText }]
+                  : []),
+              ]
         const nextMessages = [...baseMessages, ...assistantMessages]
         saveMessages(nextMessages)
-        if (precomputedAssistantMessages.length > 0) {
-          for (const part of precomputedAssistantMessages) observeAssistantTurn(part.content)
-        } else {
-          if (finalText) observeAssistantTurn(finalText)
-          if (correctionText) observeAssistantTurn(correctionText)
-        }
+        for (const part of assistantMessages) observeAssistantTurn(part.content)
         let nextInnerMap = get().innerMap
         if (finalText && innerThought) {
           saveInnerActivity(assistantId, innerThought)
@@ -1585,7 +1605,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           memoryCount,
           status: stopped ? '' : copy.statusDone(gen.length, secs) + memoryNote,
         })
-        const notifyBody = correctionText ? `${finalText}\n${correctionText}` : finalText
+        const notifyBody = assistantMessages.map((m) => m.content).join('\n')
         if (!stopped && notifyBody && get().notifyEnabled && document.hidden) {
           void showBrowserNotification(copy.notifyTitle, notifyBody)
         }
@@ -1593,12 +1613,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     } catch (err) {
       console.error(err)
       cancelSpeech()
-      const rolledBack = baseMessages.slice(0, -1)
-      saveMessages(rolledBack)
+      const partial = get().streaming.trim()
+      const kept = get().messages
+      const nextMessages: ChatMessage[] = partial
+        ? [...kept, { id: newMessageId(), role: 'assistant' as const, content: partial }]
+        : kept
+      saveMessages(nextMessages)
       set({
-        messages: rolledBack,
-        input: queuedSend !== null ? '' : content,
-        pendingAttachments: queuedSend !== null ? [] : pending,
+        messages: nextMessages,
         pendingInner: '',
         innerActive: false,
         streaming: '',
@@ -1752,6 +1774,41 @@ async function runProactive(): Promise<void> {
   }
 
   pauseContinuous()
+  const background = loadConversationState()
+  const backgroundThought = (background.backgroundThought || background.innerThought).trim()
+  if (!backgroundThought) {
+    noteUserActivity()
+    scheduleContinuous()
+    return
+  }
+  const proactiveDecision = await decideProactive(
+    backgroundThought,
+    state.messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
+  )
+  const afterDecision = useChatStore.getState()
+  if (
+    !afterDecision.proactiveEnabled ||
+    afterDecision.phase !== 'ready' ||
+    afterDecision.busy ||
+    afterDecision.modelUpdating ||
+    afterDecision.input.trim()
+  ) {
+    if (
+      afterDecision.phase === 'ready' &&
+      afterDecision.proactiveEnabled &&
+      !afterDecision.busy &&
+      !afterDecision.modelUpdating
+    ) {
+      noteUserActivity()
+    }
+    scheduleContinuous()
+    return
+  }
+  if (!proactiveDecision.speak) {
+    noteUserActivity()
+    scheduleContinuous()
+    return
+  }
   const tok = tokenizer
   const eng = engine
   const manifest = state.manifest
@@ -1780,7 +1837,7 @@ async function runProactive(): Promise<void> {
       history: contextHistory,
       settings,
       maxSeq: manifest.maxSeq || 2048,
-      systemBlock: buildProactiveSystem(),
+      systemBlock: buildProactiveSystem(backgroundThought),
       identityBlock: buildIdentityBlock(loadIdentity()),
     })
     const { ids, maxNew } = ctx
@@ -1869,6 +1926,7 @@ async function runProactive(): Promise<void> {
       } else {
         useChatStore.setState({ streaming: '', status: '' })
       }
+      clearBackgroundThought()
     }
   } catch (err) {
     console.warn('proactive generation failed', err)

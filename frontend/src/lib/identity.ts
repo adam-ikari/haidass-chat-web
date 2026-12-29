@@ -25,6 +25,8 @@ export function loadIdentity(): IdentitySettings {
   }
 }
 
+const IDENTITY_EVENT = 'hd-identity-changed'
+
 export function saveIdentity(settings: IdentitySettings): IdentitySettings {
   const next = {
     ai: clean(settings.ai, MAX_AI_CHARS),
@@ -38,7 +40,18 @@ export function saveIdentity(settings: IdentitySettings): IdentitySettings {
   } catch {
     // storage disabled
   }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(IDENTITY_EVENT))
   return next
+}
+
+export function onIdentityChange(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  window.addEventListener(IDENTITY_EVENT, listener)
+  window.addEventListener('storage', listener)
+  return () => {
+    window.removeEventListener(IDENTITY_EVENT, listener)
+    window.removeEventListener('storage', listener)
+  }
 }
 
 /** Build the hidden instruction turn that gives the assistant an identity. */

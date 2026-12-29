@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { AlertCircle, Brain, Sparkles } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { LANG } from '@/lib/config'
 import { isEmojiOnly } from '@/lib/expression'
+import { loadIdentity, onIdentityChange } from '@/lib/identity'
 import { COPY } from '@/lib/i18n'
 import type { ChatMessage, ChatMessageAttachment } from '@/lib/inference'
 import { loadAttachmentBlob } from '@/lib/attachments'
@@ -53,9 +53,11 @@ function StoredAttachmentImage({ attachment }: { attachment: ChatMessageAttachme
 function MessageBubble({
   message,
   pending = false,
+  assistantName,
 }: {
   message: ChatMessage
   pending?: boolean
+  assistantName?: string
 }) {
   const isUser = message.role === 'user'
   const attachments = message.attachments ?? []
@@ -64,7 +66,9 @@ function MessageBubble({
   const sticker = !isUser && !pending && isEmojiOnly(message.content)
   return (
     <div className={cn('flex flex-col gap-1', isUser ? 'items-end' : 'items-start')}>
-      <span className="px-1 text-xs text-muted-foreground">{isUser ? copy.you : copy.assistant}</span>
+      <span className="px-1 text-xs text-muted-foreground">
+        {isUser ? copy.you : assistantName || copy.assistant}
+      </span>
       <div
         className={cn(
           'max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]',
@@ -138,7 +142,7 @@ function InnerActivityBubble({
   )
 }
 
-export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
+export function ChatArea() {
   const messages = useChatStore((s) => s.messages)
   const innerMap = useChatStore((s) => s.innerMap)
   const pendingInner = useChatStore((s) => s.pendingInner)
@@ -147,8 +151,10 @@ export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
   const streaming = useChatStore((s) => s.streaming)
   const busy = useChatStore((s) => s.busy)
   const genError = useChatStore((s) => s.genError)
-  const examples = useChatStore((s) => s.manifest?.examples ?? [])
+  const [assistantName, setAssistantName] = useState(() => loadIdentity().ai)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => onIdentityChange(() => setAssistantName(loadIdentity().ai)), [])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -179,20 +185,6 @@ export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
                 {copy.welcomeBody}
               </p>
             </div>
-            <div className="flex flex-col gap-2">
-              {examples.map((prompt) => (
-                <Button
-                  key={prompt}
-                  type="button"
-                  variant="outline"
-                  className="h-auto min-h-11 w-full justify-start whitespace-normal px-3 py-2.5 text-left text-sm leading-snug font-normal"
-                  onClick={() => onExample(prompt)}
-                >
-                  {prompt}
-                </Button>
-              ))}
-            </div>
-            <p className="text-xs text-muted-foreground">{copy.exampleHint}</p>
           </section>
         ) : null}
 
@@ -201,7 +193,7 @@ export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
             {debugShowInner && m.role === 'assistant' && innerMap[m.id] ? (
               <InnerActivityBubble content={innerMap[m.id]} />
             ) : null}
-            <MessageBubble message={m} />
+            <MessageBubble message={m} assistantName={assistantName} />
           </Fragment>
         ))}
 
@@ -213,6 +205,7 @@ export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
           <MessageBubble
             message={{ id: 'streaming', role: 'assistant', content: streaming }}
             pending
+            assistantName={assistantName}
           />
         ) : null}
 

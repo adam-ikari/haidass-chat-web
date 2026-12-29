@@ -119,6 +119,36 @@ export const DECISION_PROTOTYPE_TEXTS: Record<string, Record<string, string[]>> 
       "do not look at the picture"
     ]
   },
+  "proactive": {
+    "speak": [
+      "这个念头让我想主动发条消息，和对方聊一聊",
+      "现在很适合我再开口说点什么",
+      "我突然很想主动找对方说话",
+      "心里有个念头值得现在发出去",
+      "我想顺着这个念头主动发起对话",
+      "这个想法让我忍不住想先开口",
+      "This thought makes me want to send a message and talk to them",
+      "Now feels like a good moment to speak up",
+      "I suddenly feel like reaching out and starting a conversation",
+      "A thought came to mind that is worth sending now",
+      "I want to follow this thought and initiate a chat",
+      "This idea makes me want to speak first"
+    ],
+    "wait": [
+      "现在还是先不打扰，等一等再说",
+      "这个念头还不成熟，不适合主动开口",
+      "没必要为了说话而说话，保持安静就好",
+      "现在主动发起对话有点突兀",
+      "这个念头不适合发出去",
+      "内心只是闪过一个念头，不是非说不可",
+      "Better not interrupt right now; wait a little longer",
+      "This thought is not ready; it is not the right moment to speak",
+      "No need to speak just for the sake of talking; stay quiet",
+      "Starting a conversation now would feel abrupt",
+      "This thought is not suitable to send",
+      "It was only a passing thought, not something I must say"
+    ]
+  },
   "answer": {
     "accept": [
       "用户问题：你好\n候选回答：你好，今天想聊点什么？",

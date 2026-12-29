@@ -325,6 +325,79 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
   }
 }
 
+export type ProactiveAction = 'speak' | 'wait'
+
+export interface ProactiveDecision {
+  action: ProactiveAction
+  speak: boolean
+  scores: Record<ProactiveAction, number>
+  raw: Record<ProactiveAction, number>
+  confidence: number
+  margin: number
+  reason: ProactiveAction | 'uncertain' | 'unavailable'
+  source: 'semantic-decision-model' | 'unavailable'
+}
+
+/**
+ * Jev-style gate for proactive conversation: decide whether the latest
+ * background inner activity is a good enough reason to initiate a message.
+ * A missing embedder or uncertain verdict stays silent instead of interrupting.
+ */
+export async function decideProactive(
+  thought: string,
+  recent: Array<{ role: string; content: string }> = [],
+): Promise<ProactiveDecision> {
+  const fallback = (reason: ProactiveDecision['reason']): ProactiveDecision => ({
+    action: 'wait',
+    speak: false,
+    scores: { speak: 0, wait: 1 },
+    raw: { speak: 0, wait: 1 },
+    confidence: 1,
+    margin: 0,
+    reason,
+    source: reason === 'unavailable' ? 'unavailable' : 'semantic-decision-model',
+  })
+  const active = getActiveEmbeddings()
+  const cleanThought = thought.trim()
+  if (!active || !cleanThought) return fallback('unavailable')
+  try {
+    const embeddings = active.embeddings
+    const embedderId = active.id
+    const isEn = embedderId.includes('-en-')
+    const recentText = recent
+      .slice(-4)
+      .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${m.content.replace(/\s+/g, ' ').slice(0, 120)}`)
+      .join('\n')
+    const payload = isEn
+      ? `Recent chat:\n${recentText || '(none)'}\nBackground inner activity: ${cleanThought}`
+      : `最近的聊天：\n${recentText || '（还没有聊天）'}\n后台内心活动：${cleanThought}`
+    const [rawQuery] = await embeddings.embedDocuments([payload])
+    const queryVec = normalize(rawQuery ?? [])
+    const result = await askCategorical<ProactiveAction>(
+      embeddings,
+      embedderId,
+      'proactive',
+      queryVec,
+    )
+    const confident =
+      result.choice === 'speak' && result.confidence >= 0.5 && result.margin >= 0.015
+    const action: ProactiveAction = confident ? 'speak' : 'wait'
+    return {
+      action,
+      speak: action !== 'wait',
+      scores: result.scores as Record<ProactiveAction, number>,
+      raw: result.raw as Record<ProactiveAction, number>,
+      confidence: result.confidence,
+      margin: result.margin,
+      reason: action !== 'wait' ? action : result.choice === 'wait' ? 'wait' : 'uncertain',
+      source: 'semantic-decision-model',
+    }
+  } catch (err) {
+    console.warn('proactive decision unavailable', err)
+    return fallback('unavailable')
+  }
+}
+
 export type AnswerVerdict = 'accept' | 'revise' | 'leak'
 
 export interface AnswerDecision {

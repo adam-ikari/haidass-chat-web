@@ -21,7 +21,6 @@ const copy = COPY[LANG]
 export default function App() {
   const phase = useChatStore((s) => s.phase)
   const init = useChatStore((s) => s.init)
-  const setInput = useChatStore((s) => s.setInput)
   const modelUpdateAvailable = useChatStore((s) => s.modelUpdateAvailable)
   const openSettings = useChatStore((s) => s.openSettings)
   const dismissModelUpdate = useChatStore((s) => s.dismissModelUpdate)
@@ -43,11 +42,6 @@ export default function App() {
     document.documentElement.lang = copy.htmlLang
     document.title = copy.docTitle
   }, [])
-
-  const handleExample = (text: string) => {
-    setInput(text)
-    textareaRef.current?.focus()
-  }
 
   return (
     <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
@@ -97,7 +91,7 @@ export default function App() {
                 </div>
               </div>
             ) : null}
-            <ChatArea onExample={handleExample} />
+            <ChatArea />
             <Composer textareaRef={textareaRef} />
           </>
         ) : null}

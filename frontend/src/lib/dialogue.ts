@@ -52,11 +52,9 @@ function joinSentences(parts: string[]): string {
   return (LANG === 'zh' ? parts.join('') : parts.join(' ')).replace(/\s+/g, ' ').trim()
 }
 
-/** Last hidden user turn that tells the model it may start a proactive message. */
+/** Minimal hidden cue; no topic or conversational move is preset. */
 export function proactiveCue(): string {
-  return LANG === 'zh'
-    ? '（过了一会儿，对方还没回复。）'
-    : '(A little time has passed and the other person has not replied yet.)'
+  return LANG === 'zh' ? '（安静了一会儿）' : '(A quiet moment passes.)'
 }
 
 /** Remove prompt echoes, reasoning, stage directions and role labels from proactive output. */

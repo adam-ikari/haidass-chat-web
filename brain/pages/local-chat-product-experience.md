@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T23:54:54"
+updated: "2026-12-30T00:17:57"
 ---
 
 <!-- compiled_truth -->
@@ -15,6 +15,8 @@ updated: "2026-12-29T23:54:54"
 - 界面隐藏技术参数与内部名词；下载/容量显示 MB；聊天/记忆/设置叫“保存”，下载内容叫“缓存”。
 - 下载需用户点击：未缓存确认页无勾选框，按钮“下载并开始聊天（约 175 MB）”，提示流量/移动费用；`hd-confirm` 不触发下载；完整缓存直接进入对话且 0 权重/embed 下载。
 - 输入框 placeholder 为“说点什么…” / “Say something…”。
+- 开始聊天欢迎页不再显示示例话题按钮或“点击示例”提示；只保留简短隐私说明。
+- 已设置 AI 名称后，消息列表与生成中气泡的助手标签显示该名称（`onIdentityChange` 同步），仅未命名时回退“助手/Assistant”。
 
 ## 首次使用引导（AI 命名）
 
@@ -29,7 +31,10 @@ updated: "2026-12-29T23:54:54"
 - 无固定回复映射、无关键词 emoji 映射、无预设表情包/追问/兜底短句；回复全部由本地模型生成。
 - 提示词用模型原生 `system` + `user`/`assistant` 轮次；身份与检索记忆合并进一条 system 消息；不插入伪造“好的”确认轮或发言指引轮。
 - 本地模型不省 token：默认 `maxNew` 512（上限 1024），上下文 2048，记忆预算 25%/上限 480；system 风格：“你是对方的朋友，用自然口语聊天。接住对方说的细节，说说你的感受或联想，再多聊几句。”
-- **真实内心活动（严格与可见对话隔离）**：每轮先用 `buildInnerSystem()` 生成私密第一人称内心反应，最多 120 tokens，存 `hd-convo-<key>` 的 `innerThought` / `innerThoughts`（≤5）。**默认完全隐藏：不显示、不写聊天记录/记忆、不注入回复或主动消息的提示词/上下文、不用于通知**；可见回复用干净的 `buildReplySystem()` 生成。实测把内心想法塞进 system 会让小模型讨论“心里的想法”，故明确隔离；`INNER_LEAK_RE` 再过滤任何“内心想法/心里想法/刚才想法/思考过程/提示词/上下文”泄漏句。
+- **真实内心活动（与可见对话隔离）**：每轮先用 `buildInnerSystem()` 生成私密第一人称内心反应，最多 120 tokens，存 `hd-convo-<key>` 的 `innerThought` / `innerThoughts`（≤5）。**默认完全隐藏：不显示、不写聊天记录/记忆、不注入普通回复/通知**；可见回复用干净的 `buildReplySystem()` 生成。例外：后台持续思考产生的 `backgroundThought` 仅用于主动对话判断与主动消息生成，不直接展示给用户，消费后清空。`INNER_LEAK_RE` 过滤“内心想法/思考过程/提示词/上下文”等泄漏句。
+- **后台持续思考**：开启主动对话时，空闲/输入中周期用 fast Worker 预测用户下一句、预生成短回复（命中时复用）并生成私密持续内心活动；数据存本地对话状态。对话、主动对话、打断、下载结束后恢复调度；失败指数退避（上限 60 秒），不再连续两次失败永久停止；用户活动在空闲时也会重新调度。
+- **主动对话由 Jev 判断**：静默达到频率后，先由本地 Jev 语义判断器 `decideProactive(backgroundThought, 最近聊天)` 决定 speak/wait；wait、无念头或判断不可用则保持安静并继续后台思考。不预设对话场景或固定方向；通过后仅用该念头 + 中性 cue 生成自然消息，消费后清空。设置说明已更新为“持续后台思考并根据想法判断是否适合主动开口”。
+- **已说出去的话不删除，只能接着说**：用户消息展示后不回滚；打断保留当前用户消息与已显示的部分回复；出错保留当前消息与已显示片段，不恢复输入框；快答被采纳后保留，完整回答（若不同）作为后续追加；计算模型未缓存时保留已发送用户消息，确认下载后用 `send(text, true)` 续跑不重复添加用户消息。
 - **调试开关**：`Settings.debugShowInner`（默认 false，持久化 `hd-settings-<key>`，设置“调试”区开关，zh “在时间线显示内心活动”，en “Show inner activity in timeline”）。打开后：ChatArea 在每条助手消息前按 `hd-inner-<key>` 映射（消息 id→内心活动，≤100 条）显示虚线“内心活动 · 调试”注记；生成时阶段1把内心活动逐 token 实时显示为独立注记，阶段2在下方再流式显示回复；关闭后隐藏所有内心注记。仍不进入聊天记录/提示词/通知/语音。
 - `dialogue.ts` 清洗：`AI_SELF_RE` 过滤 AI 自我暴露；“`REPLY_ECHO_RE`”过滤提示词回声；`INNER_LEAK_RE` 过滤内心想法/上下文泄漏；空结果不显示、无兜底模板。
 - 纯 emoji：清洗保留 emoji；不按关键词映射；助手纯 emoji 保留上下文；ChatArea 44–48px 显示。
@@ -42,7 +47,7 @@ updated: "2026-12-29T23:54:54"
 
 ## 验证
 
-- agent-browser：确认页无勾选框/流量提示/0 模型请求；旧确认+清缓存仍停确认页；缓存直接进入 0 权重下载；引导名字默认“小满”、随机→“阿澄”、保存 `hd-identity-zh=阿澄`、`hd-onboard-zh=1`，placeholder“说点什么…”；流式 DOM 文本逐 token 增长（“那”→17→34→48 字）；调试关闭时 `[data-inner-activity]` 为 0；开启后旧回复与新生成内心活动显示并流式增长（“绿”→“绿灯亮了…”），重载后仍显示，`innerMap` 2 条，助手回复 `hasInnerInReply:false`；主动/通知/设置/移动端既有验证。
+- 浏览器实测：欢迎页无示例按钮与提示；命名“小满”后消息标签显示“小满”而非“助手”；中断长回复后用户消息与部分回复“杭州历史源头可追溯到”保留，并继续处理下一条；快答与后续完整回答分别保留；对话结束后 `backgroundThought` 持续更新；高频率下 Jev 判断后主动消息在 34 秒左右发出；此前确认页/缓存/引导/调试/下载验证保持。
 
 
 ## Timeline
@@ -153,4 +158,34 @@ updated: "2026-12-29T23:54:54"
   kind: decision
   summary: "图片识别模型下载提示改到添加图片时触发（不再在发送时触发），下载确认后不自动发送、保留附件；取消后附件保留并可照常发送。语音识别仍在点击麦克风开启语音输入时提示下载。"
   source: "chat+code"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T00:17:23
+  kind: reversal
+  summary: "已说出去的内容不删除、只追加/接着说：打断保留当前用户消息与已显示的回复片段；被采纳的快答保留，完整回答作为后续追加；出错保留当前消息与已显示片段，不回滚删除；计算模型下载确认期间保留已发送用户消息，下载后继续生成。"
+  source: frontend/src/store/useChatStore.ts
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T00:17:23
+  kind: decision
+  summary: "先由本地 Jev 语义判断器根据后台持续思考的 backgroundThought 判断是否适合主动开口；不适合或判断不可用则保持安静并继续后台思考。不预设对话场景或固定方向，主动消息仅基于当前念头自然生成，消耗后清空。"
+  source: "frontend/src/lib/decision.ts, frontend/src/store/useChatStore.ts"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T00:17:23
+  kind: decision
+  summary: "对话、主动对话、打断与下载结束后恢复后台持续思考；失败改为指数退避（上限 60 秒）而不是永久停止；用户活动也会在空闲时重新调度。"
+  source: frontend/src/store/useChatStore.ts
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T00:17:23
+  kind: decision
+  summary: "移除开始界面的示例话题按钮与示例提示；已设置 AI 名称后，消息列表与生成中气泡的助手标签显示该名称，未命名才显示“助手/Assistant”。"
+  source: "frontend/src/components/ChatArea.tsx, frontend/src/lib/identity.ts, frontend/src/lib/i18n.ts"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T00:17:57
+  kind: decision
+  summary: "补充已显示内容不删除、AI 名称标签、后台持续思考恢复与 Jev 主动开口判断"
+  source: "frontend/src/store/useChatStore.ts, frontend/src/lib/decision.ts, frontend/src/components/ChatArea.tsx"
   affects: [local-chat-product-experience]

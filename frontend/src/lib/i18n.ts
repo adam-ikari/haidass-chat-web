@@ -40,7 +40,6 @@ export interface Copy {
   loadingPreparing: string
   welcomeTitle: string
   welcomeBody: string
-  exampleHint: string
   you: string
   assistant: string
   placeholder: string
@@ -271,8 +270,7 @@ const zh: Copy = {
   loadingEngine: '马上就好…',
   loadingPreparing: '正在准备…',
   welcomeTitle: '开始聊天',
-  welcomeBody: '消息只保存在这个浏览器里。也可以直接点下面的例子：',
-  exampleHint: '点击示例会填入输入框，可以修改后再发送。',
+  welcomeBody: '消息只保存在这个浏览器里。',
   you: '你',
   assistant: '助手',
   placeholder: '说点什么…',
@@ -302,7 +300,7 @@ const zh: Copy = {
   identityHint: '只改变它说话的身份和对你的称呼；留空就是默认。',
   proactiveSectionTitle: '主动对话',
   proactiveLabel: '允许后台预判并主动接话',
-  proactiveHint: '打开开关后，页面保持打开（可在后台）时，静默达到所选频率它会推测你接下来可能想说的话并主动接话或提问；你还没回复时会继续积累新的想法，直到你发消息重新计时。',
+  proactiveHint: '打开开关后，页面保持打开（可在后台）时，它会持续在后台思考；静默达到所选频率时，会根据此刻的想法判断是否适合主动开口，适合才接话或提问。你还没回复时会继续积累想法，直到你发消息重新计时。',
   proactiveOn: '已开启',
   proactiveOff: '已关闭',
   proactiveFreqLabel: '主动发起频率',
@@ -505,8 +503,7 @@ const en: Copy = {
   loadingEngine: 'Almost ready…',
   loadingPreparing: 'Getting ready…',
   welcomeTitle: 'Start chatting',
-  welcomeBody: 'Messages stay in this browser. Or start with one of these examples:',
-  exampleHint: 'Clicking an example fills the input box so you can edit it before sending.',
+  welcomeBody: 'Messages stay in this browser.',
   you: 'You',
   assistant: 'Assistant',
   placeholder: 'Say something…',
@@ -536,7 +533,7 @@ const en: Copy = {
   identityHint: 'Only changes how it speaks and what it calls you. Leave blank for the default.',
   proactiveSectionTitle: 'Proactive chat',
   proactiveLabel: 'Allow background anticipation and follow-ups',
-  proactiveHint: 'When switched on, while this page stays open (including in the background), after the selected silence interval it predicts what you may say next and replies or asks a question. Until you send a message, it keeps adding new thoughts; sending resets the timer.',
+  proactiveHint: 'When switched on, while this page stays open (including in the background), it keeps thinking in the background. After the selected silence interval, it decides from its current thoughts whether it is a good moment to speak, and only then reaches out or asks. Until you send a message, it keeps adding thoughts; sending resets the timer.',
   proactiveOn: 'On',
   proactiveOff: 'Off',
   proactiveFreqLabel: 'Proactive frequency',
