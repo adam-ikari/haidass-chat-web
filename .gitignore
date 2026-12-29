@@ -1,0 +1,5 @@
+.model-cache/
+web/model/
+web/model-zh/
+engine/target/
+__pycache__/
