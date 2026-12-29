@@ -1,22 +1,54 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { extname, join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
+const ORT_DIR = fileURLToPath(new URL('./node_modules/onnxruntime-web/dist/', import.meta.url))
+const ORT_FILES = [
+  'ort-wasm-simd-threaded.asyncify.mjs',
+  'ort-wasm-simd-threaded.asyncify.wasm',
+] as const
+
 function pwaServiceWorker(): Plugin {
   return {
     name: 'haidass-pwa-service-worker',
-    apply: 'build',
+    configureServer(server) {
+      server.middlewares.use('/ort/', (req, res, next) => {
+        const name = (req.url || '').split('?')[0].replace(/^\/+/, '')
+        if (!ORT_FILES.includes(name as (typeof ORT_FILES)[number])) return next()
+        try {
+          res.setHeader(
+            'Content-Type',
+            extname(name) === '.wasm' ? 'application/wasm' : 'text/javascript',
+          )
+          res.end(readFileSync(join(ORT_DIR, name)))
+        } catch {
+          next()
+        }
+      })
+    },
     generateBundle(_options, bundle) {
+      for (const file of ORT_FILES) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `ort/${file}`,
+          source: readFileSync(join(ORT_DIR, file)),
+        })
+      }
+      for (const name of Object.keys(bundle)) {
+        if (/^assets\/ort-wasm-simd-threaded\..*\.wasm$/.test(name)) delete bundle[name]
+      }
       const bundleFiles = Object.keys(bundle).filter(
-        (name) => name !== 'sw.js' && !/^model(?:-zh)?\//.test(name),
+        (name) => name !== 'sw.js' && !/^model/.test(name),
       )
       const precache = Array.from(new Set([
         './',
         './index.html',
         ...bundleFiles.map((name) => `./${name}`),
+        ...ORT_FILES.map((name) => `./ort/${name}`),
         './favicon.svg',
         './manifest.webmanifest',
         './icons/icon-192.png',

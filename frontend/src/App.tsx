@@ -6,6 +6,7 @@ import { ErrorPanel } from '@/components/ErrorPanel'
 import { ChatArea } from '@/components/ChatArea'
 import { Composer } from '@/components/Composer'
 import { SettingsDialog } from '@/components/SettingsDialog'
+import { InfoDialog } from '@/components/InfoDialog'
 import { ConfirmDialogs } from '@/components/ConfirmDialogs'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
@@ -15,7 +16,6 @@ const copy = COPY[LANG]
 
 export default function App() {
   const phase = useChatStore((s) => s.phase)
-  const manifest = useChatStore((s) => s.manifest)
   const init = useChatStore((s) => s.init)
   const setInput = useChatStore((s) => s.setInput)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -34,8 +34,8 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.lang = copy.htmlLang
-    document.title = copy.docTitle(manifest?.name || 'Haidass Chat 2.0')
-  }, [manifest?.name])
+    document.title = copy.docTitle
+  }, [])
 
   const handleExample = (text: string) => {
     setInput(text)
@@ -69,6 +69,7 @@ export default function App() {
         ) : null}
       </main>
       <SettingsDialog />
+      <InfoDialog />
       <ConfirmDialogs />
     </div>
   )

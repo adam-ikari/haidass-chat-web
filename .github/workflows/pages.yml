@@ -45,6 +45,8 @@ jobs:
           cargo build --release --target wasm32-unknown-unknown --manifest-path engine/Cargo.toml
           cp engine/target/wasm32-unknown-unknown/release/haidass_engine.wasm frontend/public/haidass_engine.wasm
       - name: Build frontend
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
         run: |
           cd frontend
           npm ci
@@ -58,12 +60,16 @@ jobs:
             .model-cache
             web/model
             web/model-zh
-          key: haidass-models-v1-${{ hashFiles('scripts/**', 'engine/src/**', 'engine/Cargo.toml') }}
+            web/model-embed-zh
+            web/model-embed-en
+          key: haidass-models-v2-${{ hashFiles('scripts/**', 'engine/src/**', 'engine/Cargo.toml') }}
       - name: Download and convert models
         if: steps.model-cache.outputs.cache-hit != 'true'
         env:
           HF_ENDPOINT: https://huggingface.co
-        run: python3 scripts/convert.py
+        run: |
+          python3 scripts/convert.py
+          python3 scripts/convert_embed.py
       - name: Ensure .nojekyll
         run: mkdir -p web && touch web/.nojekyll
       - uses: actions/configure-pages@v5

@@ -1,9 +1,13 @@
 .model-cache/
 web/model/
 web/model-zh/
+web/model-embed-zh/
+web/model-embed-en/
 engine/target/
 __pycache__/
 
 web/
 frontend/public/model/
 frontend/public/model-zh/
+frontend/public/model-embed-zh/
+frontend/public/model-embed-en/

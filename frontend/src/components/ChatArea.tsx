@@ -3,6 +3,7 @@ import { AlertCircle, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { LANG } from '@/lib/config'
+import { isEmojiOnly } from '@/lib/expression'
 import { COPY } from '@/lib/i18n'
 import type { ChatMessage } from '@/lib/inference'
 import { useChatStore } from '@/store/useChatStore'
@@ -17,6 +18,7 @@ function MessageBubble({
   pending?: boolean
 }) {
   const isUser = message.role === 'user'
+  const sticker = !isUser && !pending && isEmojiOnly(message.content)
   return (
     <div className={cn('flex flex-col gap-1', isUser ? 'items-end' : 'items-start')}>
       <span className="px-1 text-xs text-muted-foreground">{isUser ? copy.you : copy.assistant}</span>
@@ -26,6 +28,7 @@ function MessageBubble({
           isUser
             ? 'bg-primary text-primary-foreground'
             : 'border border-border bg-muted/60 text-foreground',
+          sticker && 'border-transparent bg-transparent px-1 py-0 text-[44px] leading-none sm:text-5xl',
           pending && 'text-muted-foreground',
         )}
       >

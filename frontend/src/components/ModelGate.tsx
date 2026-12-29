@@ -18,6 +18,7 @@ const copy = COPY[LANG]
 export function ModelGate() {
   const gateCached = useChatStore((s) => s.gateCached)
   const confirmDownload = useChatStore((s) => s.confirmDownload)
+  const openInfo = useChatStore((s) => s.openInfo)
 
   return (
     <Card className="w-full max-w-xl shadow-sm">
@@ -54,7 +55,30 @@ export function ModelGate() {
             : copy.gateConfirmDownload(copy.modelLabel, APPROX_MODEL_MB)}
         </Button>
       </CardContent>
-      <CardFooter>
+      <CardFooter className="flex-col items-start gap-2">
+        <div className="flex flex-wrap items-center gap-x-3">
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground sm:min-h-8"
+            onClick={() => openInfo('privacy')}
+          >
+            {copy.legalPrivacy}
+          </button>
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground sm:min-h-8"
+            onClick={() => openInfo('terms')}
+          >
+            {copy.legalTerms}
+          </button>
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground sm:min-h-8"
+            onClick={() => openInfo('license')}
+          >
+            {copy.legalLicense}
+          </button>
+        </div>
         <p className="text-xs leading-relaxed text-muted-foreground">{copy.gateNote}</p>
       </CardFooter>
     </Card>

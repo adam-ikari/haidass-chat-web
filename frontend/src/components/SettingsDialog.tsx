@@ -11,131 +11,146 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { APPROX_MODEL_MB, LANG, defaultSettings, type Settings } from '@/lib/config'
+import { APPROX_MODEL_MB, LANG } from '@/lib/config'
+import { loadIdentity, saveIdentity, type IdentitySettings } from '@/lib/identity'
 import { COPY } from '@/lib/i18n'
+import type { ProactiveFrequency } from '@/lib/proactive'
 import { useChatStore } from '@/store/useChatStore'
 
 const copy = COPY[LANG]
 
-type FieldKey = keyof Settings
-
-const FIELDS: {
-  key: FieldKey
-  label: string
-  hint: string
-  min: number
-  max: number
-  step: number
-}[] = [
-  {
-    key: 'temperature',
-    label: copy.tempLabel,
-    hint: copy.tempHint,
-    min: 0,
-    max: 2,
-    step: 0.05,
-  },
-  { key: 'topP', label: copy.topPLabel, hint: copy.topPHint, min: 0.05, max: 1, step: 0.05 },
-  { key: 'maxNew', label: copy.maxNewLabel, hint: copy.maxNewHint, min: 8, max: 512, step: 8 },
-  {
-    key: 'repPenalty',
-    label: copy.repLabel,
-    hint: copy.repHint,
-    min: 1,
-    max: 2,
-    step: 0.01,
-  },
+const FREQUENCIES: { value: ProactiveFrequency; label: string }[] = [
+  { value: 'high', label: copy.freqHigh },
+  { value: 'medium', label: copy.freqMedium },
+  { value: 'low', label: copy.freqLow },
 ]
 
-function draftFrom(settings: Settings): Record<FieldKey, string> {
-  return {
-    temperature: String(settings.temperature),
-    topP: String(settings.topP),
-    maxNew: String(settings.maxNew),
-    repPenalty: String(settings.repPenalty),
-  }
-}
-
 function SettingsForm() {
-  const settings = useChatStore((s) => s.settings)
-  const manifest = useChatStore((s) => s.manifest)
   const cacheState = useChatStore((s) => s.cacheState)
   const memoryCount = useChatStore((s) => s.memoryCount)
-  const backend = useChatStore((s) => s.backend)
-  const fallbackReason = useChatStore((s) => s.fallbackReason)
+  const proactiveEnabled = useChatStore((s) => s.proactiveEnabled)
+  const proactiveFrequency = useChatStore((s) => s.proactiveFrequency)
+  const notifyEnabled = useChatStore((s) => s.notifyEnabled)
+  const notifyPermission = useChatStore((s) => s.notifyPermission)
+  const setProactiveEnabled = useChatStore((s) => s.setProactiveEnabled)
+  const setProactiveFrequency = useChatStore((s) => s.setProactiveFrequency)
+  const setNotifyEnabled = useChatStore((s) => s.setNotifyEnabled)
   const openSettings = useChatStore((s) => s.openSettings)
-  const setSetting = useChatStore((s) => s.setSetting)
-  const resetSettings = useChatStore((s) => s.resetSettings)
   const openAlert = useChatStore((s) => s.openAlert)
-  const [draft, setDraft] = useState<Record<FieldKey, string>>(() => draftFrom(settings))
+  const openInfo = useChatStore((s) => s.openInfo)
+  const [identity, setIdentity] = useState<IdentitySettings>(() => loadIdentity())
 
-  const commit = (key: FieldKey) => {
-    const raw = draft[key].trim()
-    const value = Number(raw)
-    if (raw === '' || !Number.isFinite(value)) {
-      setDraft((d) => ({ ...d, [key]: String(settings[key]) }))
-      return
-    }
-    setSetting(key, value)
-    const clamped = useChatStore.getState().settings[key]
-    setDraft((d) => ({ ...d, [key]: String(clamped) }))
+  const updateIdentity = (patch: Partial<IdentitySettings>) => {
+    setIdentity((prev) => saveIdentity({ ...prev, ...patch }))
   }
-
-  const handleReset = () => {
-    resetSettings()
-    setDraft(draftFrom(defaultSettings(manifest)))
-  }
-
-  const backendLabel =
-    backend === 'webgpu'
-      ? copy.backendWebGPU
-      : backend === 'wasm'
-        ? fallbackReason
-          ? `${copy.backendWasm} · ${copy.backendFallback}`
-          : copy.backendWasm
-        : null
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{copy.settingsTitle}</DialogTitle>
-        <DialogDescription>{copy.settingsDesc}</DialogDescription>
-      </DialogHeader>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        {FIELDS.map((f) => (
-          <div key={f.key} className="flex flex-col gap-1.5">
-            <Label htmlFor={`setting-${f.key}`}>{f.label}</Label>
-            <Input
-              id={`setting-${f.key}`}
-              type="number"
-              inputMode="decimal"
-              min={f.min}
-              max={f.max}
-              step={f.step}
-              value={draft[f.key]}
-              onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-              onBlur={() => commit(f.key)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  commit(f.key)
-                  e.currentTarget.blur()
-                }
-              }}
-              aria-describedby={`hint-${f.key}`}
-              className="h-11 sm:h-9"
-            />
-            <p id={`hint-${f.key}`} className="text-xs leading-snug text-muted-foreground">
-              {f.hint}
-            </p>
+       <DialogHeader>
+         <DialogTitle>{copy.settingsTitle}</DialogTitle>
+         <DialogDescription>{copy.settingsDesc}</DialogDescription>
+       </DialogHeader>
+ 
+       <div className="flex flex-col gap-2">
+         <h3 className="text-sm font-medium">{copy.identitySectionTitle}</h3>
+         <div className="grid gap-3 sm:grid-cols-2">
+           <div className="flex flex-col gap-1.5">
+             <Label htmlFor="identity-ai">{copy.identityAiLabel}</Label>
+             <Input
+               id="identity-ai"
+               value={identity.ai}
+               placeholder={copy.identityAiPlaceholder}
+               maxLength={120}
+               onChange={(e) => updateIdentity({ ai: e.target.value })}
+               className="h-11 sm:h-9"
+             />
+           </div>
+           <div className="flex flex-col gap-1.5">
+             <Label htmlFor="identity-user">{copy.identityUserLabel}</Label>
+             <Input
+               id="identity-user"
+               value={identity.user}
+               placeholder={copy.identityUserPlaceholder}
+               maxLength={40}
+               onChange={(e) => updateIdentity({ user: e.target.value })}
+               className="h-11 sm:h-9"
+             />
+           </div>
+         </div>
+         <p className="text-xs leading-relaxed text-muted-foreground">{copy.identityHint}</p>
+       </div>
+ 
+       <div className="flex flex-col gap-2 border-t pt-4">
+         <h3 className="text-sm font-medium">{copy.proactiveSectionTitle}</h3>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm">{copy.proactiveLabel}</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{copy.proactiveHint}</p>
           </div>
-        ))}
+          <Button
+            type="button"
+            role="switch"
+            aria-checked={proactiveEnabled}
+            aria-label={copy.proactiveLabel}
+            variant={proactiveEnabled ? 'secondary' : 'outline'}
+            size="sm"
+            className="h-11 shrink-0 px-3 sm:h-9"
+            onClick={() => setProactiveEnabled(!proactiveEnabled)}
+          >
+            {proactiveEnabled ? copy.proactiveOn : copy.proactiveOff}
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm">{copy.proactiveFreqLabel}</span>
+          <div
+            role="radiogroup"
+            aria-label={copy.proactiveFreqLabel}
+            className="flex items-center gap-1 rounded-md border p-1"
+          >
+            {FREQUENCIES.map((f) => {
+              const active = proactiveFrequency === f.value
+              return (
+                <Button
+                  key={f.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  variant={active ? 'secondary' : 'ghost'}
+                  size="sm"
+                  className="h-11 min-w-12 px-2.5 sm:h-9"
+                  onClick={() => setProactiveFrequency(f.value)}
+                >
+                  {f.label}
+                </Button>
+              )
+            })}
+          </div>
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">{copy.freqHint}</p>
+        <div className="flex items-center justify-between gap-3 border-t pt-3">
+          <div className="min-w-0">
+            <p className="text-sm">{copy.notifyLabel}</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{copy.notifyHint}</p>
+            {notifyPermission === 'unsupported' ? (
+              <p className="text-xs leading-relaxed text-muted-foreground">{copy.notifyUnsupported}</p>
+            ) : null}
+            {notifyPermission === 'denied' ? (
+              <p className="text-xs leading-relaxed text-muted-foreground">{copy.notifyDenied}</p>
+            ) : null}
+          </div>
+          <Button
+            type="button"
+            variant={notifyEnabled ? 'secondary' : 'outline'}
+            size="sm"
+            className="h-11 shrink-0 px-3 sm:h-9"
+            aria-pressed={notifyEnabled}
+            disabled={notifyPermission === 'unsupported'}
+            onClick={() => void setNotifyEnabled(!notifyEnabled)}
+          >
+            {notifyEnabled ? copy.notifyOn : copy.notifyOff}
+          </Button>
+        </div>
       </div>
-
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {copy.settingsNote(manifest?.maxSeq ?? 2048)}
-      </p>
 
       <div className="flex flex-col gap-2 border-t pt-4">
         <h3 className="text-sm font-medium">{copy.memorySectionTitle}</h3>
@@ -182,21 +197,43 @@ function SettingsForm() {
             </Button>
           ) : null}
         </div>
-        {backendLabel ? (
-          <p className="text-xs leading-relaxed text-muted-foreground">{backendLabel}</p>
-        ) : null}
       </div>
 
-      <div className="sticky bottom-0 -mx-4 -mb-4 mt-1 flex flex-wrap items-center justify-between gap-2 border-t bg-popover px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-11 px-3 sm:h-9"
-          onClick={handleReset}
-        >
-          {copy.resetDefaults}
-        </Button>
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <h3 className="text-sm font-medium">{copy.legalSectionTitle}</h3>
+        <p className="text-xs leading-relaxed text-muted-foreground">{copy.legalHint}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 px-3 sm:h-9"
+            onClick={() => openInfo('privacy')}
+          >
+            {copy.legalPrivacy}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 px-3 sm:h-9"
+            onClick={() => openInfo('terms')}
+          >
+            {copy.legalTerms}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 px-3 sm:h-9"
+            onClick={() => openInfo('license')}
+          >
+            {copy.legalLicense}
+          </Button>
+        </div>
+      </div>
+
+      <div className="sticky bottom-0 -mx-4 -mb-4 mt-1 flex items-center justify-end border-t bg-popover px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
         <Button
           type="button"
           variant="outline"

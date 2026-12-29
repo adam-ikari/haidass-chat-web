@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Haidass Chat 2.0",
-  "short_name": "Haidass",
-  "description": "Run Haidass Chat 2.0 fully in your browser with WebGPU or WebAssembly SIMD. Chats, vector memory and speech stay on this device.",
+  "name": "Small Talk",
+  "short_name": "Small Talk",
+  "description": "闲聊（Small Talk）：不用注册，聊天记录和设置保存在浏览器里。页面打开时可在静默后主动发起话题。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

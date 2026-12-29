@@ -1,17 +1,21 @@
 import { Document } from '@langchain/core/documents'
+import type { Embeddings } from '@langchain/core/embeddings'
 import { MemoryVectorStore } from '@langchain/classic/vectorstores/memory'
 import { z } from 'zod'
 import { LANG, MODEL_KEY } from './config'
+import type { MemoryEmbedder } from './embed-model'
 import { HaidassEmbeddings } from './embeddings'
 import type { TokenEmbedder } from './embedder'
 import type { ChatMessage } from './inference'
 import type { HaidassTokenizer } from './tokenizer'
 
-const MEMORY_VERSION = 1
+const MEMORY_VERSION = 2
+const FALLBACK_EMBEDDER = 'haidass-token-v1'
 const MAX_ITEMS = 240
 const MAX_CHUNK_CHARS = 220
-const MAX_SELECTED = 8
-const MIN_SCORE = 0.18
+const MAX_SELECTED = 5
+const MIN_SCORE = 0.45
+const FALLBACK_MIN_SCORE = 0.18
 
 const StoredMemoryItemSchema = z.object({
   id: z.string(),
@@ -23,6 +27,7 @@ const StoredMemoryItemSchema = z.object({
 
 const StoredMemorySchema = z.object({
   version: z.literal(MEMORY_VERSION),
+  embedder: z.string(),
   dim: z.number().int().positive(),
   items: z.array(StoredMemoryItemSchema),
 })
@@ -40,8 +45,9 @@ export function memoryStorageKey(): string {
 }
 
 let tokenizerRef: HaidassTokenizer | null = null
-let embedderRef: TokenEmbedder | null = null
-let embeddings: HaidassEmbeddings | null = null
+let embeddings: Embeddings | null = null
+let embedderId = FALLBACK_EMBEDDER
+let embedderDim = 0
 let vectorStore: MemoryVectorStore | null = null
 
 function normalize(text: string): string {
@@ -70,7 +76,7 @@ function base64ToVector(encoded: string): number[] | null {
   }
 }
 
-function loadStored(dim: number): StoredMemoryItem[] {
+function loadStored(id: string, dim: number): StoredMemoryItem[] {
   let raw: string | null = null
   try {
     raw = localStorage.getItem(memoryStorageKey())
@@ -80,7 +86,7 @@ function loadStored(dim: number): StoredMemoryItem[] {
   if (!raw) return []
   try {
     const parsed = StoredMemorySchema.safeParse(JSON.parse(raw))
-    if (!parsed.success || parsed.data.dim !== dim) return []
+    if (!parsed.success || parsed.data.embedder !== id || parsed.data.dim !== dim) return []
     return parsed.data.items
       .filter((item) => base64ToVector(item.vec)?.length === dim)
       .sort((a, b) => a.ts - b.ts)
@@ -91,7 +97,7 @@ function loadStored(dim: number): StoredMemoryItem[] {
 }
 
 function persistMemory(): void {
-  if (!vectorStore || !embedderRef || !embeddings) return
+  if (!vectorStore || !embedderDim || !embedderId) return
   const items: StoredMemoryItem[] = vectorStore.memoryVectors.map((v, index) => ({
     id: v.id ?? `mem-${index}`,
     role: v.metadata.role === 'assistant' ? 'assistant' : 'user',
@@ -102,7 +108,12 @@ function persistMemory(): void {
   try {
     localStorage.setItem(
       memoryStorageKey(),
-      JSON.stringify({ version: MEMORY_VERSION, dim: embedderRef.dim, items }),
+      JSON.stringify({
+        version: MEMORY_VERSION,
+        embedder: embedderId,
+        dim: embedderDim,
+        items,
+      }),
     )
   } catch {
     // storage full or disabled: keep the in-memory vector store
@@ -112,20 +123,28 @@ function persistMemory(): void {
 /** Initialize the LangChain vector store from persisted embeddings for this model. */
 export async function initMemory(
   tokenizer: HaidassTokenizer,
-  embedder: TokenEmbedder,
+  tokenEmbedder: TokenEmbedder,
+  memoryEmbedder: MemoryEmbedder | null,
 ): Promise<number> {
   tokenizerRef = tokenizer
-  embedderRef = embedder
-  embeddings = new HaidassEmbeddings(tokenizer, embedder)
+  if (memoryEmbedder) {
+    embeddings = memoryEmbedder.embeddings
+    embedderId = memoryEmbedder.id
+    embedderDim = memoryEmbedder.dim
+  } else {
+    embeddings = new HaidassEmbeddings(tokenizer, tokenEmbedder)
+    embedderId = FALLBACK_EMBEDDER
+    embedderDim = tokenEmbedder.dim
+  }
   vectorStore = new MemoryVectorStore(embeddings)
 
-  const stored = loadStored(embedder.dim)
+  const stored = loadStored(embedderId, embedderDim)
   if (stored.length) {
     const vectors: number[][] = []
     const docs: Document[] = []
     for (const item of stored) {
       const vector = base64ToVector(item.vec)
-      if (!vector || vector.length !== embedder.dim) continue
+      if (!vector || vector.length !== embedderDim) continue
       vectors.push(vector)
       docs.push(
         new Document({
@@ -158,7 +177,8 @@ const segmenter =
     ? new Intl.Segmenter(LANG === 'zh' ? 'zh' : 'en', { granularity: 'sentence' })
     : null
 
-function splitSentences(text: string): string[] {
+/** Split into sentences, then merge adjacent short sentences into cohesive chunks. */
+function chunkText(text: string): string[] {
   const cleaned = text.replace(/\r/g, '').trim()
   if (!cleaned) return []
   let parts: string[]
@@ -168,17 +188,34 @@ function splitSentences(text: string): string[] {
     parts = cleaned.split(/(?<=[。！？!?.])\s*|\n+/)
   }
   const out: string[] = []
+  let buffer = ''
+  const flush = () => {
+    const chunk = buffer.trim()
+    if (chunk && /[\p{L}\p{N}]/u.test(chunk) && chunk.length >= 2) out.push(chunk)
+    buffer = ''
+  }
+  const joiner = LANG === 'zh' ? '' : ' '
   for (const part of parts) {
     const sentence = part.trim()
     if (!sentence || !/[\p{L}\p{N}]/u.test(sentence)) continue
-    if (sentence.length <= MAX_CHUNK_CHARS) {
-      out.push(sentence)
-    } else {
+    if (sentence.length > MAX_CHUNK_CHARS) {
+      flush()
       for (let i = 0; i < sentence.length; i += MAX_CHUNK_CHARS) {
-        out.push(sentence.slice(i, i + MAX_CHUNK_CHARS))
+        const piece = sentence.slice(i, i + MAX_CHUNK_CHARS).trim()
+        if (piece && /[\p{L}\p{N}]/u.test(piece)) out.push(piece)
       }
+      continue
+    }
+    if (!buffer) {
+      buffer = sentence
+    } else if (buffer.length + joiner.length + sentence.length <= MAX_CHUNK_CHARS) {
+      buffer += joiner + sentence
+    } else {
+      flush()
+      buffer = sentence
     }
   }
+  flush()
   return out
 }
 
@@ -194,7 +231,7 @@ export async function addMessagesToMemory(messages: ChatMessage[]): Promise<numb
 
   messages.forEach((message, index) => {
     const ts = now - (messages.length - index) * 1000
-    for (const chunk of splitSentences(message.content)) {
+    for (const chunk of chunkText(message.content)) {
       const key = normalize(chunk)
       if (key.length < 2 || existing.has(key)) continue
       existing.add(key)
@@ -226,13 +263,12 @@ export async function addMessagesToMemory(messages: ChatMessage[]): Promise<numb
 function formatMemoryBlock(items: Document[]): string {
   if (!items.length) return ''
   const zh = LANG === 'zh'
-  const lines = [zh ? '【相关记忆】' : '[Relevant memory]']
+  const lines = [zh ? '以下是之前聊过的相关内容：' : 'Notes from earlier in our conversation:']
   for (const doc of items) {
     const role =
       doc.metadata.role === 'assistant' ? (zh ? '助手' : 'Assistant') : zh ? '用户' : 'User'
     lines.push(zh ? `- ${role}：${doc.pageContent}` : `- ${role}: ${doc.pageContent}`)
   }
-  lines.push(zh ? '【当前消息】' : '[Current message]')
   return `${lines.join('\n')}\n`
 }
 
@@ -250,13 +286,14 @@ export async function retrieveRelevantMemory(
 
   const hits = await vectorStore.similaritySearchWithScore(query, Math.min(20, total))
   hits.sort((a, b) => b[1] - a[1])
+  const threshold = embedderId === FALLBACK_EMBEDDER ? FALLBACK_MIN_SCORE : MIN_SCORE
 
   const selected: Document[] = []
   let text = ''
   let tokens = 0
   for (const [doc, score] of hits) {
     if (selected.length >= MAX_SELECTED) break
-    if (score < MIN_SCORE) break
+    if (score < threshold) break
     const candidate = formatMemoryBlock([...selected, doc])
     const candidateTokens = countTokens(candidate)
     if (candidateTokens > tokenBudget) continue

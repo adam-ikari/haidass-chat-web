@@ -1,6 +1,6 @@
 import { MODEL_BASE, type Manifest } from './config'
-import { openModelCache, weightsBaseUrl } from './cache'
-import { HaidassTokenizer } from './tokenizer'
+import { fetchModelJson, openModelCache, weightsBaseUrl } from './cache'
+import { HaidassTokenizer, type TokenizerFile } from './tokenizer'
 import { createTokenEmbedder, EMBED_PREFIX_BYTES, type TokenEmbedder } from './embedder'
 import { probeWebGpu, WebGpuEngine } from './engine/webgpu'
 import { WasmEngine } from './engine/wasm'
@@ -27,10 +27,10 @@ export interface LoadCallbacks {
 
 export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
   cb.onMeta()
-  const manifestRes = await fetch(`${MODEL_BASE}manifest.json`)
-  if (!manifestRes.ok) throw new Error(`manifest.json: HTTP ${manifestRes.status}`)
-  const manifest = (await manifestRes.json()) as Manifest
-  const tokenizerPromise = HaidassTokenizer.load(`${MODEL_BASE}tokenizer.json`)
+  const manifest = await fetchModelJson<Manifest>(`${MODEL_BASE}manifest.json`)
+  const tokenizerPromise = fetchModelJson<TokenizerFile>(
+    `${MODEL_BASE}tokenizer.json`,
+  ).then((json) => new HaidassTokenizer(json))
 
   const wlen = manifest.weightsBytes
   const url = weightsBaseUrl()

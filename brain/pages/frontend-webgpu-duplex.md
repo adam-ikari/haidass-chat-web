@@ -5,35 +5,37 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T12:26:37"
+updated: "2026-12-29T13:45:32"
 ---
 
 <!-- compiled_truth -->
-## 前端架构
+## 前端架构与界面
 
-- 前端位于 `frontend/`：React 19 + TypeScript + Vite 8（`base: './'`）+ Tailwind CSS v4 + shadcn/ui（radix-nova）+ lucide-react；全局状态由 Zustand 5 store（`src/store/useChatStore.ts`）管理，engine/tokenizer 实例放在模块级不可序列化变量中。构建输出到 `web/`（`emptyOutDir: true`），模型文件由 `scripts/convert.py` 之后写入 `web/model*`。
-- UI 组件全部基于 shadcn/ui 组合（Button/Card/Badge/Progress/Dialog/AlertDialog/Input/Label/Textarea），没有另起第二套设计系统；深浅色跟随系统 `prefers-color-scheme` 并同步 `html.dark`。Enter 发送 / Shift+Enter 换行并跳过 IME 组合态。
-- 移动端优化：Header/Composer 使用 `env(safe-area-inset-*)` 适配刘海/Home 指示条；移动端 px-3/gap-1.5 紧凑布局、短 placeholder（`placeholderShort`）与短提示（`shortcutHintMobile`）、移动端显示缩短的 header 副标题（`taglineMobile`）；输入框 16px 防止 iOS 自动缩放，textarea `enterKeyHint=send`；Header 图标按钮、Composer 麦克风/朗读/发送、设置关闭按钮与确认/设置按钮全部 ≥44×44px；设置弹窗 `max-h-[calc(100dvh-2rem)]`、吸底操作栏（`sticky bottom-0` + 安全区 padding）、关闭按钮移动端 44px；聊天区/弹窗 `overscroll-contain`，根元素 `overscroll-behavior:none`、`-webkit-tap-highlight-color:transparent`；viewport 加 `interactive-widget=resizes-content`；AlertDialog 宽度用 `min(20rem, calc(100%-2rem))` 避免小屏贴边。
-- 文案与语言跟随后端模型：中文模型显示中文 UI，英文模型显示英文 UI，界面入口命名“设置”/“Settings”（对话框同时包含生成参数与当前模型缓存管理）；界面按 `navigator.language`（`zh*`）或 `?model=en|zh` 选择唯一模型，不提供跨模型切换控件，避免让用户看到另一语言模型。manifest 的 description/placeholder/examples 为对应语言，UI 直接读取示例，避免重复硬编码。
-- Nielsen 原则落地：首次确认门展示大小/缓存状态，未确认前零模型请求；加载有可见进度与阶段文案；错误面板提供重试与清除缓存并重试及可展开详情；生成出错时回滚本轮用户消息并恢复输入；新对话与清除缓存均二次确认；状态行 `role=status` 实时播报。
+- 前端位于 `frontend/`：React 19 + TypeScript + Vite 8（`base: './'`）+ Tailwind CSS v4 + shadcn/ui（radix-nova）+ lucide-react；Zustand 5 store（`src/store/useChatStore.ts`），engine/tokenizer/embedder/speech 实例放在模块级变量。构建输出 `web/`（`emptyOutDir: true`），模型由 `convert.py`/`convert_embed.py` 生成。
+- 品牌与文案：中文“闲聊”、英文“Small Talk”；界面隐藏生成参数、模型名、向量、WebGPU/WebAssembly、tokens 等技术项；下载/容量显示 MB；聊天/记忆/设置用“保存”，下载内容用“缓存”；详见 [[local-chat-product-experience]]。
+- 界面包含 Header/ChatArea/Composer/ModelGate/LoadingPanel/ErrorPanel/SettingsDialog/InfoDialog/ConfirmDialogs；Settings 含身份、后台主动对话（开关+频率）、浏览器通知、对话记忆、下载与缓存、隐私/声明/许可；确认页也可打开三份法律文案。账号/后端徽章不再显示。
+- 移动端：安全区 `env(safe-area-inset-*)`、输入框 16px、触控目标 ≥44px、弹窗可滚动 + 吸底操作栏、`overscroll-contain`、`interactive-widget=resizes-content`；深浅色跟随系统。Nielsen：下载确认、进度/错误重试/回滚、二次确认、`role=status`。
+- 设置持久化只保留内部 `Settings`（默认温度 zh 0.3 / en 0.4 等），不在 UI 渲染；`clampSettings` 与 `hd-settings-<key>` 兼容旧数据。
 
-## WebGPU 与 WASM 双后端
+## 推理后端与采样
 
-- 模型权重 151 MB（int8 per-row），多轮对话上下文 2048；自定义 Haidass 算子不受 ONNX Runtime Web / transformers.js 支持，因此 WebGPU 后端使用自写 WGSL compute kernels（embed/rmsnorm/int8 matmul/canon/qkrope/kvstore/attention/swiglu/add/ngram），按 Rust 引擎逐算子对齐，未引入额外运行时依赖。
-- 为适配 WebGPU `maxStorageBufferBindingSize`（SwiftShader 128 MiB），权重拆成两个 storage buffer（split = layersStart + 10*layerStride，约 74/77 MB）；KV cache 每层独立 buffer（bf16 packed u32）；仅用 f32/bf16 模拟，不依赖 shader-f16。
-- 后端选择：`navigator.gpu` 请求 adapter/device 成功则优先 WebGPU；设备不可用或 WebGPU 引擎/管线创建失败均自动回退 Rust WASM SIMD。UI 顶部 Badge 标注 `WebGPU 加速` / `WebAssembly SIMD`，回退时状态/设置显示兼容模式说明。
-- WebGPU prefill 中间 token 不回读 logits，仅最后一个 prompt token 拷贝 logits 并 mapAsync；`reset()` 需同时清零 Canon 历史区（`ACT.HIST`），与 WASM `haidass_reset` 的 `hist.fill(0)` 对齐。
-- 验证：headless Chromium + SwiftShader 下 WebGPU 模式正确加载并生成（`1+1` → `等于2。`，`带了68元…` → 与 WASM 贪心结果一致），无 WebGPU 时自动 WASM 模式生成（`带了68元…` → `等于49。`）。
+- 模型 151 MB int8 per-row；WebGPU WGSL 后端（embed/rmsnorm/int8 matmul/canon/qkrope/kvstore/attention/swiglu/add/ngram；权重拆两份 buffer，每层独立 KV bf16 buffer），WebGPU 不可用/失败自动回退 Rust WASM SIMD128；prefill 中间 token 不回读 logits。
+- WASM 单线程 SIMD128；`reset()` 清零 Canon 历史；权重 int8 per-row，norm/canon/value_mix f32；状态仅内部。
+- 采样屏蔽 `36800` 与 `>=36802`，最近 64 token 重复惩罚，temperature/top-p；EOS(0)/`<|im_end|>`(36801) 停止；默认温度 zh 0.3 / en 0.4。
 
-## 对话模式与持久化
+## 对话模式、持久化与上下文
 
-- 双工式对话（参考 Skydive 式持续输入）：生成回复期间输入框保持可用；用户按 Enter/发送时立即打断当前生成并切换到新消息，不提供单独的停止按钮。当前生成在下一个 token 边界结束，已生成的非空部分回复保留为 assistant 消息；若尚无输出则回滚该条未回答的 user 消息，再发送新消息。输入被清空，新请求在当前请求 settle 后立即启动，维持 user/assistant 交替历史。
-- 会话持久化：每个模型最近 100 条已完成消息存 `localStorage`（`hd-messages-<key>`），刷新/重新加载后恢复，不显示欢迎页；生成中不写入未完成轮次，失败或中断按最终结果保存；新对话确认后清空并写回 `[]`。
-- 缓存与存储键按模型隔离：`haidass-model-v1` Cache Storage 中权重键含 `weightsId`；`hd-confirm-<key>` 确认标记；`hd-settings-<key>` 生成参数。清除当前模型缓存同时删除该模型确认标记，下次需重新确认；另一模型缓存/设置/历史不受影响。
-- 采样：屏蔽 IM_START 与 >=36802、最近 64 token 重复惩罚、temperature/top-p，EOS/IM_END 停止；`sampleNext` 保留在 `inference.ts`。设置 Dialog 内输入草稿在 blur/Enter 时 clamp 提交。
-- 上下文与向量记忆：统一由 `context.ts` 构建提示（`inference.ts` 不再拼 prompt）：按 `maxNew` 预留生成窗口，保留最新轮次，超窗旧消息切块嵌入 512 维向量写入 LangChain `MemoryVectorStore`，按余弦相似度检索相关片段注入当前消息；详见 [[langchain-vector-memory]]。
-- 流式语音与全双工：`speech.ts` 使用浏览器 Web Speech API 提供连续流式识别（interim 写输入框、final 自动发送）、生成时按句流式 TTS 与开口/发送打断（barge-in），Composer 提供麦克风与自动朗读开关；详见 [[streaming-voice-duplex]]。
-- 设置/新对话/清缓存扩展：设置显示向量记忆条数并可清空（二次确认）；新对话清空消息 + 当前模型向量记忆；清缓存不影响消息/记忆/设置；`memoryCount` 与 `autoSpeak` 纳入 store（自动朗读偏好 `hd-autospeak-<key>`）。
+- 双工打断：生成中输入并发送会打断当前生成并排队新消息；保留非空已生成部分，空则回滚用户消息；无单独停止按钮；Enter 发送、Shift+Enter 换行并跳过 IME。
+- 持久化：`hd-messages-<key>` 保留最近 100 条；`hd-confirm-<key>` 确认标记；`hd-settings-<key>` 内部设置；`hd-memory-<key>` schema v2；`hd-autospeak-<key>`、`hd-notify-<key>`；按语言 `hd-proactive-<lang>`、`hd-proactive-freq-<lang>`、`hd-identity-<lang>`、`hd-user-<lang>`。清除缓存同时删确认标记并保留消息/记忆/设置/身份。
+- 上下文统一由 `context.ts` 构建：独立身份隐藏轮次 + 独立记忆隐藏轮次 + 保留历史 + 最新消息；预算计入身份/记忆；超窗旧消息进向量记忆；助手纯 emoji 消息过滤；最新单条过大只截内容保留模板。记忆细节见 [[langchain-vector-memory]]。
+- 语音：`speech.ts` 实现连续识别/interim/final/900ms 端点/自动发送/按句 TTS/barge-in/启动超时/静音退出；详见 [[streaming-voice-duplex]]。
+- 身份/主动预判/通知/表情/合规：见 [[local-chat-product-experience]]。
+- PWA 与离线：Service Worker 预缓存应用壳、图标、`ort/`；`/model[^/]*/` 绕过 SW，模型/embed 文件由 Cache Storage `haidass-model-v1` 管理；manifest/tokenizer/BGE manifest 走 `fetchModelJson` 网络优先+缓存回退，离线刷新已缓存模型可对话；详见 [[pwa-offline-shell]]。
+
+## 验证
+
+- agent-browser 无头 Chromium 验证：中英文标题/文案；设置无技术参数/后端词；MB 展示；首次确认只请求当前 `model`/`model-embed` 并缓存，刷新命中缓存，离线回答（`1+1`→`等于2。`）；清除缓存 UI 后 Cache 为空、消息保留；身份设定生效；主动开关+高频率约 36s 产生预判消息并继续积累；通知 stub 后台通知；emoji/表情包渲染；法律弹窗；移动端宽度无溢出（既有验证）。
+- WebGPU 可用时 `1+1`→`等于2。`，不可用时 WASM 生成正确；完整测试项见 README 验证章节。
 
 
 ## Timeline
@@ -75,6 +77,12 @@ updated: "2026-12-29T12:26:37"
   affects: [frontend-webgpu-duplex]
 
 - time: 2026-12-29T12:26:37
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T13:45:32
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth

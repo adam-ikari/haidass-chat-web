@@ -21,7 +21,28 @@ import type { InferenceEngine, BackendKind } from '@/lib/engine/types'
 import type { TokenEmbedder } from '@/lib/embedder'
 import { isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
 import { buildContext } from '@/lib/context'
+import { loadMemoryEmbedder, type MemoryEmbedder } from '@/lib/embed-model'
+import { decorateReply, stickerPromptHint, wantsSticker } from '@/lib/expression'
+import { buildIdentityBlock, loadIdentity } from '@/lib/identity'
+import type { LegalDocId } from '@/lib/legal'
 import { clearMemory as clearMemoryStore, initMemory } from '@/lib/memory'
+import {
+  PROACTIVE_FREQ_MS,
+  ensureQuestion,
+  isDuplicateThought,
+  loadNotifyEnabled,
+  loadProactiveEnabled,
+  loadProactiveFrequency,
+  notificationSupport,
+  proactivePrompt,
+  requestNotificationPermission,
+  saveNotifyEnabled,
+  saveProactiveEnabled,
+  saveProactiveFrequency,
+  showBrowserNotification,
+  type NotificationPermissionState,
+  type ProactiveFrequency,
+} from '@/lib/proactive'
 import {
   createSpeechStream,
   loadAutoSpeak,
@@ -40,6 +61,35 @@ let speechStream: SpeechStream | null = null
 let stopRequested = false
 let queuedSend: string | null = null
 let initPromise: Promise<void> | null = null
+let proactiveTimer: number | null = null
+let lastActivityAt = Date.now()
+let lastProactiveAt = 0
+
+function clearProactiveTimer(): void {
+  if (proactiveTimer !== null) {
+    window.clearTimeout(proactiveTimer)
+    proactiveTimer = null
+  }
+}
+
+function scheduleProactive(): void {
+  clearProactiveTimer()
+  const state = useChatStore.getState()
+  if (!state.proactiveEnabled || state.phase !== 'ready' || state.busy) return
+  const interval = PROACTIVE_FREQ_MS[state.proactiveFrequency]
+  const untilIdle = lastActivityAt + interval - Date.now()
+  const untilGap = lastProactiveAt ? lastProactiveAt + interval - Date.now() : 0
+  const delay = Math.max(0, untilIdle, untilGap)
+  proactiveTimer = window.setTimeout(() => {
+    proactiveTimer = null
+    void runProactive()
+  }, delay)
+}
+
+function noteUserActivity(): void {
+  lastActivityAt = Date.now()
+  scheduleProactive()
+}
 
 function cancelSpeech(): void {
   speechStream?.cancel()
@@ -71,10 +121,15 @@ export interface ChatState {
   genError: string | null
   input: string
   settingsOpen: boolean
+  infoDoc: LegalDocId | null
   alert: AlertKind
   memoryCount: number
   autoSpeak: boolean
-
+  notifyEnabled: boolean
+  notifyPermission: NotificationPermissionState
+  proactiveEnabled: boolean
+  proactiveFrequency: ProactiveFrequency
+ 
   init: () => Promise<void>
   loadModel: () => Promise<void>
   confirmDownload: () => Promise<void>
@@ -82,6 +137,7 @@ export interface ChatState {
   clearCacheAndRetry: () => Promise<void>
   clearCache: () => Promise<void>
   openSettings: (open: boolean) => void
+  openInfo: (doc: LegalDocId | null) => void
   setSetting: <K extends keyof Settings>(key: K, value: number) => void
   resetSettings: () => void
   setInput: (value: string) => void
@@ -92,10 +148,15 @@ export interface ChatState {
   confirmNewChat: () => Promise<void>
   clearMemory: () => void
   setAutoSpeak: (enabled: boolean) => void
+  setNotifyEnabled: (enabled: boolean) => Promise<void>
+  setProactiveEnabled: (enabled: boolean) => void
+  setProactiveFrequency: (frequency: ProactiveFrequency) => void
 }
-
+ 
 const initialConfirmed = isConfirmed()
 const initialMessages: ChatMessage[] = loadSavedMessages()
+const initialPermission = notificationSupport()
+const initialNotifyPref = loadNotifyEnabled()
 
 export const useChatStore = create<ChatState>()((set, get) => ({
   phase: initialConfirmed ? 'loading' : 'gate',
@@ -118,9 +179,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   genError: null,
   input: '',
   settingsOpen: false,
+  infoDoc: null,
   alert: null,
   memoryCount: 0,
   autoSpeak: loadAutoSpeak(),
+  notifyEnabled: initialNotifyPref && initialPermission === 'granted',
+  notifyPermission: initialPermission,
+  proactiveEnabled: loadProactiveEnabled(),
+  proactiveFrequency: loadProactiveFrequency(),
 
   init: () => {
     if (initPromise) return initPromise
@@ -169,24 +235,29 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       embedder = rt.embedder
       let memoryCount = 0
       try {
-        memoryCount = await initMemory(rt.tokenizer, rt.embedder)
+        let memoryEmbedder: MemoryEmbedder | null = null
+        try {
+          memoryEmbedder = await loadMemoryEmbedder({
+            onStart: (fromCache, total) =>
+              set({
+                loadText: copy.loadingEmbed(fromCache, 0, total / 1e6),
+                loadPct: fromCache ? 100 : 0,
+              }),
+            onProgress: (got, total, fromCache) =>
+              set({
+                loadText: copy.loadingEmbed(fromCache, got / 1e6, total / 1e6),
+                loadPct: Math.min(100, Math.round((got / total) * 100)),
+              }),
+          })
+        } catch (err) {
+          console.warn('embedding model unavailable; using token embeddings', err)
+        }
+        memoryCount = await initMemory(rt.tokenizer, rt.embedder, memoryEmbedder)
       } catch (err) {
         console.warn('memory store init failed', err)
       }
       const settings = clampSettings(loadSavedSettings() ?? {}, defaultSettings(rt.manifest))
-      const cacheNote =
-        rt.weightSource === 'cache'
-          ? copy.cacheNoteCache
-          : rt.cacheStored
-            ? copy.cacheNoteStored
-            : copy.cacheNoteUnavailable
-      const backendLabel =
-        rt.engine.kind === 'webgpu'
-          ? copy.backendWebGPU
-          : rt.fallbackReason
-            ? `${copy.backendWasm} · ${copy.backendFallback}`
-            : copy.backendWasm
-      const readyStatus = `${rt.manifest.name} · ${cacheNote} · ${backendLabel}`
+      const readyStatus = copy.statusReady
       const cached = rt.weightSource === 'cache' || rt.cacheStored
       set({
         phase: 'ready',
@@ -202,6 +273,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         loadPct: 100,
         memoryCount,
       })
+      lastActivityAt = Date.now()
+      scheduleProactive()
     } catch (err) {
       console.error(err)
       set({
@@ -240,7 +313,22 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     })
   },
 
-  openSettings: (open) => set({ settingsOpen: open }),
+  openSettings: (open) => {
+    if (!open) {
+      set({ settingsOpen: false })
+      return
+    }
+    const permission = notificationSupport()
+    set({
+      settingsOpen: true,
+      notifyPermission: permission,
+      notifyEnabled: loadNotifyEnabled() && permission === 'granted',
+    })
+  },
+
+  openInfo: (doc) => {
+    set({ infoDoc: doc })
+  },
 
   setSetting: (key, value) => {
     const next = clampSettings({ ...get().settings, [key]: value }, defaultSettings(get().manifest))
@@ -254,9 +342,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     set({ settings: next })
   },
 
-  setInput: (value) => set({ input: value, genError: null }),
-
+  setInput: (value) => {
+    noteUserActivity()
+    set({ input: value, genError: null })
+  },
+ 
   bargeIn: () => {
+    lastActivityAt = Date.now()
     cancelSpeech()
     if (get().busy) stopRequested = true
   },
@@ -266,6 +358,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (state.phase !== 'ready' || !engine || !tokenizer || !state.manifest) return
     const content = (textOverride ?? state.input).trim()
     if (!content) return
+    lastActivityAt = Date.now()
+    clearProactiveTimer()
     if (state.busy) {
       cancelSpeech()
       queuedSend = content
@@ -305,12 +399,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     })
 
     try {
+      const identityBlock = [
+        buildIdentityBlock(loadIdentity()),
+        wantsSticker(content) ? stickerPromptHint() : '',
+      ]
+        .filter(Boolean)
+        .join('')
       const ctx = await buildContext({
         tokenizer: tok,
         embedder,
         history: baseMessages,
         settings,
         maxSeq,
+        identityBlock,
       })
       const { ids, maxNew } = ctx
       set({ memoryCount: ctx.memoryCount, status: copy.statusPrefill(ids.length, ids.length) })
@@ -356,10 +457,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           speaker.flush()
           if (speechStream === speaker) speechStream = null
         }
-        const assistant: ChatMessage | null = finalText
-          ? { id: newMessageId(), role: 'assistant', content: finalText }
-          : null
-        const nextMessages = assistant ? [...baseMessages, assistant] : baseMessages
+        const decorated = finalText ? decorateReply(content, finalText) : null
+        const assistantMessages: ChatMessage[] = []
+        if (decorated) {
+          assistantMessages.push({ id: newMessageId(), role: 'assistant', content: decorated.text })
+          if (decorated.sticker) {
+            assistantMessages.push({
+              id: newMessageId(),
+              role: 'assistant',
+              content: decorated.sticker,
+            })
+          }
+        }
+        const nextMessages = [...baseMessages, ...assistantMessages]
         saveMessages(nextMessages)
         const secs = (performance.now() - tGen) / 1000
         const memoryNote =
@@ -370,6 +480,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           memoryCount: ctx.memoryCount,
           status: stopped ? '' : copy.statusDone(gen.length, secs) + memoryNote,
         })
+        const notifyBody = decorated
+          ? decorated.sticker
+            ? `${decorated.text} ${decorated.sticker}`
+            : decorated.text
+          : ''
+        if (!stopped && notifyBody && get().notifyEnabled && document.hidden) {
+          void showBrowserNotification(copy.notifyTitle, notifyBody)
+        }
       }
     } catch (err) {
       console.error(err)
@@ -389,6 +507,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       queuedSend = null
       set({ busy: false })
       if (next !== null) void get().send(next)
+      else scheduleProactive()
     }
   },
 
@@ -417,6 +536,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       memoryCount: 0,
       status: get().readyStatus || state.status,
     })
+    noteUserActivity()
   },
 
   clearMemory: () => {
@@ -429,4 +549,194 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (!enabled) cancelSpeech()
     set({ autoSpeak: enabled })
   },
+ 
+  setNotifyEnabled: async (enabled) => {
+    if (!enabled) {
+      saveNotifyEnabled(false)
+      set({ notifyEnabled: false })
+      return
+    }
+    const permission = await requestNotificationPermission()
+    saveNotifyEnabled(permission === 'granted')
+    set({
+      notifyPermission: permission,
+      notifyEnabled: permission === 'granted',
+      status:
+        permission === 'unsupported'
+          ? copy.notifyUnsupported
+          : permission === 'denied'
+            ? copy.notifyDenied
+            : get().status,
+    })
+  },
+ 
+  setProactiveEnabled: (enabled) => {
+    saveProactiveEnabled(enabled)
+    set({ proactiveEnabled: enabled })
+    if (enabled) noteUserActivity()
+    else clearProactiveTimer()
+  },
+ 
+  setProactiveFrequency: (frequency) => {
+    saveProactiveFrequency(frequency)
+    set({ proactiveFrequency: frequency })
+    if (get().proactiveEnabled) noteUserActivity()
+  },
 }))
+
+async function runProactive(): Promise<void> {
+  const state = useChatStore.getState()
+  if (
+    state.phase !== 'ready' ||
+    state.busy ||
+    !state.proactiveEnabled ||
+    !engine ||
+    !tokenizer ||
+    !state.manifest
+  ) {
+    if (state.phase === 'ready' && state.proactiveEnabled) scheduleProactive()
+    return
+  }
+  if (state.input.trim()) {
+    noteUserActivity()
+    return
+  }
+
+  const tok = tokenizer
+  const eng = engine
+  const manifest = state.manifest
+  const settings = {
+    ...state.settings,
+    maxNew: Math.min(state.settings.maxNew, 64),
+  }
+  const syntheticUser: ChatMessage = {
+    id: newMessageId(),
+    role: 'user',
+    content: proactivePrompt(),
+  }
+  const contextHistory = [...state.messages, syntheticUser]
+  cancelSpeech()
+  stopRequested = false
+  lastActivityAt = Date.now()
+  const speaker = state.autoSpeak ? createSpeechStream() : null
+  speechStream = speaker
+  let speechFed = ''
+  const feedSpeech = (text: string) => {
+    if (!speaker || !text) return
+    let common = 0
+    const min = Math.min(text.length, speechFed.length)
+    while (common < min && text.charCodeAt(common) === speechFed.charCodeAt(common)) common++
+    if (text.length > common) speaker.push(text.slice(common))
+    speechFed = text
+  }
+
+  useChatStore.setState({
+    busy: true,
+    genError: null,
+    streaming: '',
+    status: copy.statusPrefill(0, 0),
+  })
+
+  try {
+    const ctx = await buildContext({
+      tokenizer: tok,
+      embedder,
+      history: contextHistory,
+      settings,
+      maxSeq: manifest.maxSeq || 2048,
+      identityBlock: buildIdentityBlock(loadIdentity()),
+    })
+    const { ids, maxNew } = ctx
+    useChatStore.setState({
+      memoryCount: ctx.memoryCount,
+      status: copy.statusPrefill(ids.length, ids.length),
+    })
+    await tick()
+    await eng.reset()
+    let logits = await eng.prefill(ids)
+    const gen: number[] = []
+    let reply = ''
+    const tGen = performance.now()
+
+    for (let step = 0; step < maxNew; step++) {
+      if (stopRequested) break
+      const next = sampleNext(logits, gen, settings)
+      if (isStopToken(next)) break
+      gen.push(next)
+      reply = tok.decode(gen).trimStart()
+      feedSpeech(reply)
+      useChatStore.setState({ streaming: reply, status: copy.statusGenerating(gen.length) })
+      if (step + 1 >= maxNew) break
+      logits = await eng.step(next)
+      if ((step & 1) === 0) await tick()
+    }
+
+    const finalText = tok.decode(gen).trim()
+    if (stopRequested) {
+      cancelSpeech()
+      useChatStore.setState({ streaming: '', status: '' })
+    } else {
+      if (speaker) {
+        speaker.flush()
+        if (speechStream === speaker) speechStream = null
+      }
+      if (finalText) {
+        const decorated = decorateReply('', ensureQuestion(finalText), true)
+        const currentMessages = useChatStore.getState().messages
+        const duplicate = isDuplicateThought(
+          decorated.text,
+          currentMessages.slice(-8).map((m) => m.content),
+        )
+        if (duplicate) {
+          lastProactiveAt = Date.now()
+          lastActivityAt = Date.now()
+          useChatStore.setState({ streaming: '', status: '' })
+        } else {
+          const assistantMessages: ChatMessage[] = [
+            { id: newMessageId(), role: 'assistant', content: decorated.text },
+          ]
+          if (decorated.sticker) {
+            assistantMessages.push({
+              id: newMessageId(),
+              role: 'assistant',
+              content: decorated.sticker,
+            })
+          }
+          const nextMessages = [...currentMessages, ...assistantMessages]
+          saveMessages(nextMessages)
+          const secs = (performance.now() - tGen) / 1000
+          const memoryNote =
+            ctx.memoryUsed > 0 ? ` · ${copy.memoryUsedNote(ctx.memoryUsed)}` : ''
+          useChatStore.setState({
+            messages: nextMessages,
+            streaming: '',
+            memoryCount: ctx.memoryCount,
+            status: copy.statusDone(gen.length, secs) + memoryNote,
+          })
+          lastProactiveAt = Date.now()
+          lastActivityAt = Date.now()
+          const notifyBody = decorated.sticker
+            ? `${decorated.text} ${decorated.sticker}`
+            : decorated.text
+          if (useChatStore.getState().notifyEnabled && document.hidden) {
+            void showBrowserNotification(copy.notifyTitle, notifyBody)
+          }
+        }
+      } else {
+        useChatStore.setState({ streaming: '', status: '' })
+      }
+    }
+  } catch (err) {
+    console.warn('proactive generation failed', err)
+    cancelSpeech()
+    useChatStore.setState({ streaming: '', status: '' })
+  } finally {
+    if (speechStream === speaker) speechStream = null
+    stopRequested = false
+    useChatStore.setState({ busy: false })
+    const next = queuedSend
+    queuedSend = null
+    if (next !== null) void useChatStore.getState().send(next)
+    else scheduleProactive()
+  }
+}

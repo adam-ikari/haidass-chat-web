@@ -1,5 +1,6 @@
-import type { Settings } from './config'
+import { LANG, type Settings } from './config'
 import type { TokenEmbedder } from './embedder'
+import { isEmojiOnly } from './expression'
 import type { ChatMessage } from './inference'
 import { addMessagesToMemory, getMemoryCount, retrieveRelevantMemory } from './memory'
 import type { HaidassTokenizer } from './tokenizer'
@@ -10,6 +11,7 @@ export interface ContextInput {
   history: ChatMessage[]
   settings: Settings
   maxSeq: number
+  identityBlock?: string
 }
 
 export interface ContextResult {
@@ -26,16 +28,27 @@ function messageTemplate(m: ChatMessage): string {
   return `<|im_start|>${m.role}\n${m.content}<|im_end|>\n`
 }
 
+function memoryTemplate(memoryBlock: string): string {
+  if (!memoryBlock) return ''
+  const ack = LANG === 'zh' ? '好的，我记得这些内容。' : 'Got it, I remember.'
+  return `<|im_start|>user\n${memoryBlock}<|im_end|>\n<|im_start|>assistant\n${ack}<|im_end|>\n`
+}
+
+function identityTemplate(identityBlock: string): string {
+  if (!identityBlock) return ''
+  const ack = LANG === 'zh' ? '好的，我会记住。' : 'Got it.'
+  return `<|im_start|>user\n${identityBlock}<|im_end|>\n<|im_start|>assistant\n${ack}<|im_end|>\n`
+}
+
 function renderPrompt(
   tokenizer: HaidassTokenizer,
   history: ChatMessage[],
   memoryBlock: string,
+  identityBlock: string,
 ): number[] {
-  let text = ''
-  for (let i = 0; i < history.length; i++) {
-    const m = history[i]
-    const withMemory = Boolean(memoryBlock) && i === history.length - 1 && m.role === 'user'
-    text += `<|im_start|>${m.role}\n${withMemory ? memoryBlock : ''}${m.content}<|im_end|>\n`
+  let text = identityTemplate(identityBlock) + memoryTemplate(memoryBlock)
+  for (const m of history) {
+    text += `<|im_start|>${m.role}\n${m.content}<|im_end|>\n`
   }
   text += '<|im_start|>assistant\n'
   return tokenizer.encode(text)
@@ -69,7 +82,9 @@ function truncateContent(
  *   trimmed (head + tail) if it alone exceeds the prompt budget
  */
 export async function buildContext(input: ContextInput): Promise<ContextResult> {
-  const { tokenizer: tok, history, settings, maxSeq } = input
+  const { tokenizer: tok, history: rawHistory, settings, maxSeq } = input
+  const identityBlock = input.identityBlock ?? ''
+  const history = rawHistory.filter((m) => !(m.role === 'assistant' && isEmojiOnly(m.content)))
   if (!history.length) {
     return {
       ids: [],
@@ -85,7 +100,7 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
   const wanted = Math.max(1, Math.round(settings.maxNew))
   const reserve = Math.min(Math.max(64, wanted), Math.max(64, maxSeq - 128))
   const promptBudget = Math.max(128, maxSeq - reserve)
-  const memoryBudget = Math.min(320, Math.floor(promptBudget * 0.2))
+  const memoryBudget = Math.min(280, Math.floor(promptBudget * 0.2))
   const assistantHeader = tok.encode('<|im_start|>assistant\n').length
 
   const lastIndex = history.length - 1
@@ -93,16 +108,13 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
   const query = lastMessage.role === 'user' ? lastMessage.content.trim() : ''
   const countTokens = (text: string) => tok.encode(text).length
   const baseCosts = history.map((m) => countTokens(messageTemplate(m)))
-
-  const latestCost = (memoryBlock: string) => {
-    if (!memoryBlock || lastMessage.role !== 'user') return baseCosts[lastIndex]
-    return countTokens(
-      `<|im_start|>user\n${memoryBlock}${lastMessage.content}<|im_end|>\n`,
-    )
-  }
-
+  const memoryCost = (memoryBlock: string) =>
+    memoryBlock ? countTokens(memoryTemplate(memoryBlock)) : 0
+  const identityCost = identityBlock ? countTokens(identityTemplate(identityBlock)) : 0
+ 
   const fitKeepFrom = (memoryBlock: string): number => {
-    let total = assistantHeader + latestCost(memoryBlock)
+    let total =
+      assistantHeader + identityCost + memoryCost(memoryBlock) + baseCosts[lastIndex]
     if (total > promptBudget) return lastIndex
     for (let i = lastIndex - 1; i >= 0; i--) {
       total += baseCosts[i]
@@ -131,7 +143,7 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
   }
 
   let kept = history.slice(keepFrom)
-  let ids = renderPrompt(tok, kept, memory.text)
+  let ids = renderPrompt(tok, kept, memory.text, identityBlock)
 
   // Exact-token safety net: drop oldest kept messages if template boundaries differ.
   while (ids.length > promptBudget && kept.length > 1) {
@@ -139,14 +151,17 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
     compressedMessages++
     keepFrom++
     kept = history.slice(keepFrom)
-    ids = renderPrompt(tok, kept, memory.text)
+    ids = renderPrompt(tok, kept, memory.text, identityBlock)
   }
 
   // The newest message alone is too large: trim only its content, keeping template tags.
   if (ids.length > promptBudget && kept.length === 1) {
     let block = memory.text
     const prefixCost = (memoryBlock: string) =>
-      countTokens(`<|im_start|>user\n${memoryBlock}<|im_end|>\n`) + assistantHeader
+      identityCost +
+      memoryCost(memoryBlock) +
+      countTokens('<|im_start|>user\n<|im_end|>\n') +
+      assistantHeader
     let overhead = prefixCost(block)
     if (promptBudget - overhead < 16 && block) {
       block = ''
@@ -156,7 +171,7 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
     let budget = Math.max(8, promptBudget - overhead)
     for (let attempt = 0; attempt < 5; attempt++) {
       const content = truncateContent(tok, lastMessage.content, budget)
-      ids = renderPrompt(tok, [{ ...lastMessage, content }], block)
+      ids = renderPrompt(tok, [{ ...lastMessage, content }], block, identityBlock)
       if (ids.length <= promptBudget) break
       budget -= ids.length - promptBudget + 2
     }

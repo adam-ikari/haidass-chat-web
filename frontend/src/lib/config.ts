@@ -6,7 +6,6 @@ export const IM_START = 36800
 export const IM_END = 36801
 export const STOP_IDS = new Set([0, IM_END])
 export const CACHE_NAME = 'haidass-model-v1'
-export const APPROX_MODEL_MB = 151
 
 export function detectModelKey(): ModelKey {
   if (typeof window !== 'undefined') {
@@ -21,6 +20,9 @@ export function detectModelKey(): ModelKey {
 export const MODEL_KEY: ModelKey = detectModelKey()
 export const LANG: Lang = MODEL_KEY
 export const MODEL_BASE = MODEL_KEY === 'zh' ? 'model-zh/' : 'model/'
+export const EMBED_BASE = MODEL_KEY === 'zh' ? 'model-embed-zh/' : 'model-embed-en/'
+export const EMBED_APPROX_MB = MODEL_KEY === 'zh' ? 24 : 34
+export const APPROX_MODEL_MB = 151 + EMBED_APPROX_MB
 
 export interface Manifest {
   key: string
@@ -53,7 +55,7 @@ export interface Settings {
 export function defaultSettings(manifest?: Manifest | null): Settings {
   const d = manifest?.defaults
   return {
-    temperature: d?.temperature ?? (MODEL_KEY === 'zh' ? 0.5 : 0.6),
+    temperature: d?.temperature ?? (MODEL_KEY === 'zh' ? 0.3 : 0.4),
     topP: d?.topP ?? 0.9,
     maxNew: d?.maxNew ?? (MODEL_KEY === 'zh' ? 160 : 256),
     repPenalty: d?.repPenalty ?? 1.05,

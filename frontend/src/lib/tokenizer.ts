@@ -31,7 +31,7 @@ const { enc: BYTE_ENC, dec: BYTE_DEC } = bytesToUnicode();
 const txtEnc = new TextEncoder();
 const txtDec = new TextDecoder('utf-8');
 
-interface TokenizerFile {
+export interface TokenizerFile {
   model: {
     vocab: Record<string, number>;
     merges: [string, string][];

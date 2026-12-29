@@ -31,8 +31,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Model files are managed by the app's Cache Storage (weights can be 151 MB each).
-  if (/\/model(?:-zh)?\//.test(url.pathname)) return;
+  // Model files are managed by the app's Cache Storage (weights can be 140+ MB each).
+  if (/\/model[^/]*\//.test(url.pathname)) return;
 
   if (request.mode === 'navigate') {
     event.respondWith((async () => {
