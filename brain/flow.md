@@ -2,7 +2,7 @@
 slug: flow
 title: Key flows
 role: key flows
-updated: "2026-12-29T12:15:29"
+updated: "2026-12-29T12:20:33"
 ---
 
 # Key flows
@@ -63,7 +63,7 @@ sequenceDiagram
     S->>TTS: 按句切分缓冲并 speak（边生成边朗读）
     S->>E: step(next)
     U->>S: 说话 interim / 文字发送 / 新消息
-    S->>S: bargeIn()：cancel speech + 打断当前轮；final/新消息入队
+    S->>S: bargeIn()：开口/打字/发送取消 speech + 打断当前轮；final/静音提交/新消息入队
   end
   S->>TTS: flush() 朗读剩余文本
   S->>S: 保存消息到 localStorage（最近100条）
@@ -76,7 +76,7 @@ sequenceDiagram
 - 设置面板“对话记忆（向量检索）”显示当前模型记忆条数；清空记忆 → AlertDialog 确认 → 清空 LangChain 内存库并删除 `hd-memory-<key>`；另一模型不受影响。
 - 清除缓存（设置面板）→ AlertDialog 二次确认 → 删除当前模型 Cache Storage 权重并移除 `hd-confirm-<key>`；消息、向量记忆与设置不受影响。
 - 新对话按钮（仅 ready 且有消息显示）→ AlertDialog 确认 → 清空消息、当前模型向量记忆、写回 `[]`、重置引擎历史与朗读。
-- 语音：Composer 麦克风启动连续识别（interim 实时回填输入框，final 自动发送），自动朗读开关控制生成中流式 TTS；任何语音/文字新输入立即打断生成与朗读。启动阶段先显示“正在启动语音识别”，收到 `onstart` 才进入“正在聆听”；8 秒未启动超时提示并复位，连续 3 次 no-speech 自动关闭；再次点击麦克风 `abort()` 停止且不自动重启。
+- 语音：Composer 麦克风启动连续识别（interim 实时回填输入框，final 自动发送），自动朗读开关控制生成中流式 TTS；任何语音/文字新输入立即打断生成与朗读。启动阶段先显示“正在启动语音识别”，收到 `onstart` 才进入“正在聆听”；8 秒未启动超时提示并复位，连续 3 次 no-speech 自动关闭；再次点击麦克风 `abort()` 停止且不自动重启。interim 后 900ms 静音（或浏览器自然 `onend`）自动提交为 final 并发送，随后 `abort()` 旧会话重启，避免无 final/重复 final；打字即打断生成与 TTS（保留部分回复和输入），点击麦克风也先停止朗读。
 
 ## PWA 安装与离线启动
 

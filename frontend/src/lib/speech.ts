@@ -98,6 +98,7 @@ export interface RecognitionController {
 
 const START_TIMEOUT_MS = 8000
 const RESTART_DELAY_MS = 200
+const SILENCE_COMMIT_MS = 900
 
 /** Start continuous streaming recognition with honest start/listening state. */
 export function startRecognition(options: RecognitionOptions): RecognitionController | null {
@@ -114,6 +115,8 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   let restartTimer: number | null = null
   let startTimer: number | null = null
   let noSpeechCount = 0
+  let pendingInterim = ''
+  let silenceTimer: number | null = null
 
   const setPhase = (next: RecognitionPhase) => {
     if (phase === next) return
@@ -130,11 +133,16 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
       window.clearTimeout(startTimer)
       startTimer = null
     }
+    if (silenceTimer !== null) {
+      window.clearTimeout(silenceTimer)
+      silenceTimer = null
+    }
   }
 
   const fail = (code: string) => {
     if (!active) return
     active = false
+    pendingInterim = ''
     clearTimers()
     setPhase('idle')
     options.onError?.(code)
@@ -142,6 +150,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
 
   const start = () => {
     if (!active) return
+    pendingInterim = ''
     clearTimers()
     setPhase('starting')
     try {
@@ -171,6 +180,28 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     }
     setPhase('listening')
   }
+  const scheduleCommit = () => {
+    if (silenceTimer !== null) window.clearTimeout(silenceTimer)
+    silenceTimer = window.setTimeout(() => {
+      silenceTimer = null
+      commitPending()
+    }, SILENCE_COMMIT_MS)
+  }
+
+  const commitPending = () => {
+    if (!active) return
+    const text = pendingInterim.trim()
+    pendingInterim = ''
+    if (!text) return
+    options.onFinal(text)
+    // End this recognition session so the browser cannot emit the same utterance again.
+    try {
+      rec.abort()
+    } catch {
+      // ignore
+    }
+  }
+
   rec.onresult = (event) => {
     if (!active) return
     noSpeechCount = 0
@@ -191,9 +222,20 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
       else interim += transcript
     }
     const interimTrim = interim.trim()
-    if (interimTrim) options.onInterim(interimTrim)
     const finalTrim = finalText.trim()
-    if (finalTrim) options.onFinal(finalTrim)
+    if (finalTrim) {
+      pendingInterim = ''
+      if (silenceTimer !== null) {
+        window.clearTimeout(silenceTimer)
+        silenceTimer = null
+      }
+      options.onFinal(finalTrim)
+    }
+    if (interimTrim) {
+      pendingInterim = interimTrim
+      scheduleCommit()
+      options.onInterim(interimTrim)
+    }
   }
   rec.onerror = (event) => {
     const code = event?.error || 'unknown'
@@ -225,6 +267,14 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
       window.clearTimeout(startTimer)
       startTimer = null
     }
+    if (silenceTimer !== null) {
+      window.clearTimeout(silenceTimer)
+      silenceTimer = null
+    }
+    // Browser ended while showing only interim text: submit it before restarting.
+    const pending = pendingInterim.trim()
+    pendingInterim = ''
+    if (pending) options.onFinal(pending)
     // Continuous full-duplex listening: restart after the browser's idle end.
     setPhase('starting')
     if (restartTimer === null) {
@@ -242,6 +292,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   const stopInternal = (abort: boolean) => {
     if (!active) return
     active = false
+    pendingInterim = ''
     clearTimers()
     try {
       if (abort) rec.abort()

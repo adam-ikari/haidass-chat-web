@@ -97,6 +97,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
       setVoiceError(copy.micUnsupported)
       return
     }
+    useChatStore.getState().bargeIn()
     recRef.current = controller
     setMicActive(true)
   }
@@ -114,7 +115,10 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
           <Textarea
             ref={textareaRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              if (e.target.value !== input) useChatStore.getState().bargeIn()
+              setInput(e.target.value)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [speech, tts, asr, duplex, web-speech]
 created: "2026-12-29T11:58:12"
-updated: "2026-12-29T12:15:16"
+updated: "2026-12-29T12:20:33"
 ---
 
 <!-- compiled_truth -->
@@ -26,6 +26,8 @@ updated: "2026-12-29T12:15:16"
 
 - Playwright 注入 SpeechRecognition/SpeechSynthesis stub：验证 `continuous=true/interimResults=true/lang=zh-CN`；interim 更新输入框且状态含“正在聆听”；final 自动发送并收到回答；生成期间 `__spoken` 在状态仍为“正在生成”时已有分句（3 个 chunk，lang=zh-CN）；生成中触发 interim 会调用 `speechSynthesis.cancel()`、终止生成，随后 final 正确发送新问题并保存交替历史。
 - 将 `SpeechRecognition`/`speechSynthesis`/`SpeechSynthesisUtterance` 置空：麦克风禁用并提示不支持，朗读开关不渲染，页面零报错。
+- **实时端点检测（不依赖浏览器 final 时机）**：`pendingInterim` 记录当前 interim；每次 interim 重置 900ms 静音计时，超时无新结果即 `onFinal(text)` 自动发送并 `abort()` 当前识别会话再重启，防止浏览器不产 final 或重复产 final；浏览器自然 `onend` 时若仍有 `pendingInterim` 也先提交一次再重启；自然 final 优先并清除静音计时，避免重复发送。
+- **打字即时打断与启动抢先**：Composer 文本输入 `onChange` 即调用 `store.bargeIn()`：用户打字（尚未发送）就取消 `speechSynthesis` 并停止当前生成（保留部分回复与输入内容），发送时按既有双工逻辑继续新轮；点击麦克风启动识别前也会先 `bargeIn()` 停止正在播放的 TTS。测试验证仅 interim 900ms 自动发送一次、`onend` 携带 interim 只发送一次、自然 final 只发送一次、打字打断后历史保持 user/assistant 交替且输入 `1+1` 可继续发送。
 
 
 ## Timeline
@@ -43,6 +45,12 @@ updated: "2026-12-29T12:15:16"
   affects: [streaming-voice-duplex]
 
 - time: 2026-12-29T12:15:16
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
+  affects: [streaming-voice-duplex]
+
+- time: 2026-12-29T12:20:33
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
