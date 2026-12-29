@@ -19,6 +19,7 @@ import type { TokenEmbedder } from '@/lib/embedder'
 import { isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
 import { buildContext } from '@/lib/context'
 import { loadMemoryEmbedder, type MemoryEmbedder } from '@/lib/embed-model'
+import { hasSeenOnboarding, markOnboardingSeen } from '@/lib/onboarding'
 import {
   buildProactiveGuide,
   proactiveCue,
@@ -84,7 +85,7 @@ function clearProactiveTimer(): void {
 function scheduleProactive(): void {
   clearProactiveTimer()
   const state = useChatStore.getState()
-  if (!state.proactiveEnabled || state.phase !== 'ready' || state.busy) return
+  if (!state.proactiveEnabled || state.phase !== 'ready' || state.busy || state.onboardOpen) return
   const interval = PROACTIVE_FREQ_MS[state.proactiveFrequency]
   const untilIdle = lastActivityAt + interval - Date.now()
   const untilGap = lastProactiveAt ? lastProactiveAt + interval - Date.now() : 0
@@ -138,6 +139,7 @@ export interface ChatState {
   notifyPermission: NotificationPermissionState
   proactiveEnabled: boolean
   proactiveFrequency: ProactiveFrequency
+  onboardOpen: boolean
  
   init: () => Promise<void>
   loadModel: () => Promise<void>
@@ -160,6 +162,12 @@ export interface ChatState {
   setNotifyEnabled: (enabled: boolean) => Promise<void>
   setProactiveEnabled: (enabled: boolean) => void
   setProactiveFrequency: (frequency: ProactiveFrequency) => void
+  finishOnboarding: (options: {
+    proactive: boolean
+    frequency: ProactiveFrequency
+    notify: boolean
+  }) => Promise<void>
+  skipOnboarding: () => void
 }
  
 const initialMessages: ChatMessage[] = loadSavedMessages()
@@ -195,6 +203,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   notifyPermission: initialPermission,
   proactiveEnabled: loadProactiveEnabled(),
   proactiveFrequency: loadProactiveFrequency(),
+  onboardOpen: false,
 
   init: () => {
     if (initPromise) return initPromise
@@ -280,6 +289,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         status: readyStatus,
         loadPct: 100,
         memoryCount,
+        onboardOpen: !hasSeenOnboarding(),
       })
       lastActivityAt = Date.now()
       scheduleProactive()
@@ -615,6 +625,22 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     saveProactiveFrequency(frequency)
     set({ proactiveFrequency: frequency })
     if (get().proactiveEnabled) noteUserActivity()
+  },
+
+  finishOnboarding: async ({ proactive, frequency, notify }) => {
+    markOnboardingSeen()
+    set({ onboardOpen: false })
+    get().setProactiveEnabled(proactive)
+    get().setProactiveFrequency(frequency)
+    if (notify) await get().setNotifyEnabled(true)
+    else if (get().notifyEnabled) await get().setNotifyEnabled(false)
+    scheduleProactive()
+  },
+
+  skipOnboarding: () => {
+    markOnboardingSeen()
+    set({ onboardOpen: false })
+    scheduleProactive()
   },
 }))
 

@@ -14,13 +14,14 @@
 - **用户点击后下载与缓存**：未缓存时打开先停在确认页，点击“下载并开始聊天”后才发起模型请求并流式下载、显示 MB 进度；说明中写明约多少 MB、会使用网络流量、移动网络下可能产生费用。不设勾选框，也不因旧确认记录或缓存被清空而自动开始下载。已有完整缓存时打开直接进入对话，无需再点确认；若缓存被清空则重新回到确认页。中文约 175 MB（151 + 24），英文约 185 MB（151 + 34）。下载内容缓存在 Cache Storage `haidass-model-v1`，离线可对话；清除缓存后需重新点击下载，聊天记录、记忆和设置保留。
 - **语言模型隔离**：默认按浏览器语言选择（`zh*` → 中文，否则英文），可用 `?model=en|zh` 覆盖；只下载/使用当前语言模型。
 - **对话**：生成期间可继续输入并发送以打断当前回复（保留已生成部分）；Enter 发送、Shift+Enter 换行；按模型保存最近 100 条消息到 `hd-messages-<key>`；新对话需二次确认并同时清空记忆与对话状态。
+- **首次使用引导**：模型就绪后首次弹出引导，默认打开主动对话（中频率）和浏览器通知，可逐项关闭或改频率；点击“保存并开始聊天”后才保存偏好并在该点击中请求通知权限；“暂不开启”保持关闭；两种选择都记 `hd-onboard-<key>`，之后不再弹出，设置里随时可改。
 - **真实对话模拟层**：`conversation.ts` 对用户输入做意图分类（问候、提问、负面情绪、分享顺利小事、纠正、身份试探、道别、请求、近况），维护 `hd-convo-<key>` 对话状态（话题、意图、轮次、用户/助手最近一句、最多 5 条待说想法）。问候/道别/身份试探使用本地轮换的自然短回复，不依赖小模型运气；其他回合生成贴近当前轮次的具体回应指引（引用用户原话并区分“分享顺利小事/负面感受/提问/纠正”），再交给本地模型生成；模型输出经 `dialogue.ts` 清洗，去掉模板标签、角色前缀、提示词/规则回声、内部推理、括号舞台说明，以及“作为AI/语言模型/助手”等自我暴露；模型输出里若不自然出现 AI 身份表述则按身份自然带过；主动消息只在清洗后写入可见记录，不把原始生成流或内心草稿显示到界面。
 - **对话记忆**：上下文上限 2048，按 `maxNew` 预留生成窗口。超出的旧轮次切句并合并为约 220 字符的块，用本地 BGE 模型编码（文档不加前缀，query 使用 BGE 检索前缀；CLS pooling + L2 normalize），写入 LangChain.js `MemoryVectorStore`。检索预算为 prompt 预算的 20%（上限 280 tokens），相似度阈值 0.45，最多取 5 条；记忆作为独立历史 user/assistant 轮次注入，不改写当前用户消息，不做文本摘要。存 `hd-memory-<key>`（schema v2，含 embedder 标识）。
 - **身份设定**：设置里可填“它的身份”（名字/性格/角色，最多 120 字符）和“怎么称呼你”（最多 40 字符）。作为隐藏的身份指令轮次进入上下文，不写入聊天记录；存 `hd-identity-<lang>` / `hd-user-<lang>`。
 - **后台主动对话与预判**：设置里有开关与频率：高 30 秒、中 2 分钟、低 10 分钟；关闭后清除定时器。页面保持打开（含后台标签页）时，静默达到所选时间后先推测用户接下来可能想说的话，再主动接话或提问；用户未回复时每到一个周期继续从新角度积累新的想法和主动消息，用户发消息后这些内容都在上下文中并重置计时。隐藏提示不保存在聊天记录；回复保证带问号；与最近 8 条内容去掉标点/emoji 后相同的想法会跳过，不重复写入。存 `hd-proactive-<lang>`、`hd-proactive-freq-<lang>`。
 - **浏览器通知**：需用户授权；页面在后台时对新回复或主动消息显示系统通知。仅页面打开时可用，关闭页面后不会推送或主动发起（纯静态站无服务端推送）。存 `hd-notify-<key>`。
   - 主动计时与频率：高 30 秒 / 中 2 分钟 / 低 10 分钟；开启后无用户输入会持续积累新想法并重置间隔，发送消息重置计时。
-- **表情与表情包**：模型词表不含 emoji，界面按回复/用户消息的关键词自动附加合适 emoji（如 😂、🤔、🎉）；用户要“表情包/emoji”时额外发送一条大号表情消息。表情消息仅用于显示，构造模型上下文时过滤掉助手表情消息，避免污染提示。隐藏提示会阻止模型声称“发不了”。
+- **表情与表情包**：模型词表不含 emoji，界面按回复/用户消息的关键词自动附加合适 emoji（如 😂、🤔、🎉）；用户要“表情包/emoji”时额外发送一条大号表情消息；纯 emoji 回复允许：用户只发 emoji 时按映射回复独立纯 emoji，模型输出纯 emoji 也不会被清洗掉，ChatArea 以 44–48px 显示。表情消息仅用于显示，构造模型上下文时过滤掉助手纯 emoji 消息，避免污染提示。隐藏提示会阻止模型声称“发不了”。
 - **流式语音**：浏览器 Web Speech API 连续识别（interim 写入输入框、final 自动发送、900ms 静音自动提交）与 speechSynthesis 按句朗读；说话/发送/新消息会打断生成与朗读；支持启动超时、连续静音自动关闭、点击停止；自动朗读存 `hd-autospeak-<key>`。
 - **可安装 PWA 与离线**：Service Worker 预缓存应用壳、图标与本地 `ort/` 资产（ONNX Runtime Web）；`/model*` 请求不进入 SW 缓存，由应用自己的 Cache Storage 管理；manifest、tokenizer 也缓存并支持离线回退；已加载模型离线可用。
 - **设置与界面**：设置包含身份、后台主动对话、浏览器通知、对话记忆、下载与缓存、隐私/使用声明/许可；不显示温度、Top-P、生成长度、重复惩罚、后端等技术项（默认温度中文 0.3 / 英文 0.4）。聊天/记忆/设置使用“保存”，下载内容使用“缓存”。支持中英文文案、深浅色、移动端安全区、触控目标 ≥ 44px、可滚动弹窗与吸底操作栏。
@@ -111,7 +112,7 @@ PRIVACY.md / TERMS.md / LICENSES.md / LICENSE
 - **上下文注入顺序**：身份隐藏轮次 → 记忆隐藏轮次 → 保留的历史消息 → 当前消息；预算计算计入身份块；助手纯 emoji 消息不进入模型上下文。
 - **对话模拟 / 主动 / 通知**：`conversation.ts` 记录话题、意图与 `pendingThoughts`；`buildReplyGuide()` 按当轮意图给模型靠近当前消息的简短指引（引用用户原话），问候、道别、身份试探由本地固定短回复处理；`sanitizeAssistantReply()` 过滤提示词回声、括号舞台说明和 AI 自我暴露。主动生成时 `buildProactiveGuide()` 作为隐藏规则、`proactiveCue()` 作为最后隐藏提示，不写入聊天记录；只对清洗后的 `sanitizeProactiveReply()` 结果做去重（最近 8 条）与显示，生成过程不把原始流写入 `streaming`；`ensureQuestion()` 用轮换的短追问兜底；`isDuplicateThought()` 相同内容跳过保存并继续计时。无用户输入时按周期继续积累待说想法（`pendingThoughts` 最多 5 条），通知仅在 `document.hidden` 且已授权时由 `new Notification` 或 Service Worker `showNotification` 发送。
 - **PWA**：`vite.config.ts` 构建插件把带 hash 的资源、图标、manifest、`ort/` 写入 `web/sw.js`；导航网络优先回退缓存 `index.html`，同源静态缓存优先，`/model[^/]*/` 交给应用缓存。
-- **存储键**：Cache `haidass-model-v1`；`hd-settings-<key>`、`hd-messages-<key>`、`hd-memory-<key>`、`hd-convo-<key>`、`hd-notify-<key>`、`hd-autospeak-<key>`；`hd-proactive-<lang>`、`hd-proactive-freq-<lang>`、`hd-identity-<lang>`、`hd-user-<lang>`。旧 `hd-confirm-<key>` 不再读取，也不触发下载。
+- **存储键**：Cache `haidass-model-v1`；`hd-settings-<key>`、`hd-messages-<key>`、`hd-memory-<key>`、`hd-convo-<key>`、`hd-onboard-<key>`、`hd-notify-<key>`、`hd-autospeak-<key>`；`hd-proactive-<lang>`、`hd-proactive-freq-<lang>`、`hd-identity-<lang>`、`hd-user-<lang>`。旧 `hd-confirm-<key>` 不再读取，也不触发下载。
 
 ## 验证
 
@@ -122,6 +123,8 @@ PRIVACY.md / TERMS.md / LICENSES.md / LICENSE
   - 隐私/声明/许可：确认页与设置均可打开隐私政策、使用声明、许可证说明；内容含 GDPR、CCPA/CPRA、LGPD、PIPL 及模型/组件许可；设置内打开隐私后按 Escape 返回设置。
   - 身份：设置“它的身份/怎么称呼你”后，回复使用设定身份和称呼（如“小满/小明”）；持久化到 `hd-identity-zh` / `hd-user-zh`。
   - 真实对话模拟：问候返回本地自然短句；累/纠结、分享顺利小事、换工作、问“你是AI吗”、道别分别返回贴合语境的回复；`你是AI吗` 不暴露 AI 身份；`hd-convo-zh` 记录意图与 `pendingThoughts`；主动消息连续两个周期产出不同想法，正文无提示词、规则、预测、内部思考、模型/助手等泄漏。
+  - 首次使用引导：模型就绪后首次弹窗，含主动对话开关（默认开）、高/中/低频率（默认中）和通知开关；保存时写入 `hd-onboard-zh=1`、`hd-proactive-zh=1`、`hd-proactive-freq-zh=medium`，通知权限允许时 `hd-notify-zh=1`；刷新不再弹窗；清除 `hd-onboard-zh` 后点“暂不开启”写入 `hd-onboard-zh=1` 且保持 `hd-proactive-zh=0`、不再弹窗。
+  - 纯 emoji：用户发送“😊”返回独立纯 emoji 助手消息。
   - 后台主动对话与预判：默认开关关闭、频率中；选中高（30 秒）后等待约 36 秒生成预判式主动消息，含问号与 😊，隐藏提示不写入 `hd-messages-zh`；用户不回复时按周期继续积累新想法，重复内容被 `isDuplicateThought` 跳过（再等 36 秒消息数保持不变）；设置持久化 `hd-proactive-zh=1`、`hd-proactive-freq-zh=high`；关闭开关后 `hd-proactive-zh=0`，再等待 34 秒不再新增消息。
   - 通知：stub `Notification` 且页面后台时，开启通知后主动消息触发系统通知（title “闲聊”，body 为消息内容）；通知偏好 `hd-notify-zh=1`。
   - 表情：输入“给我发个表情包”得到一句短回复和独立大号表情消息（😭，48px 渲染）；输入“今天好开心”回复末尾带 😂；表情消息从模型上下文过滤。

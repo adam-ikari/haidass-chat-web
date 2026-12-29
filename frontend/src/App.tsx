@@ -8,6 +8,7 @@ import { Composer } from '@/components/Composer'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { InfoDialog } from '@/components/InfoDialog'
 import { ConfirmDialogs } from '@/components/ConfirmDialogs'
+import { OnboardingDialog } from '@/components/OnboardingDialog'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
 import { useChatStore } from '@/store/useChatStore'
@@ -71,6 +72,7 @@ export default function App() {
       <SettingsDialog />
       <InfoDialog />
       <ConfirmDialogs />
+      <OnboardingDialog />
     </div>
   )
 }

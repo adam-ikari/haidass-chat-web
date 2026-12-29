@@ -1,4 +1,5 @@
 import { LANG, MODEL_KEY } from './config'
+import { isEmojiOnly } from './expression'
 
 export type TurnIntent =
   | 'greeting'
@@ -198,7 +199,26 @@ function pick<T>(items: T[], turn: number): T {
 }
 
 /** Deterministic social replies so greetings/deflections never depend on model luck. */
+const EMOJI_REPLY_MAP: Array<[RegExp, string[]]> = [
+  [/[\u{1F62D}\u{1F622}\u{1F97A}]/u, ['🫂', '🥺', '😢']],
+  [/[\u{1F602}\u{1F923}\u{1F604}\u{1F601}]/u, ['😂', '😄', '🤣']],
+  [/[\u2764\u{1F495}\u{1F970}\u{1F60D}]/u, ['🥰', '❤️']],
+  [/[\u{1F44D}\u{1F44C}\u{1F64F}]/u, ['👍', '😊']],
+  [/[\u{1F634}\u{1F62A}]/u, ['😴', '😪']],
+  [/[\u{1F389}\u{1F973}\u{1F382}]/u, ['🎉', '🥳']],
+  [/[\u{1F914}\u{1F9D0}]/u, ['🤔', '👀']],
+  [/[\u{1F621}\u{1F620}]/u, ['😤', '😠']],
+]
+
+function emojiReplyFor(text: string, turn: number): string {
+  for (const [pattern, replies] of EMOJI_REPLY_MAP) {
+    if (pattern.test(text)) return pick(replies, turn)
+  }
+  return pick(['😊', '🙂', '👋'], turn)
+}
+
 export function fixedReplyFor(text: string, state: ConversationState, preferredName = ''): string | null {
+  if (isEmojiOnly(text)) return emojiReplyFor(text, state.turn)
   const intent = classifyUserTurn(text)
   const zh = LANG === 'zh'
   const name = preferredName.trim()

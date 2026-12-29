@@ -81,6 +81,15 @@ export interface Copy {
   notifyUnsupported: string
   notifyDenied: string
   notifyTitle: string
+  onboardTitle: string
+  onboardDesc: string
+  onboardProactiveLabel: string
+  onboardProactiveDesc: string
+  onboardFreqLabel: string
+  onboardNotifyLabel: string
+  onboardNotifyDesc: string
+  onboardSave: string
+  onboardSkip: string
   micStart: string
   micStop: string
   listening: string
@@ -197,6 +206,15 @@ const zh: Copy = {
   notifyUnsupported: '当前浏览器不支持通知。',
   notifyDenied: '通知权限被拒绝，请在浏览器的站点设置中允许通知。',
   notifyTitle: '闲聊',
+  onboardTitle: '让闲聊主动找你',
+  onboardDesc: '第一次使用，可以先选好这两项；之后都能在设置里改。',
+  onboardProactiveLabel: '主动对话',
+  onboardProactiveDesc: '页面打开时，静默一段时间后它会主动接话或提问。',
+  onboardFreqLabel: '主动频率',
+  onboardNotifyLabel: '浏览器通知',
+  onboardNotifyDesc: '允许后，页面在后台时对新回复或主动消息显示通知；关闭页面后不会通知。',
+  onboardSave: '保存并开始聊天',
+  onboardSkip: '暂不开启',
   micStart: '开始语音输入',
   micStop: '停止语音输入',
   listening: '正在聆听…',
@@ -314,6 +332,15 @@ const en: Copy = {
   notifyUnsupported: 'Notifications are not supported in this browser.',
   notifyDenied: 'Notification permission is denied. Allow notifications in your browser site settings.',
   notifyTitle: 'Small Talk',
+  onboardTitle: 'Let Small Talk reach out first',
+  onboardDesc: 'First time here. Choose these two now; you can change them later in settings.',
+  onboardProactiveLabel: 'Proactive chat',
+  onboardProactiveDesc: 'While this page is open, it starts a topic or asks a question after a period of quiet.',
+  onboardFreqLabel: 'How often',
+  onboardNotifyLabel: 'Browser notifications',
+  onboardNotifyDesc: 'If allowed, shows a notification for new replies or proactive messages while the page is in the background; none after you close the page.',
+  onboardSave: 'Save and start chatting',
+  onboardSkip: 'Not now',
   micStart: 'Start voice input',
   micStop: 'Stop voice input',
   listening: 'Listening…',

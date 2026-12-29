@@ -70,7 +70,7 @@ export function sanitizeProactiveReply(text: string): string {
     .map(stripRolePrefix)
     .filter((s) => s.length > 0 && !metaRe.test(s) && !AI_SELF_RE.test(s))
   const result = joinSentences(kept)
-  return /[A-Za-z\u4e00-\u9fff0-9]{2,}/.test(result) ? result : ''
+  return /[A-Za-z\u4e00-\u9fff0-9]{2,}|\p{Extended_Pictographic}/u.test(result) ? result : ''
 }
 
 /** Clean normal replies: strip template tags, role labels and self-descriptions as an AI. */
