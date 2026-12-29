@@ -52,20 +52,25 @@ function joinSentences(parts: string[]): string {
   return (LANG === 'zh' ? parts.join('') : parts.join(' ')).replace(/\s+/g, ' ').trim()
 }
 
-/** Minimal hidden cue; no topic or conversational move is preset. */
-export function proactiveCue(): string {
-  return LANG === 'zh' ? '（安静了一会儿）' : '(A quiet moment passes.)'
-}
-
 /** Remove prompt echoes, reasoning, stage directions and role labels from proactive output. */
+const PROACTIVE_META_RE =
+  /(?:直接发|发(?:这|那)?句|说(?:这|那)?句|发消息|主动开口|想发(?:的)?话|该不该发|要不要发|写一句|这句话|下一句|send (?:this|that|a message)|message itself|speaks? first)/i
+const PROACTIVE_PREFIX_RE =
+  /^(?:(?:那就|那|好|嗯)[，,、\s]*)?(?:直接|主动)?(?:发|说|回复)(?:一句|这句|消息|句话)?[：:，,]\s*/i
+
 export function sanitizeProactiveReply(text: string): string {
-  const cleaned = stripStageDirections(text)
+  const cleaned = stripStageDirections(text).replace(PROACTIVE_PREFIX_RE, '').trim()
   if (!cleaned) return ''
   const metaRe = LANG === 'zh' ? ZH_META_RE : EN_META_RE
   const kept = splitSentences(cleaned)
     .map(stripRolePrefix)
     .filter(
-      (s) => s.length > 0 && !metaRe.test(s) && !AI_SELF_RE.test(s) && !INNER_LEAK_RE.test(s),
+      (s) =>
+        s.length > 0 &&
+        !metaRe.test(s) &&
+        !PROACTIVE_META_RE.test(s) &&
+        !AI_SELF_RE.test(s) &&
+        !INNER_LEAK_RE.test(s),
     )
   const result = joinSentences(kept)
   return /[A-Za-z\u4e00-\u9fff0-9]{2,}|\p{Extended_Pictographic}/u.test(result) ? result : ''

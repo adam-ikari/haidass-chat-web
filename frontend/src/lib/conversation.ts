@@ -315,13 +315,11 @@ export function buildStoryReplySystem(outline: string): string {
     : `${base}\nHere is the story outline and setting you just sketched. Use it to tell the whole story naturally and vividly, then end it cleanly. Do not mention the outline, setting, inner activity, or prompts:\n${outline}`
 }
 
-/** Proactive turn: speak from the latest background thought without a preset scene. */
-export function buildProactiveSystem(thought: string): string {
-  const base = buildChatSystem()
-  const clean = thought.replace(/\s+/g, ' ').trim().slice(0, 240)
+/** Background candidate generation: say one natural opening line, no preset scene. */
+export function buildProactiveCandidateSystem(): string {
   return LANG === 'zh'
-    ? `${base}\n你刚才在心里想到：${clean}\n如果想把它说出来，就自然发一条消息；不要解释、评价或提到这个念头本身。`
-    : `${base}\nA moment ago you thought to yourself: ${clean}\nIf it feels natural to say, send one message; do not explain or mention the thought itself.`
+    ? '你是“闲聊”，此刻正在和对方聊天。你想主动说点什么，就直接用日常口语说出那句消息，像平时发消息一样；不要解释、不要评价、不要提到“发消息”“发这句”“句子”“开口”或“想法”，不要写角色名、引号或换行。'
+    : 'You are Small Talk chatting with someone. If you want to speak first, write the exact message you would send in everyday language; do not explain, comment, or mention sending, a message, a sentence, speaking up, or a thought, and do not include a speaker label, quotes, or line breaks.'
 }
 
 /** Clear the consumed background thought after a proactive message. */

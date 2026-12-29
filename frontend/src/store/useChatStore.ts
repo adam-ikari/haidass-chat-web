@@ -55,14 +55,13 @@ import {
 import { loadMemoryEmbedder, type MemoryEmbedder } from '@/lib/embed-model'
 import { hasSeenOnboarding, markOnboardingSeen } from '@/lib/onboarding'
 import {
-  proactiveCue,
   sanitizeAssistantReply,
   sanitizeProactiveReply,
   sanitizeStoryOutline,
 } from '@/lib/dialogue'
 import {
   buildInnerSystem,
-  buildProactiveSystem,
+  buildProactiveCandidateSystem,
   buildReplySystem,
   buildStoryOutlineSystem,
   buildStoryReplySystem,
@@ -125,10 +124,12 @@ let lastProactiveAt = 0
 let modelUpdateDepth = 0
 
 const CONTINUOUS_GAP_MS = 3000
+const CONTINUOUS_IDLE_GAP_MS = 15000
 let continuousTimer: number | null = null
 let continuousEpoch = 0
 let continuousRunning = false
 let continuousFailures = 0
+let continuousSignature = ''
 const initialContinuous = loadConversationState()
 let predictedInput = initialContinuous.prediction
 let predictedReply = initialContinuous.predictionReply
@@ -230,6 +231,12 @@ async function runContinuous(): Promise<void> {
     .join('\n')
   const draft = state.input.trim().slice(0, 160)
   const settings = state.settings
+  const signature = `${state.messages.length}|${recent}|${draft}`
+  if (signature === continuousSignature) {
+    continuousRunning = false
+    scheduleContinuous(CONTINUOUS_IDLE_GAP_MS)
+    return
+  }
   try {
     const predictionPrompt =
       LANG === 'zh'
@@ -273,11 +280,11 @@ async function runContinuous(): Promise<void> {
     }
     if (shouldStop()) return
     const innerRes = await generateFastReply({
-      system: buildInnerSystem(),
+      system: buildProactiveCandidateSystem(),
       user:
         LANG === 'zh'
-          ? `最近的聊天：\n${recent || '（还没有聊天）'}\n此刻你独自在心里想：对方可能接着说什么？你真实的第一反应是什么？只写一两句私下想法。`
-          : `Recent conversation:\n${recent || '(no messages yet)'}\nAlone with your thoughts, what might they say next and what is your honest first reaction? Write one or two private sentences.`,
+          ? `最近的聊天：\n${recent || '（还没有聊天）'}\n直接写出你想主动发给对方的一句自然消息，不要复述对方说过的话。`
+          : `Recent conversation:\n${recent || '(no messages yet)'}\nWrite the one natural message you would send them now; do not repeat what they said.`,
       settings: { ...settings, temperature: Math.max(settings.temperature, 0.6), maxNew: 36 },
       maxNew: 36,
       shouldStop,
@@ -287,10 +294,17 @@ async function runContinuous(): Promise<void> {
       if (thought) {
         const existing = loadConversationState()
         if (!isDuplicateThought(thought, existing.innerThoughts)) observeInnerThought(thought)
-        if (!isDuplicateThought(thought, [existing.backgroundThought])) observeBackgroundThought(thought)
+        const candidate = sanitizeProactiveReply(thought)
+        if (
+          candidate &&
+          !isDuplicateThought(candidate, existing.innerThoughts) &&
+          !isDuplicateThought(candidate, [existing.backgroundThought])
+        )
+          observeBackgroundThought(candidate)
       }
     }
     continuousFailures = 0
+    continuousSignature = signature
   } catch (err) {
     continuousFailures += 1
     if (continuousFailures === 1) console.warn('continuous background activity failed', err)
@@ -337,7 +351,7 @@ function scheduleProactive(): void {
 function noteUserActivity(): void {
   lastActivityAt = Date.now()
   scheduleProactive()
-  if (continuousTimer === null && !continuousRunning) scheduleContinuous()
+  scheduleContinuous()
 }
 
 function cancelSpeech(): void {
@@ -1291,8 +1305,38 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         repetitionPenalty: Math.max(1.05, value.repPenalty),
       })
       const keepQuickVisible = quickAccepted
-      const generateVisible = async (systemText: string): Promise<{ text: string; tokens: number }> => {
+      const continueFrom = quickAccepted && quickAcceptedText ? quickAcceptedText.trim() : ''
+      const continueCue =
+        LANG === 'zh'
+          ? '（接着你刚才那句继续说，只补充新内容，不要重复已经说过的部分，也不要提续写或提示。）'
+          : '(Continue from your previous sentence with new content only; do not repeat what was already said or mention continuing or prompts.)'
+      const joinContinuation = (prefix: string, next: string): string => {
+        if (!prefix) return next
+        if (!next) return prefix
+        const needsSpace = /[A-Za-z0-9]$/.test(prefix) && /^[A-Za-z0-9]/.test(next)
+        return `${prefix}${needsSpace ? ' ' : ''}${next}`
+      }
+      const generateVisible = async (
+        systemText: string,
+        continuationOf = '',
+      ): Promise<{ text: string; tokens: number }> => {
         gen.length = 0
+        const history = continuationOf
+          ? [
+              ...baseMessages,
+              { id: newMessageId(), role: 'assistant' as const, content: continuationOf },
+              { id: newMessageId(), role: 'user' as const, content: continueCue },
+            ]
+          : baseMessages
+        const compose = (part: string): string =>
+          continuationOf ? joinContinuation(continuationOf, part) : part
+        const streamVisible = (part: string, status: string) => {
+          if (keepQuickVisible && !continuationOf) return
+          const visible = compose(part)
+          if (!visible) return
+          feedSpeech(visible)
+          set({ streaming: visible, status })
+        }
         if (!stopRequested && !isStory && (await isSlowModelCached())) {
           try {
             set({ status: copy.thinking })
@@ -1301,22 +1345,23 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             set({ memoryCount })
             const res = await generateSlowReply({
               system,
-              history: baseMessages,
+              history,
               maxNewTokens: Math.min(settings.maxNew, 300),
               ...slowSampling(settings),
               shouldStop: () => stopRequested,
               onToken: (cumulative) => {
-                if (keepQuickVisible) return
-                feedSpeech(cumulative)
-                set({
-                  streaming: cumulative,
-                  status: copy.statusGenerating(Math.ceil(cumulative.length / 2)),
-                })
+                streamVisible(
+                  cumulative,
+                  copy.statusGenerating(Math.ceil(compose(cumulative).length / 2)),
+                )
               },
             })
             if (stopRequested) return { text: '', tokens: 0 }
             gen.length = res.tokens
-            return { text: sanitizeAssistantReply(res.text), tokens: res.tokens }
+            return {
+              text: compose(sanitizeAssistantReply(res.text)),
+              tokens: res.tokens,
+            }
           } catch (err) {
             if (stopRequested) return { text: '', tokens: 0 }
             console.warn('slow model reply failed, falling back to base engine', err)
@@ -1326,7 +1371,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         const ctx = await buildContext({
           tokenizer: tok,
           embedder,
-          history: baseMessages,
+          history,
           settings,
           maxSeq,
           systemBlock: systemText,
@@ -1348,14 +1393,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             shouldStop: () => stopRequested,
             onToken: (reply, tokens) => {
               gen.length = tokens
-              if (keepQuickVisible) return
-              feedSpeech(reply)
-              set({ streaming: reply, status: copy.statusGenerating(tokens) })
+              streamVisible(reply, copy.statusGenerating(tokens))
             },
           })
           if (stopRequested || res.stopped) return { text: '', tokens: 0 }
           gen.length = res.tokens
-          return { text: sanitizeAssistantReply(res.text.trim()), tokens: res.tokens }
+          return {
+            text: compose(sanitizeAssistantReply(res.text.trim())),
+            tokens: res.tokens,
+          }
         } catch (err) {
           if (stopRequested) return { text: '', tokens: 0 }
           console.warn('fast worker full reply failed; falling back to main engine', err)
@@ -1370,15 +1416,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (isStopToken(next)) break
           gen.push(next)
           reply = tok.decode(gen).trimStart()
-          if (!keepQuickVisible) {
-            feedSpeech(reply)
-            set({ streaming: reply, status: copy.statusGenerating(gen.length) })
-          }
+          streamVisible(reply, copy.statusGenerating(gen.length))
           if (step + 1 >= maxNew) break
           logits = await eng.step(next)
           await tick()
         }
-        return { text: sanitizeAssistantReply(tok.decode(gen).trim()), tokens: gen.length }
+        return {
+          text: compose(sanitizeAssistantReply(tok.decode(gen).trim())),
+          tokens: gen.length,
+        }
       }
       const revisionNote = (decision: AnswerDecision): string => {
         const zh = LANG === 'zh'
@@ -1392,7 +1438,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           : 'The previous draft failed quality adjudication and may be off-topic, incomplete, or unnatural. Answer the user directly with concrete, complete, sensible content; avoid filler, question repetition, or mentioning adjudication.'
       }
       if (!stopRequested && !skipSlow && !storySerial) {
-        const first = await generateVisible(baseReplySystem)
+        const first = await generateVisible(baseReplySystem, continueFrom)
         let chosenText = first.text
         let chosenTokens = first.tokens
         if (!stopRequested) {
@@ -1408,7 +1454,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 reason: 'revise',
                 source: 'semantic-decision-model',
               }
-          if (!firstVerdict.accepted && !stopRequested) {
+          if (!firstVerdict.accepted && !stopRequested && !quickAccepted) {
             set({ status: copy.thinking })
             await tick()
             cancelSpeech()
@@ -1558,22 +1604,25 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
         const assistantId = precomputedAssistantMessages[0]?.id ?? newMessageId()
         const shownQuick = quickAccepted && quickAcceptedText ? quickAcceptedText.trim() : ''
+        const finalTrimmed = finalText.trim()
+        const quickMessage = shownQuick
+          ? [{ id: assistantId, role: 'assistant' as const, content: finalTrimmed || shownQuick }]
+          : []
+        const quickCombined = shownQuick && finalTrimmed && finalTrimmed.startsWith(shownQuick)
         const assistantMessages: ChatMessage[] =
           precomputedAssistantMessages.length > 0
             ? precomputedAssistantMessages
             : [
                 ...(shownQuick
-                  ? [
-                      {
-                        id: finalText.trim() === shownQuick ? assistantId : newMessageId(),
-                        role: 'assistant' as const,
-                        content: shownQuick,
-                      },
-                    ]
-                  : []),
-                ...(finalText && finalText.trim() !== shownQuick
-                  ? [{ id: assistantId, role: 'assistant' as const, content: finalText }]
-                  : []),
+                  ? quickCombined || !finalTrimmed
+                    ? quickMessage
+                    : [
+                        { id: newMessageId(), role: 'assistant' as const, content: shownQuick },
+                        { id: assistantId, role: 'assistant' as const, content: finalText },
+                      ]
+                  : finalText
+                    ? [{ id: assistantId, role: 'assistant' as const, content: finalText }]
+                    : []),
                 ...(correctionText
                   ? [{ id: newMessageId(), role: 'assistant' as const, content: correctionText }]
                   : []),
@@ -1775,7 +1824,7 @@ async function runProactive(): Promise<void> {
 
   pauseContinuous()
   const background = loadConversationState()
-  const backgroundThought = (background.backgroundThought || background.innerThought).trim()
+  const backgroundThought = background.backgroundThought.trim()
   if (!backgroundThought) {
     noteUserActivity()
     scheduleContinuous()
@@ -1805,146 +1854,47 @@ async function runProactive(): Promise<void> {
     return
   }
   if (!proactiveDecision.speak) {
+    clearBackgroundThought()
     noteUserActivity()
     scheduleContinuous()
     return
   }
-  const tok = tokenizer
-  const eng = engine
-  const manifest = state.manifest
-  const settings = state.settings
-  const syntheticUser: ChatMessage = {
+  const finalText = sanitizeProactiveReply(backgroundThought)
+  const current = useChatStore.getState()
+  const duplicate =
+    !finalText ||
+    isDuplicateThought(
+      finalText,
+      current.messages.slice(-8).map((m) => m.content),
+    )
+  if (duplicate) {
+    clearBackgroundThought()
+    noteUserActivity()
+    scheduleContinuous()
+    return
+  }
+  const assistantMessage: ChatMessage = {
     id: newMessageId(),
-    role: 'user',
-    content: proactiveCue(),
+    role: 'assistant',
+    content: finalText,
   }
-  const contextHistory = [...state.messages, syntheticUser]
-  cancelSpeech()
-  stopRequested = false
+  const nextMessages = [...current.messages, assistantMessage]
+  saveMessages(nextMessages)
+  observeAssistantTurn(finalText, true)
+  lastProactiveAt = Date.now()
   lastActivityAt = Date.now()
-
-  useChatStore.setState({
-    busy: true,
-    genError: null,
-    streaming: '',
-    status: copy.statusPrefill(0, 0),
-  })
-
-  try {
-    const ctx = await buildContext({
-      tokenizer: tok,
-      embedder,
-      history: contextHistory,
-      settings,
-      maxSeq: manifest.maxSeq || 2048,
-      systemBlock: buildProactiveSystem(backgroundThought),
-      identityBlock: buildIdentityBlock(loadIdentity()),
-    })
-    const { ids, maxNew } = ctx
-    useChatStore.setState({
-      memoryCount: ctx.memoryCount,
-      status: copy.statusPrefill(ids.length, ids.length),
-    })
-    await tick()
-    const gen: number[] = []
-    const tGen = performance.now()
-    let rawProactive = ''
-    try {
-      const res = await generateFastTokens({
-        ids,
-        settings,
-        maxNew,
-        shouldStop: () => stopRequested,
-      })
-      if (!stopRequested && !res.stopped) {
-        gen.length = res.tokens
-        rawProactive = res.text.trim()
-      }
-    } catch (fastErr) {
-      console.warn('fast worker proactive failed; falling back to main engine', fastErr)
-      await eng.reset()
-      let logits = await eng.prefill(ids)
-      for (let step = 0; step < maxNew; step++) {
-        if (stopRequested) break
-        const next = sampleNext(logits, gen, settings)
-        if (isStopToken(next)) break
-        gen.push(next)
-        // Keep proactive output hidden while generating; only sanitized text reaches the UI.
-        useChatStore.setState({ status: copy.statusGenerating(gen.length) })
-        if (step + 1 >= maxNew) break
-        logits = await eng.step(next)
-        await tick()
-      }
-      rawProactive = tok.decode(gen).trim()
-    }
-
-    const finalText = sanitizeProactiveReply(rawProactive)
-    if (stopRequested) {
-      cancelSpeech()
-      useChatStore.setState({ streaming: '', status: '' })
-    } else {
-      if (finalText) {
-        const currentMessages = useChatStore.getState().messages
-        const duplicate = isDuplicateThought(
-          finalText,
-          currentMessages.slice(-8).map((m) => m.content),
-        )
-        if (duplicate) {
-          lastProactiveAt = Date.now()
-          lastActivityAt = Date.now()
-          useChatStore.setState({ streaming: '', status: '' })
-        } else {
-          const assistantMessages: ChatMessage[] = [
-            { id: newMessageId(), role: 'assistant', content: finalText },
-          ]
-          const nextMessages = [...currentMessages, ...assistantMessages]
-          saveMessages(nextMessages)
-          observeAssistantTurn(finalText, true)
-          const secs = (performance.now() - tGen) / 1000
-          const memoryNote =
-            ctx.memoryUsed > 0 ? ` · ${copy.memoryUsedNote(ctx.memoryUsed)}` : ''
-          useChatStore.setState({
-            messages: nextMessages,
-            streaming: '',
-            memoryCount: ctx.memoryCount,
-            status: copy.statusDone(gen.length, secs) + memoryNote,
-          })
-          lastProactiveAt = Date.now()
-          lastActivityAt = Date.now()
-          if (useChatStore.getState().autoSpeak) {
-            const speaker = createSpeechStream()
-            speechStream = speaker
-            speaker.push(finalText)
-            speaker.flush()
-            if (speechStream === speaker) speechStream = null
-          }
-          const notifyBody = finalText
-          if (useChatStore.getState().notifyEnabled && document.hidden) {
-            void showBrowserNotification(copy.notifyTitle, notifyBody)
-          }
-        }
-      } else {
-        useChatStore.setState({ streaming: '', status: '' })
-      }
-      clearBackgroundThought()
-    }
-  } catch (err) {
-    console.warn('proactive generation failed', err)
-    cancelSpeech()
-    useChatStore.setState({ streaming: '', status: '' })
-  } finally {
-    stopRequested = false
-    lastProactiveAt = Date.now()
-    lastActivityAt = Date.now()
-    useChatStore.setState({ busy: false })
-    const next = queuedSend
-    queuedSend = null
-    if (next !== null) {
-      if (useChatStore.getState().modelUpdating) useChatStore.setState({ input: next })
-      else void useChatStore.getState().send(next)
-    } else {
-      scheduleProactive()
-      scheduleContinuous()
-    }
+  useChatStore.setState({ messages: nextMessages, streaming: '', status: copy.statusReady })
+  clearBackgroundThought()
+  if (useChatStore.getState().autoSpeak) {
+    const speaker = createSpeechStream()
+    speechStream = speaker
+    speaker.push(finalText)
+    speaker.flush()
+    if (speechStream === speaker) speechStream = null
   }
+  if (useChatStore.getState().notifyEnabled && document.hidden) {
+    void showBrowserNotification(copy.notifyTitle, finalText)
+  }
+  scheduleProactive()
+  scheduleContinuous()
 }
