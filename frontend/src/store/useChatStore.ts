@@ -813,6 +813,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             if (stopRequested) break
             let text = sanitizeAssistantReply(partResult.text)
             if (text.startsWith(prompt)) text = text.slice(prompt.length).trim()
+            if (text.length > 100) {
+              const cut = Math.max(
+                text.lastIndexOf('。'),
+                text.lastIndexOf('！'),
+                text.lastIndexOf('？'),
+                text.lastIndexOf('\n'),
+              )
+              if (cut >= text.length * 0.55) text = text.slice(0, cut + 1).trim()
+            }
             if (!text) break
             precomputedAssistantMessages.push({
               id: newMessageId(),

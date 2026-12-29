@@ -66,6 +66,9 @@ def main() -> None:
             old.unlink()
         for name in FILES:
             shutil.copy2(exported / name, OUT / name)
+        cfg = json.loads((OUT / 'config.json').read_text())
+        cfg['_name_or_path'] = REPO
+        (OUT / 'config.json').write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + '\n')
 
         data = quantized.read_bytes()
         parts = []

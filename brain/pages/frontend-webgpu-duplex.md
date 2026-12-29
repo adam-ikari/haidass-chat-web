@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T17:14:26"
+updated: "2026-12-29T18:03:34"
 ---
 
 <!-- compiled_truth -->
@@ -169,4 +169,10 @@ updated: "2026-12-29T17:14:26"
   kind: decision
   summary: "新增可选慢速聊天模型 Qwen2.5-0.5B-Instruct q4f16（约 490MB，WebGPU 优先/WASM 回退，仅非故事场景，带记忆与知识 grounding）；故事采用独立 TinyStoriesAdv_92M 中文小模型（本地 int8 ONNX 约 96MB，按需确认并缓存），Jev 新增 story_serial 编排，分 3 段流式多条消息并可打断；英文暂回退基础引擎。"
   source: "2026-12-29 模型分工与故事专家"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T18:03:34
+  kind: decision
+  summary: "故事专家改为独立 Web Worker 流式推理（避免 WASM 推理阻塞主线程/语音），主线程按 token 接收并通过终止 worker 实现打断；故事消息按句末截断减少跨段半句；Jev story 路由原型补充“给我讲个睡前故事”等并重新生成向量；故事转换脚本规范化 config.json 的 _name_or_path 以保证部署与客户端清单字节一致。"
+  source: "2026-12-29 故事路由与下载修复"
   affects: [frontend-webgpu-duplex]
