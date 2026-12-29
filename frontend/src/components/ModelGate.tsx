@@ -41,7 +41,7 @@ export function ModelGate() {
           </Badge>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          {copy.gateBody(APPROX_MODEL_MB)}
+          {gateCached ? copy.gateCachedBody : copy.gateBody(APPROX_MODEL_MB)}
         </p>
         <Button
           type="button"

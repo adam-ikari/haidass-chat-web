@@ -97,34 +97,6 @@ export function saveSettings(s: Settings): void {
   }
 }
 
-export function confirmStorageKey(): string {
-  return `hd-confirm-${MODEL_KEY}`
-}
-
-export function isConfirmed(): boolean {
-  try {
-    return localStorage.getItem(confirmStorageKey()) === '1'
-  } catch {
-    return false
-  }
-}
-
-export function setConfirmed(): void {
-  try {
-    localStorage.setItem(confirmStorageKey(), '1')
-  } catch {
-    // ignore: confirmation still applies for this page load
-  }
-}
-
-export function clearConfirmed(): void {
-  try {
-    localStorage.removeItem(confirmStorageKey())
-  } catch {
-    // ignore
-  }
-}
-
 export interface StoredMessage {
   id: string
   role: 'user' | 'assistant'

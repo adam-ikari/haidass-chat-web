@@ -11,7 +11,7 @@
 ## 功能
 
 - **本地对话**：主模型约 151 MB（按行 int8 量化；31 层、宽度 512、8 头、QK-Norm、部分 RoPE、3 抽头 Canon 卷积、Layer-0 value residual、每头 sigmoid 门控、SwiGLU、第 2 层 bigram/trigram 查表记忆、tied lm_head）。WebGPU 可用时走 WGSL 管线，否则自动回退 Rust→WebAssembly SIMD。界面不显示后端/参数等技术信息。
-- **确认后下载与缓存**：首次使用未确认时零模型请求；确认后流式下载并显示 MB 进度。中文约 175 MB（151 + 24），英文约 185 MB（151 + 34）。下载内容缓存在 Cache Storage `haidass-model-v1`，刷新/再次打开直接命中缓存，可离线对话；清除缓存后需重新下载，聊天记录、记忆和设置保留。
+- **用户点击后下载与缓存**：每次打开先停在确认页，点击“下载并开始聊天”后才发起模型请求并流式下载、显示 MB 进度；说明中写明约多少 MB、会使用网络流量、移动网络下可能产生费用。不设勾选框，也不因旧确认记录或缓存被清空而自动开始下载；已有完整缓存时显示“开始聊天”，点击后直接使用缓存，无权重/embed 下载。中文约 175 MB（151 + 24），英文约 185 MB（151 + 34）。下载内容缓存在 Cache Storage `haidass-model-v1`，离线可对话；清除缓存后需重新点击下载，聊天记录、记忆和设置保留。
 - **语言模型隔离**：默认按浏览器语言选择（`zh*` → 中文，否则英文），可用 `?model=en|zh` 覆盖；只下载/使用当前语言模型。
 - **对话**：生成期间可继续输入并发送以打断当前回复（保留已生成部分）；Enter 发送、Shift+Enter 换行；按模型保存最近 100 条消息到 `hd-messages-<key>`；新对话需二次确认并同时清空记忆。
 - **对话记忆**：上下文上限 2048，按 `maxNew` 预留生成窗口。超出的旧轮次切句并合并为约 220 字符的块，用本地 BGE 模型编码（文档不加前缀，query 使用 BGE 检索前缀；CLS pooling + L2 normalize），写入 LangChain.js `MemoryVectorStore`。检索预算为 prompt 预算的 20%（上限 280 tokens），相似度阈值 0.45，最多取 5 条；记忆作为独立历史 user/assistant 轮次注入，不改写当前用户消息，不做文本摘要。存 `hd-memory-<key>`（schema v2，含 embedder 标识）。
@@ -110,14 +110,14 @@ PRIVACY.md / TERMS.md / LICENSES.md / LICENSE
 - **上下文注入顺序**：身份隐藏轮次 → 记忆隐藏轮次 → 保留的历史消息 → 当前消息；预算计算计入身份块；助手纯 emoji 消息不进入模型上下文。
 - **主动对话 / 通知**：模块级定时器，`noteUserActivity()` 重置；生成时使用临时隐藏 user 消息，不写入消息存储；`proactivePrompt()` 指示模型基于上下文与已主动说过的内容预测用户下一句并换新角度；`isDuplicateThought()` 规范化比较最近 8 条，重复则跳过保存并继续计时；主动回复经 `ensureQuestion()` 保证问号；无用户输入时按周期继续生成，消息留在对话上下文中；通知仅在 `document.hidden` 且已授权时由 `new Notification` 或 Service Worker `showNotification` 发送。
 - **PWA**：`vite.config.ts` 构建插件把带 hash 的资源、图标、manifest、`ort/` 写入 `web/sw.js`；导航网络优先回退缓存 `index.html`，同源静态缓存优先，`/model[^/]*/` 交给应用缓存。
-- **存储键**：Cache `haidass-model-v1`；`hd-confirm-<key>`、`hd-settings-<key>`、`hd-messages-<key>`、`hd-memory-<key>`、`hd-notify-<key>`、`hd-autospeak-<key>`；`hd-proactive-<lang>`、`hd-proactive-freq-<lang>`、`hd-identity-<lang>`、`hd-user-<lang>`。
+- **存储键**：Cache `haidass-model-v1`；`hd-settings-<key>`、`hd-messages-<key>`、`hd-memory-<key>`、`hd-notify-<key>`、`hd-autospeak-<key>`；`hd-proactive-<lang>`、`hd-proactive-freq-<lang>`、`hd-identity-<lang>`、`hd-user-<lang>`。旧 `hd-confirm-<key>` 不再读取，也不触发下载。
 
 ## 验证
 
 - `cd frontend && npx tsc -b`、`npm run lint`（仅既有 shadcn fast-refresh 警告）、`npx vite build --emptyOutDir false` 通过。
 - agent-browser 无头 Chromium 已验证：
   - 品牌与文案：中文标题/页头“闲聊”、英文“Small Talk”；设置内无温度/Top-P/最大长度/重复惩罚/后端字样；下载确认、缓存、加载进度显示 MB；聊天/记忆用“保存”、下载内容用“缓存”。
-  - 首次确认下载：请求本地 `model-zh` 与 `model-embed-zh`（约 175 MB），刷新命中缓存无权重/embed 网络请求；离线刷新并回答；清除缓存后 `haidass-model-v1` 为空、确认标记删除、消息保留；`ort/` 本地加载。
+  - 下载同意：确认页无勾选框，按钮“下载并开始聊天（约 175 MB）”，正文写明会使用网络流量、移动网络可能产生费用；点击前 0 个模型请求；模拟写入旧 `hd-confirm-zh=1` 并清空 Cache Storage 后刷新仍停在确认页、无自动下载；下载完成后刷新显示“已缓存”与“开始聊天”，正文不再提示下载流量，点击直接进入。
   - 隐私/声明/许可：确认页与设置均可打开隐私政策、使用声明、许可证说明；内容含 GDPR、CCPA/CPRA、LGPD、PIPL 及模型/组件许可；设置内打开隐私后按 Escape 返回设置。
   - 身份：设置“它的身份/怎么称呼你”后，回复使用设定身份和称呼（如“小满/小明”）；持久化到 `hd-identity-zh` / `hd-user-zh`。
   - 后台主动对话与预判：默认开关关闭、频率中；选中高（30 秒）后等待约 36 秒生成预判式主动消息，含问号与 😊，隐藏提示不写入 `hd-messages-zh`；用户不回复时按周期继续积累新想法，重复内容被 `isDuplicateThought` 跳过（再等 36 秒消息数保持不变）；设置持久化 `hd-proactive-zh=1`、`hd-proactive-freq-zh=high`；关闭开关后 `hd-proactive-zh=0`，再等待 34 秒不再新增消息。

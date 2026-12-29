@@ -22,6 +22,7 @@ export interface Copy {
   cacheCleared: string
   gateTitle: (label: string) => string
   gateBody: (mb: number) => string
+  gateCachedBody: string
   gateCached: string
   gateNeedsDownload: (mb: number) => string
   gateConfirmDownload: (label: string, mb: number) => string
@@ -133,7 +134,8 @@ const zh: Copy = {
   cacheCleared: '已清除缓存，下次使用需要重新下载。',
   gateTitle: (_label) => '开始聊天前需要下载',
   gateBody: (mb) =>
-    `需要下载约 ${mb} MB 的内容并缓存到这台设备，之后打开就不用再下载。下载期间请保持页面打开。`,
+    `需要下载约 ${mb} MB 的内容并缓存到这台设备，之后打开就不用再下载。下载会使用网络流量，移动网络下可能产生费用。下载期间请保持页面打开。`,
+  gateCachedBody: '内容已缓存在这台设备上，打开即可聊天，不需要再下载。',
   gateCached: '已缓存，可以直接开始',
   gateNeedsDownload: (mb) => `需要下载约 ${mb} MB`,
   gateConfirmDownload: (_label, mb) => `下载并开始聊天（约 ${mb} MB）`,
@@ -249,7 +251,8 @@ const en: Copy = {
   cacheCleared: 'Cache cleared. You will need to download again next time.',
   gateTitle: (_label) => 'Download before you start',
   gateBody: (mb) =>
-    `This downloads about ${mb} MB once and caches it on this device, so future visits do not download again. Keep this page open while it downloads.`,
+    `This downloads about ${mb} MB once and caches it on this device, so future visits do not download again. Downloading uses network data and may cost money on mobile data. Keep this page open while it downloads.`,
+  gateCachedBody: 'The content is cached on this device. Open it and chat without downloading again.',
   gateCached: 'Cached, ready to start',
   gateNeedsDownload: (mb) => `About ${mb} MB to download`,
   gateConfirmDownload: (_label, mb) => `Download and start chatting (about ${mb} MB)`,

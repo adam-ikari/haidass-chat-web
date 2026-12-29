@@ -1,15 +1,12 @@
 import { create } from 'zustand'
 import {
   LANG,
-  clearConfirmed,
   clampSettings,
   defaultSettings,
-  isConfirmed,
   loadSavedMessages,
   loadSavedSettings,
   saveMessages,
   saveSettings,
-  setConfirmed,
   type Manifest,
   type Settings,
 } from '@/lib/config'
@@ -153,13 +150,12 @@ export interface ChatState {
   setProactiveFrequency: (frequency: ProactiveFrequency) => void
 }
  
-const initialConfirmed = isConfirmed()
 const initialMessages: ChatMessage[] = loadSavedMessages()
 const initialPermission = notificationSupport()
 const initialNotifyPref = loadNotifyEnabled()
 
 export const useChatStore = create<ChatState>()((set, get) => ({
-  phase: initialConfirmed ? 'loading' : 'gate',
+  phase: 'gate',
   manifest: null,
   settings: defaultSettings(),
   messages: initialMessages,
@@ -192,9 +188,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (initPromise) return initPromise
     initPromise = (async () => {
       const cached = await isModelCached()
-      set({ gateCached: cached, cacheState: cached ? 'cached' : 'not-cached' })
-      if (isConfirmed()) await get().loadModel()
-      else set({ phase: 'gate' })
+      // Always wait for an explicit click on this page load; cached files need no download.
+      set({
+        gateCached: cached,
+        cacheState: cached ? 'cached' : 'not-cached',
+        phase: 'gate',
+      })
     })()
     return initPromise
   },
@@ -288,7 +287,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   confirmDownload: async () => {
-    setConfirmed()
     await get().loadModel()
   },
 
@@ -303,7 +301,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   clearCache: async () => {
     await deleteModelWeightsFromCache()
-    clearConfirmed()
     set({
       alert: null,
       gateCached: false,
