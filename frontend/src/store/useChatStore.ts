@@ -650,7 +650,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       if (!stopRequested && orchestration !== 'full_direct' && orchestration !== 'story_serial') {
         set({ status: copy.thinking })
         try {
-          const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 36) }
+          const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
           const quickNote =
             LANG === 'zh'
               ? '只回应用户最后这一句话，给出一到两句简短、直接、自然的回应；不要复述或回应之前的想法，不要提到草稿、初步回答或内部流程。'
@@ -673,11 +673,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           await eng.reset()
           let quickLogits = await eng.prefill(quickCtx.ids)
           const quickGen: number[] = []
+          let quickShown = ''
           for (let step = 0; step < quickCtx.maxNew; step++) {
             if (stopRequested) break
             const next = sampleNext(quickLogits, quickGen, quickSettings)
             if (isStopToken(next)) break
             quickGen.push(next)
+            const partial = sanitizeAssistantReply(tok.decode(quickGen).trim())
+            if (partial && partial !== quickShown) {
+              quickShown = partial
+              set({ streaming: partial, status: copy.thinking })
+            }
+            if (partial && step >= 3 && /[。！？!?]\s*$/.test(partial)) break
             if (step + 1 >= quickCtx.maxNew) break
             quickLogits = await eng.step(next)
             await tick()
@@ -690,7 +697,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               quickAcceptedText = quickText
               quickTokens = quickGen.length
               set({ streaming: quickText, status: copy.thinking })
+            } else if (quickShown) {
+              set({ streaming: '' })
             }
+          } else if (quickShown && !stopRequested) {
+            set({ streaming: '' })
           }
         } catch (err) {
           console.warn('quick draft failed', err)

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T18:21:48"
+updated: "2026-12-29T19:12:52"
 ---
 
 <!-- compiled_truth -->
@@ -181,4 +181,10 @@ updated: "2026-12-29T18:21:48"
   kind: decision
   summary: "下载器增强：校验缓存文件 content-length 并剔除旧/损坏缓存，单文件重试一次并在失败时清理缓存，远程模型镜像失败时回退 huggingface.co，设置区分存储空间不足与网络失败提示。"
   source: "2026-12-29 下载失败修复"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T19:12:52
+  kind: decision
+  summary: "快模型定位为独立极小模型常驻 Worker，首 token 目标 <300ms，首句 12-24 token 立即流式展示；Jev 路由/质量裁决不阻塞首答，完整/慢速模型后台继续；当前主模型 quick 路径实测会阻塞主线程且首个可见回复超过 20s，不符合快模型要求，需独立 fast worker（候选复用已缓存的 SmolLM2-135M 权重或更小模型）。"
+  source: "2026-12-29 实时首答架构"
   affects: [frontend-webgpu-duplex]
