@@ -4,6 +4,7 @@ export interface Copy {
   htmlLang: string
   docTitle: (name: string) => string
   tagline: string
+  taglineMobile: string
   localNote: string
   newChat: string
   settings: string
@@ -47,6 +48,7 @@ export interface Copy {
   you: string
   assistant: string
   placeholder: string
+  placeholderShort: string
   inputLabel: string
   send: string
   sendInterruptTitle: string
@@ -90,6 +92,7 @@ export interface Copy {
   thinking: string
   cachingHint: string
   shortcutHint: string
+  shortcutHintMobile: string
   close: string
 }
 
@@ -97,6 +100,7 @@ const zh: Copy = {
   htmlLang: 'zh-CN',
   docTitle: (name) => `${name} · 浏览器本地运行`,
   tagline: '本地运行，对话不上传 · 无需服务器',
+  taglineMobile: '本地运行 · 对话不上传',
   localNote: '本地运行，对话不上传',
   newChat: '新对话',
   settings: '设置',
@@ -143,6 +147,7 @@ const zh: Copy = {
   you: '你',
   assistant: '助手',
   placeholder: '输入消息，Enter 发送，Shift+Enter 换行',
+  placeholderShort: '输入消息…',
   inputLabel: '消息内容',
   send: '发送',
   sendInterruptTitle: '发送并打断当前回复',
@@ -188,6 +193,7 @@ const zh: Copy = {
   thinking: '正在思考…',
   cachingHint: '下载完成后会缓存到浏览器，下次打开无需重复下载。',
   shortcutHint: 'Enter 发送 · Shift+Enter 换行 · 生成中继续输入或说话可随时打断',
+  shortcutHintMobile: '生成中发消息或说话可随时打断',
   close: '关闭',
 }
 
@@ -195,6 +201,7 @@ const en: Copy = {
   htmlLang: 'en',
   docTitle: (name) => `${name} · runs locally in your browser`,
   tagline: 'Runs locally · chats stay on this device · no server',
+  taglineMobile: 'Runs locally · private',
   localNote: 'runs locally · nothing uploaded',
   newChat: 'New chat',
   settings: 'Settings',
@@ -244,6 +251,7 @@ const en: Copy = {
   you: 'You',
   assistant: 'Assistant',
   placeholder: 'Type a message. Enter to send, Shift+Enter for a new line',
+  placeholderShort: 'Message…',
   inputLabel: 'Message',
   send: 'Send',
   sendInterruptTitle: 'Send and interrupt current reply',
@@ -289,6 +297,7 @@ const en: Copy = {
   thinking: 'Thinking…',
   cachingHint: 'After downloading, the model is cached in this browser so next visit needs no download.',
   shortcutHint: 'Enter to send · Shift+Enter newline · type or speak to interrupt a reply at any time',
+  shortcutHintMobile: 'Send or speak to interrupt a reply at any time',
   close: 'Close',
 }
 

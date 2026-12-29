@@ -19,6 +19,7 @@
 - **可安装 PWA / 离线壳**：带 `manifest.webmanifest`、192/512 图标（含 maskable）与 Service Worker；可添加到桌面/主屏以独立窗口运行，应用壳与静态资源预缓存供离线启动；模型权重继续由应用自己的 Cache Storage 管理（Service Worker 不重复缓存 140+ MB 模型），已加载过的模型在离线时仍可对话。
 - **设置**：Temperature、Top-P、最大生成长度、重复惩罚按模型单独保存，附恢复默认、当前模型向量记忆计数/清空与清除当前模型缓存（均二次确认）。
 - **界面**：React 19 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui（Radix）+ lucide-react，全局状态由 Zustand 管理；深浅色跟随系统，移动端自适应、触控目标 ≥ 44px、键盘可达。
+- **移动端优化**：Header/Composer 适配刘海与 Home 指示条安全区（`env(safe-area-inset-*)`），移动端紧凑间距与更短占位/提示文案，输入框 16px 避免 iOS 自动缩放，表单控件与确认按钮 ≥44px，设置面板使用可滚动内容 + 吸底操作栏并放大关闭按钮，聊天区与弹窗 `overscroll-contain`，viewport 加 `interactive-widget=resizes-content` 配合移动键盘收缩布局。
 
 ## 本地运行
 
@@ -113,3 +114,4 @@ brain/                   项目决策记忆（`brain` CLI 维护）
   - 向量记忆：长对话触发旧轮次切块写入 `hd-memory-<key>`（512 维向量），问题检索命中事实并注入回复；新对话/清空记忆确认后仅清当前模型，另一模型不受影响；超长最新消息保留头尾并正常回答。
   - 语音：stub SpeechRecognition 验证 continuous/interim 流式输入与 final 自动发送；stub speechSynthesis 验证生成期间即开始按句朗读；语音/文字打断（barge-in）取消生成与朗读并继续新输入；不支持 API 时按钮禁用或隐藏且无报错。状态机验证：不触发 `onstart` 时先显示“正在启动语音识别”，8 秒超时后自动复位并提示；连续 no-speech 自动停止；点击停止后 `onend` 不重启；仅 interim 时 900ms 静音自动发送且只发送一次，`onend` 携带 interim 也只发送一次，自然 final 不重复；打字立即打断生成/TTS、保留部分回复与输入并可继续发送。
   - PWA：Chromium `Page.getInstallabilityErrors` 为空；SW 预缓存 app shell 与静态资源；离线刷新后应用壳与已缓存模型可用并完成回答；`/model*` 不进入 shell 缓存。
+  - 移动端（320/390/430px）：无横向溢出；Header/Composer/设置/确认弹窗按钮均 ≥44×44px；移动输入框字号 ≥16px、短 placeholder；英文/中文布局与设置吸底栏正常。

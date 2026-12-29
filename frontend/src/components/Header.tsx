@@ -27,14 +27,16 @@ export function Header() {
           : copy.backendWasm
         : null
 
-  const subtitle =
-    manifest?.description
-      ? `${manifest.description} · ${copy.tagline}`
-      : `${copy.modelDesc} · ${copy.tagline}`
+  const baseSubtitle = manifest?.description || copy.modelDesc
+  const subtitle = `${baseSubtitle} · ${copy.tagline}`
+  const mobileSubtitle = `${baseSubtitle} · ${copy.taglineMobile}`
 
   return (
-    <header className="shrink-0 border-b bg-background">
-      <div className="mx-auto flex w-full max-w-3xl items-start justify-between gap-3 px-4 py-3">
+    <header
+      className="shrink-0 border-b bg-background"
+      style={{ paddingTop: 'env(safe-area-inset-top)' }}
+    >
+      <div className="mx-auto flex w-full max-w-3xl items-start justify-between gap-3 px-3 py-2.5 sm:px-4 sm:py-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="flex items-center gap-2 text-base font-semibold tracking-tight">
@@ -57,7 +59,10 @@ export function Header() {
               </Badge>
             ) : null}
           </div>
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground [overflow-wrap:anywhere] sm:hidden">
+            {mobileSubtitle}
+          </p>
+          <p className="mt-0.5 hidden text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:block">
             {subtitle}
           </p>
         </div>
@@ -68,20 +73,20 @@ export function Header() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-11 gap-1.5 px-2.5 sm:h-9"
+                className="h-11 w-11 gap-1.5 px-0 sm:h-9 sm:w-auto sm:px-2.5"
                 disabled={busy}
                 onClick={requestNewChat}
                 aria-label={copy.newChat}
               >
                 <SquarePen className="size-4" aria-hidden="true" />
-                <span className="hidden xs:inline sm:inline">{copy.newChat}</span>
+                <span className="hidden sm:inline">{copy.newChat}</span>
               </Button>
             ) : null}
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-11 gap-1.5 px-2.5 sm:h-9"
+              className="h-11 w-11 gap-1.5 px-0 sm:h-9 sm:w-auto sm:px-2.5"
               onClick={() => openSettings(true)}
               aria-label={copy.settings}
               aria-expanded={settingsOpen}

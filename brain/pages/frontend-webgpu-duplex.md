@@ -5,14 +5,15 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T11:58:21"
+updated: "2026-12-29T12:26:37"
 ---
 
 <!-- compiled_truth -->
 ## 前端架构
 
 - 前端位于 `frontend/`：React 19 + TypeScript + Vite 8（`base: './'`）+ Tailwind CSS v4 + shadcn/ui（radix-nova）+ lucide-react；全局状态由 Zustand 5 store（`src/store/useChatStore.ts`）管理，engine/tokenizer 实例放在模块级不可序列化变量中。构建输出到 `web/`（`emptyOutDir: true`），模型文件由 `scripts/convert.py` 之后写入 `web/model*`。
-- UI 组件全部基于 shadcn/ui 组合（Button/Card/Badge/Progress/Dialog/AlertDialog/Input/Label/Textarea），没有另起第二套设计系统；深浅色跟随系统 `prefers-color-scheme` 并同步 `html.dark`。移动端 390px 无横向溢出，主要控件触控目标 ≥44px，Enter 发送 / Shift+Enter 换行并跳过 IME 组合态。
+- UI 组件全部基于 shadcn/ui 组合（Button/Card/Badge/Progress/Dialog/AlertDialog/Input/Label/Textarea），没有另起第二套设计系统；深浅色跟随系统 `prefers-color-scheme` 并同步 `html.dark`。Enter 发送 / Shift+Enter 换行并跳过 IME 组合态。
+- 移动端优化：Header/Composer 使用 `env(safe-area-inset-*)` 适配刘海/Home 指示条；移动端 px-3/gap-1.5 紧凑布局、短 placeholder（`placeholderShort`）与短提示（`shortcutHintMobile`）、移动端显示缩短的 header 副标题（`taglineMobile`）；输入框 16px 防止 iOS 自动缩放，textarea `enterKeyHint=send`；Header 图标按钮、Composer 麦克风/朗读/发送、设置关闭按钮与确认/设置按钮全部 ≥44×44px；设置弹窗 `max-h-[calc(100dvh-2rem)]`、吸底操作栏（`sticky bottom-0` + 安全区 padding）、关闭按钮移动端 44px；聊天区/弹窗 `overscroll-contain`，根元素 `overscroll-behavior:none`、`-webkit-tap-highlight-color:transparent`；viewport 加 `interactive-widget=resizes-content`；AlertDialog 宽度用 `min(20rem, calc(100%-2rem))` 避免小屏贴边。
 - 文案与语言跟随后端模型：中文模型显示中文 UI，英文模型显示英文 UI，界面入口命名“设置”/“Settings”（对话框同时包含生成参数与当前模型缓存管理）；界面按 `navigator.language`（`zh*`）或 `?model=en|zh` 选择唯一模型，不提供跨模型切换控件，避免让用户看到另一语言模型。manifest 的 description/placeholder/examples 为对应语言，UI 直接读取示例，避免重复硬编码。
 - Nielsen 原则落地：首次确认门展示大小/缓存状态，未确认前零模型请求；加载有可见进度与阶段文案；错误面板提供重试与清除缓存并重试及可展开详情；生成出错时回滚本轮用户消息并恢复输入；新对话与清除缓存均二次确认；状态行 `role=status` 实时播报。
 
@@ -68,6 +69,12 @@ updated: "2026-12-29T11:58:21"
   affects: [frontend-webgpu-duplex]
 
 - time: 2026-12-29T11:58:21
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T12:26:37
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth

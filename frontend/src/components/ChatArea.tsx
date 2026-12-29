@@ -68,19 +68,19 @@ export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
   return (
     <div
       ref={scrollRef}
-      className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6"
+      className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4 sm:px-4 sm:py-6"
       role="log"
       aria-live="polite"
       aria-busy={busy}
     >
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 sm:gap-5">
         {showWelcome ? (
           <section className="flex flex-col gap-4 py-2" aria-labelledby="welcome-title">
-            <div className="flex size-11 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+            <div className="flex size-10 items-center justify-center rounded-full bg-secondary text-secondary-foreground sm:size-11">
               <Sparkles className="size-5" aria-hidden="true" />
             </div>
             <div className="flex flex-col gap-1.5">
-              <h2 id="welcome-title" className="text-xl font-semibold tracking-tight">
+              <h2 id="welcome-title" className="text-lg font-semibold tracking-tight sm:text-xl">
                 {copy.welcomeTitle}
               </h2>
               <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">

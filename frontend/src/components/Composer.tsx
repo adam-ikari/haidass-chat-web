@@ -25,6 +25,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
   const setInput = useChatStore((s) => s.setInput)
   const send = useChatStore((s) => s.send)
   const setAutoSpeak = useChatStore((s) => s.setAutoSpeak)
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 639px)').matches)
   const [micActive, setMicActive] = useState(false)
   const [recPhase, setRecPhase] = useState<RecognitionPhase>('idle')
   const [voiceError, setVoiceError] = useState<string | null>(null)
@@ -40,6 +41,13 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
   useEffect(() => {
     if (ready && !busy) textareaRef.current?.focus()
   }, [ready, busy, textareaRef])
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)')
+    const onChange = () => setCompact(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
 
   useEffect(
     () => () => {
@@ -103,10 +111,13 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
   }
 
   return (
-    <footer className="shrink-0 border-t bg-background">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 px-4 py-3">
+    <footer
+      className="shrink-0 border-t bg-background"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+    >
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 px-3 py-2.5 sm:px-4 sm:py-3">
         <form
-          className="flex items-end gap-2"
+          className="flex items-end gap-1.5 sm:gap-2"
           onSubmit={(e) => {
             e.preventDefault()
             submit()
@@ -128,8 +139,9 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
             disabled={!ready}
             rows={1}
             aria-label={copy.inputLabel}
-            placeholder={manifest?.placeholder || copy.placeholder}
-            className="field-sizing-content max-h-40 min-h-11 min-w-0 flex-1 resize-none py-2.5 text-[15px] leading-relaxed"
+            placeholder={compact ? copy.placeholderShort : manifest?.placeholder || copy.placeholder}
+            enterKeyHint="send"
+            className="field-sizing-content max-h-40 min-h-11 min-w-0 flex-1 resize-none py-2.5 text-base leading-relaxed sm:text-[15px]"
           />
           <Button
             type="button"
@@ -176,7 +188,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
           <Button
             type="submit"
             size="lg"
-            className="h-11 shrink-0 gap-1.5 px-3.5 sm:h-10"
+            className="h-11 w-11 shrink-0 gap-1.5 px-0 sm:h-10 sm:w-auto sm:px-3.5"
             disabled={!canSend}
             title={busy ? copy.sendInterruptTitle : copy.send}
             aria-label={busy ? copy.sendInterruptTitle : copy.send}
@@ -185,8 +197,9 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
             <span className="hidden sm:inline">{copy.send}</span>
           </Button>
         </form>
-        <p className="text-[11px] leading-snug text-muted-foreground">{copy.shortcutHint}</p>
-        <p role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
+        <p className="hidden text-[11px] leading-snug text-muted-foreground sm:block">{copy.shortcutHint}</p>
+        <p className="text-[11px] leading-snug text-muted-foreground sm:hidden">{copy.shortcutHintMobile}</p>
+        <p role="status" aria-live="polite" className="min-h-4 text-[11px] leading-snug text-muted-foreground sm:text-xs">
           {voiceError ? (
             <span className="text-destructive">{voiceError}</span>
           ) : (

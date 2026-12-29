@@ -187,7 +187,7 @@ function SettingsForm() {
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="sticky bottom-0 -mx-4 -mb-4 mt-1 flex flex-wrap items-center justify-between gap-2 border-t bg-popover px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
         <Button
           type="button"
           variant="ghost"
@@ -217,7 +217,7 @@ export function SettingsDialog() {
 
   return (
     <Dialog open={open} onOpenChange={openSettings}>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-3 overflow-y-auto overscroll-contain sm:max-h-[85dvh] sm:gap-4 sm:max-w-lg">
         <SettingsForm />
       </DialogContent>
     </Dialog>
