@@ -230,6 +230,36 @@ html, body {
 
 .example:hover { border-color: var(--accent); }
 
+.model-cards {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.model-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.model-card.selected { border-color: var(--accent); }
+
+.model-card strong { font-size: 0.95rem; }
+
+.model-card span {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.model-card .btn {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
 .msg {
   max-width: 88%;
   padding: 10px 14px;

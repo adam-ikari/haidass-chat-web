@@ -6,10 +6,13 @@ const IM_END = 36801;
 const STOP = new Set([0, IM_END]);
 const MODEL_KEY = (() => {
   const q = new URLSearchParams(location.search).get('model');
-  if (q === 'en' || q === 'zh') return q;
-  return (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  return q === 'en' || q === 'zh' ? q : null;
 })();
 const MODEL_BASE = MODEL_KEY === 'zh' ? 'model-zh/' : 'model/';
+const MODEL_META = {
+  zh: { name: 'Haidass-Chat-2.0-146M-zh', label: '中文模型', desc: '中文日常对话' },
+  en: { name: 'Haidass-Chat-2.0-146M', label: '英文模型', desc: '英文日常对话' },
+};
 
 const els = {
   loadState: document.getElementById('loadState'),
@@ -86,6 +89,68 @@ function showWelcome() {
   wrap.append(h2, p, box);
   els.chat.append(wrap);
   return wrap;
+}
+
+function isConfirmed(key) {
+  try {
+    return localStorage.getItem(`hd-confirm-${key}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function confirmModel(key) {
+  try {
+    localStorage.setItem(`hd-confirm-${key}`, '1');
+  } catch {
+    // 隐私模式下无法记住确认，仍允许本次下载
+  }
+  location.href = `?model=${key}`;
+}
+
+function renderGate() {
+  els.loadState.hidden = true;
+  els.input.disabled = true;
+  els.send.disabled = true;
+  els.input.placeholder = '请先确认下载模型';
+  els.status.textContent = '按需下载：确认后才会下载所选模型（约 151 MB）';
+  if (MODEL_KEY) {
+    const link = MODEL_KEY === 'zh' ? els.linkZh : els.linkEn;
+    link.setAttribute('aria-current', 'page');
+  }
+  const wrap = document.createElement('div');
+  wrap.className = 'welcome gate';
+  const h2 = document.createElement('h2');
+  const p = document.createElement('p');
+  if (MODEL_KEY) {
+    h2.textContent = `下载并加载${MODEL_META[MODEL_KEY].label}？`;
+    p.textContent = '模型约 151 MB，体积较大，确认后才会开始下载；只会下载这个模型，不会同时下载另一个。';
+  } else {
+    h2.textContent = '选择并确认要下载的模型';
+    p.textContent = '两个模型各约 151 MB。下载前需要你确认；只会下载所选模型，不会同时下载两个。';
+  }
+  const cards = document.createElement('div');
+  cards.className = 'model-cards';
+  for (const key of ['zh', 'en']) {
+    const meta = MODEL_META[key];
+    const card = document.createElement('div');
+    card.className = `model-card${key === MODEL_KEY ? ' selected' : ''}`;
+    const title = document.createElement('strong');
+    title.textContent = meta.name;
+    const desc = document.createElement('span');
+    desc.textContent = `${meta.desc} · 约 151 MB`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = key === MODEL_KEY ? 'btn primary' : 'btn';
+    btn.textContent = key === MODEL_KEY
+      ? `确认下载${meta.label}（约 151 MB）`
+      : `下载${meta.label}（约 151 MB）`;
+    btn.addEventListener('click', () => confirmModel(key));
+    card.append(title, desc, btn);
+    cards.append(card);
+  }
+  wrap.append(h2, p, cards);
+  els.chat.append(wrap);
 }
 
 function applyManifest() {
@@ -337,7 +402,7 @@ async function boot() {
     els.input.focus();
   } catch (err) {
     console.error(err);
-    setLoad(`加载失败：${err.message}。请先运行 python3 scripts/convert.py 生成模型文件，并通过本地 HTTP 服务器打开本页面。`, 0);
+    setLoad(`加载失败：${err.message}。请检查网络后刷新重试，或运行 python3 scripts/convert.py 生成模型文件。`, 0);
   }
 }
 
@@ -363,4 +428,8 @@ els.stop.addEventListener('click', () => {
   els.stop.disabled = true;
 });
 
-boot();
+if (!MODEL_KEY || !isConfirmed(MODEL_KEY)) {
+  renderGate();
+} else {
+  boot();
+}

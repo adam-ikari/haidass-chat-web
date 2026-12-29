@@ -23,7 +23,12 @@ cp target/wasm32-unknown-unknown/release/haidass_engine.wasm ../web/
 python3 -m http.server 8080 --directory web
 ```
 
-打开 `http://localhost:8080`。中文浏览器默认加载中文模型；也可用 `?model=en` / `?model=zh` 或页面右上角切换。任何静态托管（Nginx、GitHub Pages 等）均可，只要提供 `web/` 下的文件并把 `.wasm` 以 `application/wasm` 返回。
+打开 `http://localhost:8080`。模型体积较大（每个约 151 MB），浏览器端按需下载并要求用户确认：
+
+- 首次打开（或未确认过的模型）不会下载任何模型文件，只显示两个模型的选择/确认卡片（标注约 151 MB）。
+- 点击确认后自动开始下载所选模型（右上角可随时切换 `?model=en` / `?model=zh`）；一次只下载、加载一个模型。
+- 确认结果记在 `localStorage`，之后再用同一模型会直接自动加载；未确认的另一个模型仍会先询问。
+- 页面提供进度条与流式输出，无需手动运行转换或下载脚本（权重已由静态站点提供）。任何静态托管（Nginx、GitHub Pages 等）均可，只要提供 `web/` 下的文件并把 `.wasm` 以 `application/wasm` 返回。
 
 依赖：Python 3 + numpy（转换权重），Rust 1.85+ 与 `wasm32-unknown-unknown` target（构建引擎，已在本机验证 Rust 1.95）。生成的 `web/model*/` 与 `.model-cache/` 已加入 `.gitignore`，不提交大文件。
 
@@ -33,6 +38,8 @@ python3 -m http.server 8080 --directory web
 
 - 访问地址：`https://<owner>.github.io/haidass-chat-web/`（本仓库为 `https://adam-ikari.github.io/haidass-chat-web/`），支持 `?model=en` / `?model=zh`。
 - 前端全部使用相对路径，可直接在项目页子路径下运行。
+- workflow 通过 `actions/cache` 缓存 `.model-cache`（键为 `scripts/haidass_common.py` 的哈希），避免每次部署重复下载约 600 MB 原始权重。
+- 浏览器只在用户确认后下载所选模型（151 MB），不会自动下载两个模型。
 - 首次部署需要启用 Pages：`POST /repos/<owner>/<repo>/pages`，请求体 `{"build_type":"workflow"}`（workflow 中的 `actions/configure-pages` 也带有 `enablement: true`）。
 
 ## 目录结构
@@ -58,7 +65,7 @@ web/
 - **权重格式**：所有矩阵（embed、qkv、o、w_gate、gate_up、down、ngram.table、ngram.proj）按行对称 int8 量化，每行一个 f32 scale；小向量（norm、canon、value_mix）保持 f32；ngram 的 bigram/trigram 索引保持 i64/i32 精确查找。头部 64 字节固定描述布局，转换脚本与引擎两侧都有校验。
 - **精度校验**：与 numpy fp32 参考实现对比，英文提示词下 top-5 logits 完全一致，cosine 0.99999（int8 权重导致的 logits 平均偏差约 0.02）。
 - **性能**：单线程 WASM SIMD128，测试机（Node 24 / Chromium）：prefill 约 23 ms/token，解码 35–47 tok/s；KV cache 与 `q/k/v` 中间量使用 bf16 / f32，上下文 2048 tokens。
-- **前端**：模型切换为 `?model=` 整页重载（先释放旧实例内存）；启动时按 manifest 应用对应默认采样参数（官方 demo 默认值）与示例；支持流式输出、停止生成、多轮上下文裁剪、Enter 发送 / Shift+Enter 换行、深浅色主题与移动端布局。
+- **前端**：模型按需下载，确认后才开始拉取（每次只加载一个模型，切换为 `?model=` 整页重载以释放旧实例内存）；确认后记住选择并在下次同模型访问时自动加载；按 manifest 应用对应默认采样参数（官方 demo 默认值）与示例；支持流式输出、停止生成、多轮上下文裁剪、Enter 发送 / Shift+Enter 换行、深浅色主题与移动端布局。
 - **采样**：与官方 demo `_sample_next_token` 一致（屏蔽 `36800` 与 `>=36802`，最后 64 个生成 token 的重复惩罚，temperature / top-p，停止于 `0` 或 `36801`）。
 - **浏览器要求**：支持 WebAssembly SIMD（Chrome 91+ / Firefox 89+ / Safari 16.4+）；需通过 HTTP 服务访问。
 
@@ -72,7 +79,7 @@ python3 scripts/reference.py --zh   # 中文: '等于49。'
 # 浏览器端到端（需先启动 http.server，并安装 Playwright）
 ```
 
-浏览器端已验证：两模型加载（本地约 1.1 s）、英文问答（"What is 3 - 5?" → `3 - 5 = -2.`）、中文算术（"带了68元出门，买东西花掉19元，还剩多少钱？" → `等于49。`）、贪心模式与参考输出一致、停止按钮、中文/英文切换、移动端无横向溢出、无控制台错误。
+浏览器端已验证：下载前确认卡片（未确认时零模型请求，仅显示约 151 MB 提示）、确认后自动下载所选模型且不请求另一模型、已确认模型刷新后自动加载、未确认模型切换时再次询问、英文问答（"What is 3 - 5?" → `3 - 5 = -2.`）、中文算术（"带了68元出门，买东西花掉19元，还剩多少钱？" → `等于49。`）、贪心模式与参考输出一致、停止按钮、移动端无横向溢出、无控制台错误。
 
 浏览器端分词器另与 HuggingFace `tokenizers` 对比 12 组样例（英文、缩写、数字、Emoji、中文、特殊 token、空白）全部一致。
 
