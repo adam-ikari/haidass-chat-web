@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T19:44:23"
+updated: "2026-12-29T20:11:42"
 ---
 
 <!-- compiled_truth -->
@@ -205,4 +205,10 @@ updated: "2026-12-29T19:44:23"
   kind: decision
   summary: "下载评审修复：缓存状态校验 content-length/大小并清理坏项；候选源响应头大小不符时回退下一源；慢模型 483MB 通过 ModelScope CORS Range 8MB 分片下载并支持断点续传，slow customCache 按需合并分片；故事分片校验大小；语音/视觉增加 ModelScope 下载源。"
   source: "2026-12-29 评审修复"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T20:11:42
+  kind: decision
+  summary: "新增 fast Worker：主模型推理 WebGPU 优先、WASM 回退；quick/内心/完整回复优先在 Worker 生成，并加入空闲时持续预测用户下一句、预生成短回复、持续背景内心活动与预判命中复用（受允许后台预判开关控制）"
+  source: "frontend/src/lib/fast-worker.ts, fast-model.ts, store/useChatStore.ts, conversation.ts"
   affects: [frontend-webgpu-duplex]

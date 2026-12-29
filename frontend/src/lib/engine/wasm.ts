@@ -10,8 +10,8 @@ interface WasmExports {
   haidass_logits_ptr(): number
 }
 
-export async function loadWasmExports(): Promise<WasmExports> {
-  const res = await fetch('haidass_engine.wasm')
+export async function loadWasmExports(wasmUrl = 'haidass_engine.wasm'): Promise<WasmExports> {
+  const res = await fetch(wasmUrl)
   if (!res.ok) throw new Error(`haidass_engine.wasm: HTTP ${res.status}`)
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {})
   return instance.exports as unknown as WasmExports
@@ -28,8 +28,8 @@ export class WasmEngine implements InferenceEngine {
   }
 
   /** Instantiate wasm and allocate the weights region; caller fills it via writeChunk. */
-  static async create(wlen: number, maxSeq: number): Promise<{ engine: WasmEngine; writeWeights: (bytes: Uint8Array, offset: number) => void }> {
-    const wasm = await loadWasmExports()
+  static async create(wlen: number, maxSeq: number, wasmUrl?: string): Promise<{ engine: WasmEngine; writeWeights: (bytes: Uint8Array, offset: number) => void }> {
+    const wasm = await loadWasmExports(wasmUrl)
     const wptr = wasm.haidass_alloc(wlen)
     if (!wptr) throw new Error('WASM memory allocation failed')
     const engine = new WasmEngine(wasm)

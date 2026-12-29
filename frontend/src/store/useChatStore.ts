@@ -34,6 +34,7 @@ import {
 } from '@/lib/small-model'
 import { observeImage } from '@/lib/vision'
 import { generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
+import { cancelFastReply, generateFastReply, generateFastTokens, warmFastModel } from '@/lib/fast-model'
 import { STORY_MODEL, generateStoryPart, isStoryModelCached } from '@/lib/story-model'
 import {
   MAX_ATTACHMENTS,
@@ -58,9 +59,12 @@ import {
   buildReplySystem,
   buildStoryOutlineSystem,
   buildStoryReplySystem,
+  loadConversationState,
   loadInnerActivityMap,
   observeAssistantTurn,
+  observeBackgroundThought,
   observeInnerThought,
+  observePrediction,
   observeUserTurn,
   resetConversationState,
   saveInnerActivity,
@@ -110,6 +114,175 @@ let initPromise: Promise<void> | null = null
 let proactiveTimer: number | null = null
 let lastActivityAt = Date.now()
 let lastProactiveAt = 0
+
+const CONTINUOUS_GAP_MS = 3000
+let continuousTimer: number | null = null
+let continuousEpoch = 0
+let continuousRunning = false
+let continuousFailures = 0
+const initialContinuous = loadConversationState()
+let predictedInput = initialContinuous.prediction
+let predictedReply = initialContinuous.predictionReply
+
+function normalizedSpeech(value: string): string {
+  return value.replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase()
+}
+
+function cleanPrediction(raw: string): string {
+  return raw
+    .replace(/<\|[^>]*\|>/g, '')
+    .replace(/\uFFFD/g, '')
+    .split(/\n+/)[0]
+    .replace(/[“”"'「」『』]/g, '')
+    .replace(/^(?:我猜|猜你|大概|可能|用户|对方|我|你|助手|user|assistant)\s*[:：，,]?\s*/i, '')
+    .replace(/\s*这句.*$/, '')
+    .trim()
+    .slice(0, 120)
+}
+
+function cleanInnerThought(raw: string): string {
+  return raw
+    .replace(/<\|[^>]*\|>/g, '')
+    .replace(/\uFFFD/g, '')
+    .split(/\n+/)[0]
+    .replace(/^(?:内心|心里|想法|inner|thought)\s*[:：]\s*/i, '')
+    .replace(/[“”"'「」『』]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200)
+}
+
+function clearContinuousTimer(): void {
+  if (continuousTimer !== null) {
+    window.clearTimeout(continuousTimer)
+    continuousTimer = null
+  }
+  continuousEpoch += 1
+  if (continuousRunning) {
+    continuousRunning = false
+    cancelFastReply()
+  }
+}
+
+function pauseContinuous(): void {
+  clearContinuousTimer()
+}
+
+function scheduleContinuous(delay = CONTINUOUS_GAP_MS): void {
+  if (continuousTimer !== null) {
+    window.clearTimeout(continuousTimer)
+    continuousTimer = null
+  }
+  const state = useChatStore.getState()
+  if (!state.proactiveEnabled || state.phase !== 'ready' || state.busy || state.onboardOpen) return
+  continuousTimer = window.setTimeout(() => {
+    continuousTimer = null
+    void runContinuous()
+  }, delay)
+}
+
+async function runContinuous(): Promise<void> {
+  if (continuousRunning) return
+  const state = useChatStore.getState()
+  if (
+    !state.proactiveEnabled ||
+    state.phase !== 'ready' ||
+    state.busy ||
+    state.onboardOpen ||
+    !tokenizer ||
+    !state.manifest
+  ) {
+    scheduleContinuous()
+    return
+  }
+  const epoch = continuousEpoch
+  continuousRunning = true
+  const shouldStop = () => {
+    const now = useChatStore.getState()
+    return (
+      epoch !== continuousEpoch ||
+      now.busy ||
+      !now.proactiveEnabled ||
+      now.onboardOpen
+    )
+  }
+  const recent = state.messages
+    .slice(-4)
+    .map((m) => `${m.role === 'user' ? '对方' : '我'}：${m.content.replace(/\s+/g, ' ').slice(0, 160)}`)
+    .join('\n')
+  const draft = state.input.trim().slice(0, 160)
+  const settings = state.settings
+  try {
+    const predictionPrompt =
+      LANG === 'zh'
+        ? `最近的聊天：\n${recent || '（还没有聊天）'}\n对方正在输入：${draft || '（还没开始打字）'}`
+        : `Recent conversation:\n${recent || '(no messages yet)'}\nThey are typing: ${draft || '(nothing typed yet)'}`
+    const predictionSystem =
+      LANG === 'zh'
+        ? '你就是用户本人，正在和助手聊天。根据最近的聊天和已经打出的字，写下你接下来会直接发给助手的一句话；只写这句话，不评价、不解释、不加引号、不换行、不写角色名、不加“这句”。'
+        : 'You are the user chatting with an assistant. Based on the recent chat and what you have typed, write the next sentence you would send directly; output only that sentence, no commentary, explanation, quotes, newlines, speaker labels, or meta remarks.'
+    const predRes = await generateFastReply({
+      system: predictionSystem,
+      user: predictionPrompt,
+      settings: { ...settings, temperature: Math.max(settings.temperature, 0.65), maxNew: 24 },
+      maxNew: 24,
+      shouldStop,
+    })
+    if (shouldStop() || predRes.stopped) return
+    const prediction = cleanPrediction(predRes.text)
+    if (prediction) {
+      predictedInput = prediction
+      predictedReply = ''
+      observePrediction(prediction, '')
+      if (shouldStop()) return
+      const replySystem =
+        LANG === 'zh'
+          ? '你是“闲聊”。用户刚发来一句话，直接像朋友那样自然接住并回应，不要评价这句话本身，不要解释或分析，不要提问式敷衍；一两句即可。'
+          : 'You are Small Talk. The user just sent a message; respond naturally like a friend, do not comment on the message itself or analyze it, and keep it to one or two sentences.'
+      const replyRes = await generateFastReply({
+        system: replySystem,
+        user: prediction,
+        settings: { ...settings, maxNew: Math.min(settings.maxNew, 28) },
+        maxNew: Math.min(settings.maxNew, 28),
+        shouldStop,
+      })
+      if (shouldStop() || replyRes.stopped) return
+      const prepared = sanitizeAssistantReply(replyRes.text)
+      if (prepared) {
+        predictedReply = prepared
+        observePrediction(prediction, prepared)
+      }
+    }
+    if (shouldStop()) return
+    const innerRes = await generateFastReply({
+      system: buildInnerSystem(),
+      user:
+        LANG === 'zh'
+          ? `最近的聊天：\n${recent || '（还没有聊天）'}\n此刻你独自在心里想：对方可能接着说什么？你真实的第一反应是什么？只写一两句私下想法。`
+          : `Recent conversation:\n${recent || '(no messages yet)'}\nAlone with your thoughts, what might they say next and what is your honest first reaction? Write one or two private sentences.`,
+      settings: { ...settings, temperature: Math.max(settings.temperature, 0.6), maxNew: 36 },
+      maxNew: 36,
+      shouldStop,
+    })
+    if (!shouldStop() && !innerRes.stopped) {
+      const thought = cleanInnerThought(innerRes.text)
+      if (thought) {
+        const existing = loadConversationState()
+        if (!isDuplicateThought(thought, existing.innerThoughts)) observeInnerThought(thought)
+        if (!isDuplicateThought(thought, [existing.backgroundThought])) observeBackgroundThought(thought)
+      }
+    }
+    continuousFailures = 0
+  } catch (err) {
+    continuousFailures += 1
+    if (continuousFailures === 1) console.warn('continuous background activity failed', err)
+  } finally {
+    if (epoch === continuousEpoch) {
+      continuousRunning = false
+      if (continuousFailures < 2) scheduleContinuous()
+    }
+  }
+}
 
 function clearProactiveTimer(): void {
   if (proactiveTimer !== null) {
@@ -352,6 +525,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       })
       lastActivityAt = Date.now()
       scheduleProactive()
+      warmFastModel()
+      scheduleContinuous(2500)
     } catch (err) {
       console.error(err)
       set({
@@ -425,7 +600,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   bargeIn: () => {
     lastActivityAt = Date.now()
     cancelSpeech()
-    if (get().busy) stopRequested = true
+    pauseContinuous()
+    if (get().busy) {
+      stopRequested = true
+      cancelFastReply()
+    } else {
+      scheduleContinuous(2000)
+    }
   },
 
   attachFiles: async (files) => {
@@ -502,11 +683,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (!content) return
     lastActivityAt = Date.now()
     clearProactiveTimer()
+    pauseContinuous()
     if (state.busy) {
       cancelSpeech()
       queuedSend = content
       set({ input: '', genError: null })
       stopRequested = true
+      cancelFastReply()
       return
     }
     const tok = tokenizer
@@ -649,62 +832,139 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let quickTokens = 0
       if (!stopRequested && orchestration !== 'full_direct' && orchestration !== 'story_serial') {
         set({ status: copy.thinking })
-        try {
-          const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
-          const quickNote =
+        const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
+        const quickNote =
+          LANG === 'zh'
+            ? '只回应用户最后这一句话，给出一到两句简短、直接、自然的回应；不要复述或回应之前的想法，不要提到草稿、初步回答或内部流程。'
+            : 'Respond only to the user\'s latest message with one or two short, direct, natural sentences; do not restate or react to earlier thoughts, and do not mention a draft, preliminary reply, or internal process.'
+        let quickShown = ''
+        let fastHandled = false
+        const specInput = predictedInput
+        const specReply = predictedReply
+        predictedInput = ''
+        predictedReply = ''
+        if (
+          specInput &&
+          specReply &&
+          normalizedSpeech(content) === normalizedSpeech(specInput)
+        ) {
+          const specText = sanitizeAssistantReply(specReply)
+          if (specText) {
+            quickShown = specText
+            set({ streaming: specText, status: copy.thinking })
+            const specVerdict = await judgeAnswer(content, specText)
+            if (stopRequested) {
+              set({ streaming: '' })
+            } else if (specVerdict.accepted) {
+              quickAccepted = true
+              quickAcceptedText = specText
+              quickTokens = 0
+              fastHandled = true
+              set({ streaming: specText, status: copy.thinking })
+            } else {
+              quickShown = ''
+              set({ streaming: '' })
+            }
+          }
+        }
+        if (!fastHandled && !stopRequested) try {
+          const fastSystem =
             LANG === 'zh'
-              ? '只回应用户最后这一句话，给出一到两句简短、直接、自然的回应；不要复述或回应之前的想法，不要提到草稿、初步回答或内部流程。'
-              : 'Respond only to the user\'s latest message with one or two short, direct, natural sentences; do not restate or react to earlier thoughts, and do not mention a draft, preliminary reply, or internal process.'
-          const quickCtx = await buildContext({
-            tokenizer: tok,
-            embedder,
-            history: baseMessages,
+              ? '你是“闲聊”。只针对用户最后一句，用一到两句简短、自然、具体的话直接回应，不提问式敷衍。'
+              : 'You are Small Talk. Reply to the user\'s last message directly in one or two short, natural, concrete sentences.'
+          const fastResult = await generateFastReply({
+            system: fastSystem,
+            user: content,
             settings: quickSettings,
-            maxSeq,
-            systemBlock: `${buildReplySystem()}\n${quickNote}`,
-            identityBlock,
-            factsBlock: factsBlock || undefined,
-            referenceBlock: referenceBlock || undefined,
-            observationBlock: observationBlock || undefined,
-          })
-          memoryUsed = quickCtx.memoryUsed
-          memoryCount = quickCtx.memoryCount
-          await tick()
-          await eng.reset()
-          let quickLogits = await eng.prefill(quickCtx.ids)
-          const quickGen: number[] = []
-          let quickShown = ''
-          for (let step = 0; step < quickCtx.maxNew; step++) {
-            if (stopRequested) break
-            const next = sampleNext(quickLogits, quickGen, quickSettings)
-            if (isStopToken(next)) break
-            quickGen.push(next)
-            const partial = sanitizeAssistantReply(tok.decode(quickGen).trim())
-            if (partial && partial !== quickShown) {
+            maxNew: quickSettings.maxNew,
+            shouldStop: () => stopRequested,
+            onToken: (partial) => {
+              if (stopRequested) {
+                cancelFastReply()
+                return
+              }
               quickShown = partial
               set({ streaming: partial, status: copy.thinking })
-            }
-            if (partial && step >= 3 && /[。！？!?]\s*$/.test(partial)) break
-            if (step + 1 >= quickCtx.maxNew) break
-            quickLogits = await eng.step(next)
-            await tick()
-          }
-          const quickText = sanitizeAssistantReply(tok.decode(quickGen).trim())
-          if (quickText && !stopRequested) {
-            const quickVerdict = await judgeAnswer(content, quickText)
-            if (quickVerdict.accepted) {
-              quickAccepted = true
-              quickAcceptedText = quickText
-              quickTokens = quickGen.length
-              set({ streaming: quickText, status: copy.thinking })
+            },
+          })
+          fastHandled = true
+          if (fastResult.stopped || stopRequested) {
+            if (quickShown) set({ streaming: '' })
+          } else {
+            const quickText = sanitizeAssistantReply(fastResult.text)
+            if (quickText) {
+              const quickVerdict = await judgeAnswer(content, quickText)
+              if (quickVerdict.accepted) {
+                quickAccepted = true
+                quickAcceptedText = quickText
+                quickTokens = fastResult.tokens
+                set({ streaming: quickText, status: copy.thinking })
+              } else if (quickShown) {
+                set({ streaming: '' })
+              }
             } else if (quickShown) {
               set({ streaming: '' })
             }
-          } else if (quickShown && !stopRequested) {
-            set({ streaming: '' })
           }
-        } catch (err) {
-          console.warn('quick draft failed', err)
+        } catch (fastErr) {
+          console.warn('fast worker quick reply failed; falling back to main engine', fastErr)
+          if (quickShown) {
+            set({ streaming: '' })
+            quickShown = ''
+          }
+        }
+        if (!fastHandled && !stopRequested) {
+          try {
+            const quickCtx = await buildContext({
+              tokenizer: tok,
+              embedder,
+              history: baseMessages,
+              settings: quickSettings,
+              maxSeq,
+              systemBlock: `${buildReplySystem()}\n${quickNote}`,
+              identityBlock,
+              factsBlock: factsBlock || undefined,
+              referenceBlock: referenceBlock || undefined,
+              observationBlock: observationBlock || undefined,
+            })
+            memoryUsed = quickCtx.memoryUsed
+            memoryCount = quickCtx.memoryCount
+            await tick()
+            await eng.reset()
+            let quickLogits = await eng.prefill(quickCtx.ids)
+            const quickGen: number[] = []
+            for (let step = 0; step < quickCtx.maxNew; step++) {
+              if (stopRequested) break
+              const next = sampleNext(quickLogits, quickGen, quickSettings)
+              if (isStopToken(next)) break
+              quickGen.push(next)
+              const partial = sanitizeAssistantReply(tok.decode(quickGen).trim())
+              if (partial && partial !== quickShown) {
+                quickShown = partial
+                set({ streaming: partial, status: copy.thinking })
+              }
+              if (partial && step >= 3 && /[。！？!?]\\s*$/.test(partial)) break
+              if (step + 1 >= quickCtx.maxNew) break
+              quickLogits = await eng.step(next)
+              await tick()
+            }
+            const quickText = sanitizeAssistantReply(tok.decode(quickGen).trim())
+            if (quickText && !stopRequested) {
+              const quickVerdict = await judgeAnswer(content, quickText)
+              if (quickVerdict.accepted) {
+                quickAccepted = true
+                quickAcceptedText = quickText
+                quickTokens = quickGen.length
+                set({ streaming: quickText, status: copy.thinking })
+              } else if (quickShown) {
+                set({ streaming: '' })
+              }
+            } else if (quickShown && !stopRequested) {
+              set({ streaming: '' })
+            }
+          } catch (err) {
+            console.warn('quick draft failed', err)
+          }
         }
       }
 
@@ -740,24 +1000,41 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         })
         memoryCount = innerCtx.memoryCount
         await tick()
-        await eng.reset()
-        let innerLogits = await eng.prefill(innerCtx.ids)
-        const innerGen: number[] = []
-        for (let step = 0; step < innerCtx.maxNew; step++) {
-          if (stopRequested) break
-          const next = sampleNext(innerLogits, innerGen, innerSettings)
-          if (isStopToken(next)) break
-          innerGen.push(next)
-          if (debugInner) {
-            set({ pendingInner: tok.decode(innerGen).trimStart() })
-            await tick()
+        let rawInner = ''
+        try {
+          const res = await generateFastTokens({
+            ids: innerCtx.ids,
+            settings: innerSettings,
+            maxNew: innerCtx.maxNew,
+            shouldStop: () => stopRequested,
+            onToken: debugInner
+              ? (text) => set({ pendingInner: text })
+              : undefined,
+          })
+          if (!stopRequested && !res.stopped) rawInner = res.text.trim()
+        } catch (err) {
+          console.warn('fast worker inner thought failed; falling back to main engine', err)
+          if (!stopRequested) {
+            await eng.reset()
+            let innerLogits = await eng.prefill(innerCtx.ids)
+            const innerGen: number[] = []
+            for (let step = 0; step < innerCtx.maxNew; step++) {
+              if (stopRequested) break
+              const next = sampleNext(innerLogits, innerGen, innerSettings)
+              if (isStopToken(next)) break
+              innerGen.push(next)
+              if (debugInner) {
+                set({ pendingInner: tok.decode(innerGen).trimStart() })
+                await tick()
+              }
+              if (step + 1 >= innerCtx.maxNew) break
+              innerLogits = await eng.step(next)
+              if (!debugInner && (step & 3) === 0) await tick()
+            }
+            if (!stopRequested) rawInner = tok.decode(innerGen).trim()
           }
-          if (step + 1 >= innerCtx.maxNew) break
-          innerLogits = await eng.step(next)
-          if (!debugInner && (step & 3) === 0) await tick()
         }
         if (!stopRequested) {
-          const rawInner = tok.decode(innerGen).trim()
           innerThought = isStory ? sanitizeStoryOutline(rawInner) : sanitizeAssistantReply(rawInner)
           if (innerThought) observeInnerThought(innerThought)
           set({
@@ -940,6 +1217,26 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         memoryCount = ctx.memoryCount
         set({ memoryCount, status: copy.statusPrefill(ids.length, ids.length) })
         await tick()
+        try {
+          const res = await generateFastTokens({
+            ids,
+            settings,
+            maxNew,
+            shouldStop: () => stopRequested,
+            onToken: (reply, tokens) => {
+              gen.length = tokens
+              feedSpeech(reply)
+              set({ streaming: reply, status: copy.statusGenerating(tokens) })
+            },
+          })
+          if (stopRequested || res.stopped) return { text: '', tokens: 0 }
+          gen.length = res.tokens
+          return { text: sanitizeAssistantReply(res.text.trim()), tokens: res.tokens }
+        } catch (err) {
+          if (stopRequested) return { text: '', tokens: 0 }
+          console.warn('fast worker full reply failed; falling back to main engine', err)
+          gen.length = 0
+        }
         await eng.reset()
         let logits = await eng.prefill(ids)
         let reply = ''
@@ -1185,7 +1482,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       queuedSend = null
       set({ busy: false })
       if (next !== null) void get().send(next)
-      else scheduleProactive()
+      else {
+        scheduleProactive()
+        scheduleContinuous()
+      }
     }
   },
 
@@ -1206,6 +1506,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     await engine?.reset()
     clearMemoryStore()
     resetConversationState()
+    predictedInput = ''
+    predictedReply = ''
     saveMessages([])
     await clearAttachments()
     set({
@@ -1224,6 +1526,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       status: get().readyStatus || state.status,
     })
     noteUserActivity()
+    scheduleContinuous(1500)
   },
 
   clearMemory: () => {
@@ -1260,8 +1563,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   setProactiveEnabled: (enabled) => {
     saveProactiveEnabled(enabled)
     set({ proactiveEnabled: enabled })
-    if (enabled) noteUserActivity()
-    else clearProactiveTimer()
+    if (enabled) {
+      noteUserActivity()
+      scheduleContinuous(1000)
+    } else {
+      clearProactiveTimer()
+      pauseContinuous()
+    }
   },
  
   setProactiveFrequency: (frequency) => {
@@ -1281,12 +1589,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (notify) await get().setNotifyEnabled(true)
     else if (get().notifyEnabled) await get().setNotifyEnabled(false)
     scheduleProactive()
+    scheduleContinuous(1500)
   },
 
   skipOnboarding: () => {
     markOnboardingSeen()
     set({ onboardOpen: false })
     scheduleProactive()
+    scheduleContinuous(1500)
   },
 }))
 
@@ -1308,6 +1618,7 @@ async function runProactive(): Promise<void> {
     return
   }
 
+  pauseContinuous()
   const tok = tokenizer
   const eng = engine
   const manifest = state.manifest
@@ -1423,6 +1734,9 @@ async function runProactive(): Promise<void> {
     const next = queuedSend
     queuedSend = null
     if (next !== null) void useChatStore.getState().send(next)
-    else scheduleProactive()
+    else {
+      scheduleProactive()
+      scheduleContinuous()
+    }
   }
 }

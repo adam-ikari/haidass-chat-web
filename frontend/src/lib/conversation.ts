@@ -21,6 +21,9 @@ export interface ConversationState {
   innerThought: string
   innerThoughts: string[]
   pendingThoughts: string[]
+  prediction: string
+  predictionReply: string
+  backgroundThought: string
   updatedAt: number
 }
 
@@ -40,6 +43,9 @@ function emptyState(): ConversationState {
     innerThought: '',
     innerThoughts: [],
     pendingThoughts: [],
+    prediction: '',
+    predictionReply: '',
+    backgroundThought: '',
     updatedAt: Date.now(),
   }
 }
@@ -86,6 +92,11 @@ export function loadConversationState(): ConversationState {
       innerThought: typeof parsed.innerThought === 'string' ? clip(parsed.innerThought, 240) : '',
       innerThoughts: clipList(parsed.innerThoughts, 240, MAX_INNER),
       pendingThoughts: clipList(parsed.pendingThoughts, 120, MAX_PENDING),
+      prediction: typeof parsed.prediction === 'string' ? clip(parsed.prediction, 160) : '',
+      predictionReply:
+        typeof parsed.predictionReply === 'string' ? clip(parsed.predictionReply, 240) : '',
+      backgroundThought:
+        typeof parsed.backgroundThought === 'string' ? clip(parsed.backgroundThought, 240) : '',
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     }
   } catch {
@@ -239,6 +250,29 @@ export function observeInnerThought(text: string): void {
     ...state,
     innerThought: clean,
     innerThoughts: [...state.innerThoughts, clean].slice(-MAX_INNER),
+    updatedAt: Date.now(),
+  })
+}
+
+/** Store the latest predicted next user utterance and prepared short reply. */
+export function observePrediction(prediction: string, reply: string): void {
+  const state = loadConversationState()
+  saveConversationState({
+    ...state,
+    prediction: clip(prediction, 160),
+    predictionReply: reply ? clip(reply, 240) : '',
+    updatedAt: Date.now(),
+  })
+}
+
+/** Store a private thought produced while the conversation is idle. */
+export function observeBackgroundThought(text: string): void {
+  const clean = clip(text, 240)
+  if (!clean) return
+  const state = loadConversationState()
+  saveConversationState({
+    ...state,
+    backgroundThought: clean,
     updatedAt: Date.now(),
   })
 }

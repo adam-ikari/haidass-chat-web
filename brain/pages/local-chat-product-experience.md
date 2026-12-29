@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T16:00:54"
+updated: "2026-12-29T20:11:48"
 ---
 
 <!-- compiled_truth -->
@@ -111,4 +111,10 @@ updated: "2026-12-29T16:00:54"
   kind: decision
   summary: "文案原则：界面不暴露模型名、沙箱、Lua、WASM、IndexedDB、向量等技术细节与内部运行状态（统一‘正在思考’）；仅消耗流量的下载提示大小与流量；页面不上传用户数据，不做隐私授权弹窗；模型/组件许可声明只放在许可证说明；计算模型生成代码/沙箱细节只写入 README/PRIVACY/LICENSES 等文档。"
   source: README.md
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T20:11:48
+  kind: decision
+  summary: "后台持续活动：开启后台预判时，空闲/输入中周期用 fast Worker 预测用户下一句、预生成短回复并在下一轮命中时复用，同时生成私密持续内心活动；数据存本地对话状态，不进入可见聊天/提示词"
+  source: "frontend/src/store/useChatStore.ts, frontend/src/lib/conversation.ts"
   affects: [local-chat-product-experience]
