@@ -17,6 +17,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,15 +27,31 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+      - name: Cache Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('engine/Cargo.lock', 'engine/Cargo.toml', 'engine/src/**') }}
+      # 缓存原始权重（.model-cache）与转换产物（web/model*）：脚本/引擎布局未变时跳过下载与转换。
+      # 上游模型更新需要重新生成时，修改 key 中的 v1 版本号。
+      - name: Cache converted models
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .model-cache
+            web/model
+            web/model-zh
+          key: haidass-models-v1-${{ hashFiles('scripts/**', 'engine/src/**', 'engine/Cargo.toml') }}
       - name: Build WASM engine
         run: |
           cargo build --release --target wasm32-unknown-unknown --manifest-path engine/Cargo.toml
           cp engine/target/wasm32-unknown-unknown/release/haidass_engine.wasm web/
-      - uses: actions/cache@v4
-        with:
-          path: .model-cache
-          key: haidass-models-${{ hashFiles('scripts/haidass_common.py') }}
       - name: Download and convert models
+        if: steps.model-cache.outputs.cache-hit != 'true'
         env:
           HF_ENDPOINT: https://huggingface.co
         run: python3 scripts/convert.py
@@ -48,6 +65,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -38,7 +38,7 @@ python3 -m http.server 8080 --directory web
 
 - 访问地址：`https://<owner>.github.io/haidass-chat-web/`（本仓库为 `https://adam-ikari.github.io/haidass-chat-web/`），支持 `?model=en` / `?model=zh`。
 - 前端全部使用相对路径，可直接在项目页子路径下运行。
-- workflow 通过 `actions/cache` 缓存 `.model-cache`（键为 `scripts/haidass_common.py` 的哈希），避免每次部署重复下载约 600 MB 原始权重。
+- workflow 优化：用 `actions/cache` 同时缓存 Rust 构建（`engine/target`、Cargo 缓存）以及模型的原始权重与转换产物（`.model-cache`、`web/model`、`web/model-zh`）。缓存命中时跳过约 600 MB 的原始权重下载与 int8 转换，部署只需构建/复用 WASM 并上传静态站点；上游模型更新时可通过提升 workflow 中缓存 key 的 `v1` 版本号强制重建。
 - 浏览器只在用户确认后下载所选模型（151 MB），不会自动下载两个模型。
 - 首次部署需要启用 Pages：`POST /repos/<owner>/<repo>/pages`，请求体 `{"build_type":"workflow"}`（workflow 中的 `actions/configure-pages` 也带有 `enablement: true`）。
 
