@@ -72,9 +72,48 @@ export interface SmallModelDownloadCallbacks {
 
 export interface SmallModelStatus {
   cached: boolean
+  outdated: boolean
   cachedFiles: number
   totalFiles: number
   totalBytes: number
+}
+
+interface ModelMeta {
+  id: string
+}
+
+function modelMetaUrl(key: string): string {
+  const base = typeof window !== 'undefined' ? window.location.href : 'http://localhost/'
+  return new URL(`./__model-meta__/${encodeURIComponent(key)}`, base).href
+}
+
+export async function readModelMeta(cache: Cache, key: string): Promise<ModelMeta | null> {
+  try {
+    const hit = await cache.match(modelMetaUrl(key))
+    if (!hit) return null
+    const data = (await hit.json()) as Partial<ModelMeta>
+    return typeof data.id === 'string' ? { id: data.id } : null
+  } catch {
+    return null
+  }
+}
+
+export async function writeModelMeta(cache: Cache, key: string, id: string): Promise<void> {
+  try {
+    await cache.put(
+      modelMetaUrl(key),
+      new Response(JSON.stringify({ id }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+  } catch {
+    // metadata is best-effort; model files remain usable
+  }
+}
+
+export async function deleteModelMeta(cache: Cache, key: string): Promise<void> {
+  await cache.delete(modelMetaUrl(key)).catch(() => {})
 }
 
 export interface ChunkPlan {
@@ -163,19 +202,41 @@ export async function getSmallModelStatus(spec: SmallModelSpec): Promise<SmallMo
   const cache = await openModelCache()
   const totalFiles = spec.files.reduce((sum, file) => sum + (chunkPlanFor(spec, file.path)?.count ?? 1), 0)
   if (!cache) {
-    return { cached: false, cachedFiles: 0, totalFiles, totalBytes: spec.totalBytes }
+    return { cached: false, outdated: false, cachedFiles: 0, totalFiles, totalBytes: spec.totalBytes }
   }
   let cachedFiles = 0
   for (const file of spec.files) {
     const state = await inspectCachedFile(cache, spec, file)
     cachedFiles += state.chunksDone
   }
+  const cached = cachedFiles === totalFiles
+  const meta = await readModelMeta(cache, spec.repo)
+  if (cached) {
+    if (meta?.id !== spec.id) void writeModelMeta(cache, spec.repo, spec.id)
+  }
   return {
-    cached: cachedFiles === totalFiles,
+    cached,
+    outdated: !cached && !!meta && meta.id !== spec.id,
     cachedFiles,
     totalFiles,
     totalBytes: spec.totalBytes,
   }
+}
+
+/** True when any file or chunk from this model spec remains in Cache Storage. */
+export async function hasAnyModelFiles(spec: SmallModelSpec): Promise<boolean> {
+  const cache = await openModelCache()
+  if (!cache) return false
+  try {
+    const keys = (await cache.keys()).map((req) => req.url)
+    for (const file of spec.files) {
+      const url = remoteModelUrl(spec, file.path)
+      if (keys.some((key) => key === url || key.startsWith(`${url}?hf-chunk=`))) return true
+    }
+  } catch {
+    // ignore cache access failures
+  }
+  return false
 }
 
 function downloadCandidates(spec: SmallModelSpec, file: SmallModelFile, url: string): string[] {
@@ -375,6 +436,7 @@ export async function downloadSmallModel(
     if (!finished) throw lastError instanceof Error ? lastError : new Error(`${file.path}: download failed`)
   }
   callbacks?.onProgress?.(total, total)
+  await writeModelMeta(cache, spec.repo, spec.id)
 }
 
 export async function deleteSmallModel(spec: SmallModelSpec): Promise<void> {
@@ -390,6 +452,7 @@ export async function deleteSmallModel(spec: SmallModelSpec): Promise<void> {
       }
     }
   }
+  await deleteModelMeta(cache, spec.repo)
 }
 
 

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T20:11:48"
+updated: "2026-12-29T23:14:13"
 ---
 
 <!-- compiled_truth -->
@@ -117,4 +117,10 @@ updated: "2026-12-29T20:11:48"
   kind: decision
   summary: "后台持续活动：开启后台预判时，空闲/输入中周期用 fast Worker 预测用户下一句、预生成短回复并在下一轮命中时复用，同时生成私密持续内心活动；数据存本地对话状态，不进入可见聊天/提示词"
   source: "frontend/src/store/useChatStore.ts, frontend/src/lib/conversation.ts"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T23:14:13
+  kind: decision
+  summary: "已下载模型/内容过期时显示非阻塞更新提示：设置区显示“需要更新”与更新按钮，主界面显示可关闭的提示横幅，不弹窗、不阻断对话；旧缓存保留到用户更新或删除，更新成功后替换清理。慢模型旧版缓存按 legacy 规格识别，其他可选内容通过版本标记识别。"
+  source: "chat+code"
   affects: [local-chat-product-experience]

@@ -334,6 +334,7 @@ function SmallModelSection() {
 
   const mb = `${(CALC_MODEL.totalBytes / 1e6).toFixed(0)} MB`
   const cached = !!status?.cached
+  const outdated = !cached && !!status?.outdated
   return (
     <div className="flex flex-col gap-2 border-t pt-4">
       <h3 className="text-sm font-medium">{copy.smallModelSectionTitle}</h3>
@@ -342,9 +343,12 @@ function SmallModelSection() {
       </p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Badge variant={cached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
-          {cached ? copy.smallModelCached : copy.smallModelNotCached}
+          {cached ? copy.smallModelCached : outdated ? copy.modelNeedsUpdate : copy.smallModelNotCached}
         </Badge>
       </div>
+      {outdated ? (
+        <p className="text-xs leading-relaxed text-foreground">{copy.modelUpdateHint}</p>
+      ) : null}
       {busy ? (
         <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
           {copy.smallModelDownloading(progress)}
@@ -367,7 +371,7 @@ function SmallModelSection() {
             onClick={() => void download()}
           >
             <Download className="size-3.5" aria-hidden="true" />
-            {copy.smallModelDownload(mb)}
+            {outdated ? copy.modelUpdate(mb) : copy.smallModelDownload(mb)}
           </Button>
         ) : (
           <Button
@@ -448,6 +452,7 @@ function SlowModelSection() {
 
   const mb = `${(SLOW_MODEL.totalBytes / 1e6).toFixed(0)} MB`
   const cached = !!status?.cached
+  const outdated = !cached && !!status?.outdated
   return (
     <div className="flex flex-col gap-2 border-t pt-4">
       <h3 className="text-sm font-medium">{copy.slowModelSectionTitle}</h3>
@@ -456,9 +461,12 @@ function SlowModelSection() {
       </p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Badge variant={cached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
-          {cached ? copy.slowModelCached : copy.slowModelNotCached}
+          {cached ? copy.slowModelCached : outdated ? copy.modelNeedsUpdate : copy.slowModelNotCached}
         </Badge>
       </div>
+      {outdated ? (
+        <p className="text-xs leading-relaxed text-foreground">{copy.modelUpdateHint}</p>
+      ) : null}
       {busy ? (
         <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
           {copy.slowModelDownloading(progress)}
@@ -481,7 +489,7 @@ function SlowModelSection() {
             onClick={() => void download()}
           >
             <Download className="size-3.5" aria-hidden="true" />
-            {copy.slowModelDownload(mb)}
+            {outdated ? copy.modelUpdate(mb) : copy.slowModelDownload(mb)}
           </Button>
         ) : (
           <Button
@@ -562,6 +570,7 @@ function StoryModelSection() {
 
   const mb = `${(STORY_MODEL.totalBytes / 1e6).toFixed(0)} MB`
   const cached = !!status?.cached
+  const outdated = !cached && !!status?.outdated
   return (
     <div className="flex flex-col gap-2 border-t pt-4">
       <h3 className="text-sm font-medium">{copy.storyModelSectionTitle}</h3>
@@ -570,9 +579,12 @@ function StoryModelSection() {
       </p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Badge variant={cached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
-          {cached ? copy.storyModelCached : copy.storyModelNotCached}
+          {cached ? copy.storyModelCached : outdated ? copy.modelNeedsUpdate : copy.storyModelNotCached}
         </Badge>
       </div>
+      {outdated ? (
+        <p className="text-xs leading-relaxed text-foreground">{copy.modelUpdateHint}</p>
+      ) : null}
       {busy ? (
         <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
           {copy.storyModelDownloading(progress)}
@@ -595,7 +607,7 @@ function StoryModelSection() {
             onClick={() => void download()}
           >
             <Download className="size-3.5" aria-hidden="true" />
-            {copy.storyModelDownload(mb)}
+            {outdated ? copy.modelUpdate(mb) : copy.storyModelDownload(mb)}
           </Button>
         ) : (
           <Button
@@ -681,6 +693,7 @@ function VisionSection() {
 
   const mb = `${(VISION_MODEL.totalBytes / 1e6).toFixed(0)} MB`
   const cached = !!status?.cached
+  const outdated = !cached && !!status?.outdated
   const enabled = !!status?.enabled
   return (
     <div className="flex flex-col gap-2 border-t pt-4">
@@ -690,9 +703,12 @@ function VisionSection() {
       </p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Badge variant={cached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
-          {cached ? copy.visionCached : copy.visionNotCached}
+          {cached ? copy.visionCached : outdated ? copy.modelNeedsUpdate : copy.visionNotCached}
         </Badge>
       </div>
+      {outdated ? (
+        <p className="text-xs leading-relaxed text-foreground">{copy.modelUpdateHint}</p>
+      ) : null}
       {busy ? (
         <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
           {copy.visionDownloading(progress)}
@@ -715,7 +731,7 @@ function VisionSection() {
             onClick={() => void download()}
           >
             <Download className="size-3.5" aria-hidden="true" />
-            {copy.visionDownload(mb)}
+            {outdated ? copy.modelUpdate(mb) : copy.visionDownload(mb)}
           </Button>
         ) : (
           <>

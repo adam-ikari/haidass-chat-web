@@ -2,6 +2,7 @@ import {
   deleteSmallModel,
   downloadSmallModel,
   getSmallModelStatus,
+  hasAnyModelFiles,
   type SmallModelDownloadCallbacks,
   type SmallModelStatus,
 } from './small-model'
@@ -95,7 +96,7 @@ function ensureWorker(): Worker {
 
 let legacyCleanup: Promise<void> | null = null
 
-/** Free the replaced 0.5B model cache once per session; it is no longer used. */
+/** Remove replaced model versions only after the current version is installed or deleted. */
 function cleanupLegacySlowModels(): Promise<void> {
   if (!legacyCleanup) {
     legacyCleanup = Promise.all(LEGACY_SLOW_MODELS.map((spec) => deleteSmallModel(spec)))
@@ -105,9 +106,23 @@ function cleanupLegacySlowModels(): Promise<void> {
   return legacyCleanup
 }
 
-export function getSlowModelStatus(): Promise<SmallModelStatus> {
-  void cleanupLegacySlowModels()
-  return getSmallModelStatus(SLOW_MODEL)
+async function hasLegacySlowModelCache(): Promise<boolean> {
+  for (const spec of LEGACY_SLOW_MODELS) {
+    if (await hasAnyModelFiles(spec)) return true
+  }
+  return false
+}
+
+export async function getSlowModelStatus(): Promise<SmallModelStatus> {
+  const [status, legacy] = await Promise.all([
+    getSmallModelStatus(SLOW_MODEL),
+    hasLegacySlowModelCache(),
+  ])
+  if (status.cached) {
+    if (legacy) void cleanupLegacySlowModels()
+    return status
+  }
+  return { ...status, outdated: legacy }
 }
 
 export async function downloadSlowModel(callbacks?: SmallModelDownloadCallbacks): Promise<void> {

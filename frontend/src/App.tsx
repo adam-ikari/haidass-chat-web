@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Header } from '@/components/Header'
+import { Button } from '@/components/ui/button'
 import { ModelGate } from '@/components/ModelGate'
 import { LoadingPanel } from '@/components/LoadingPanel'
 import { ErrorPanel } from '@/components/ErrorPanel'
@@ -20,6 +21,9 @@ export default function App() {
   const phase = useChatStore((s) => s.phase)
   const init = useChatStore((s) => s.init)
   const setInput = useChatStore((s) => s.setInput)
+  const modelUpdateAvailable = useChatStore((s) => s.modelUpdateAvailable)
+  const openSettings = useChatStore((s) => s.openSettings)
+  const dismissModelUpdate = useChatStore((s) => s.dismissModelUpdate)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -65,6 +69,33 @@ export default function App() {
         ) : null}
         {phase === 'ready' ? (
           <>
+            {modelUpdateAvailable ? (
+              <div
+                role="status"
+                className="mx-auto flex w-full max-w-3xl shrink-0 flex-wrap items-center justify-between gap-2 px-3 pt-2 sm:px-4"
+              >
+                <p className="text-xs leading-relaxed text-muted-foreground">{copy.modelUpdateNotice}</p>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-9 px-3"
+                    onClick={() => openSettings(true)}
+                  >
+                    {copy.modelUpdateAction}
+                  </Button>
+                  <button
+                    type="button"
+                    className="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                    aria-label={copy.close}
+                    onClick={dismissModelUpdate}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <ChatArea onExample={handleExample} />
             <Composer textareaRef={textareaRef} />
           </>

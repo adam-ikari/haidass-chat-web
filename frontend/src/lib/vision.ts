@@ -1,5 +1,6 @@
 import { openModelCache } from './cache'
 import { LANG, MODEL_KEY } from './config'
+import { deleteModelMeta, readModelMeta, writeModelMeta } from './small-model'
 
 export interface VisionModelFile {
   path: string
@@ -127,6 +128,7 @@ export function saveVisionEnabled(enabled: boolean): void {
 
 export interface VisionStatus {
   cached: boolean
+  outdated: boolean
   enabled: boolean
   totalBytes: number
 }
@@ -149,7 +151,16 @@ export async function getVisionStatus(): Promise<VisionStatus> {
       }
     }
   }
-  return { cached, enabled: loadVisionEnabled(), totalBytes: VISION_MODEL.totalBytes }
+  const meta = cache ? await readModelMeta(cache, VISION_MODEL.repo) : null
+  if (cache && cached && meta?.id !== VISION_MODEL.id) {
+    void writeModelMeta(cache, VISION_MODEL.repo, VISION_MODEL.id)
+  }
+  return {
+    cached,
+    outdated: !cached && !!meta && meta.id !== VISION_MODEL.id,
+    enabled: loadVisionEnabled(),
+    totalBytes: VISION_MODEL.totalBytes,
+  }
 }
 
 export async function downloadVisionModel(
@@ -235,6 +246,7 @@ export async function downloadVisionModel(
     if (!finished) throw lastError instanceof Error ? lastError : new Error(`${file.path}: download failed`)
   }
   onProgress?.(total, total)
+  await writeModelMeta(cache, VISION_MODEL.repo, VISION_MODEL.id)
   saveVisionEnabled(true)
 }
 
@@ -244,6 +256,7 @@ export async function deleteVisionModel(): Promise<void> {
     for (const file of VISION_MODEL.files) {
       await cache.delete(remoteUrl(file.path)).catch(() => {})
     }
+    await deleteModelMeta(cache, VISION_MODEL.repo)
   }
   saveVisionEnabled(false)
 }

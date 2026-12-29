@@ -34,6 +34,7 @@ import {
 } from '@/lib/small-model'
 import { observeImage } from '@/lib/vision'
 import { generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
+import { hasOutdatedModels } from '@/lib/model-updates'
 import { cancelFastReply, generateFastReply, generateFastTokens, warmFastModel } from '@/lib/fast-model'
 import { STORY_MODEL, generateStoryPart, isStoryModelCached } from '@/lib/story-model'
 import {
@@ -335,6 +336,8 @@ export interface ChatState {
   loadPct: number
   gateCached: boolean
   cacheState: 'cached' | 'not-cached'
+  modelUpdateAvailable: boolean
+  modelUpdateDismissed: boolean
   backend: BackendKind | null
   fallbackReason: string | null
   weightSource: 'cache' | 'network' | null
@@ -366,6 +369,8 @@ export interface ChatState {
   clearCacheAndRetry: () => Promise<void>
   clearCache: () => Promise<void>
   openSettings: (open: boolean) => void
+  checkModelUpdates: () => Promise<void>
+  dismissModelUpdate: () => void
   openInfo: (doc: LegalDocId | null) => void
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void
   resetSettings: () => void
@@ -413,6 +418,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   loadPct: 0,
   gateCached: false,
   cacheState: 'not-cached',
+  modelUpdateAvailable: false,
+  modelUpdateDismissed: false,
   backend: null,
   fallbackReason: null,
   weightSource: null,
@@ -527,6 +534,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       scheduleProactive()
       warmFastModel()
       scheduleContinuous(2500)
+      window.setTimeout(() => {
+        void get().checkModelUpdates()
+      }, 1200)
     } catch (err) {
       console.error(err)
       set({
@@ -563,9 +573,20 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     })
   },
 
+  checkModelUpdates: async () => {
+    const outdated = await hasOutdatedModels()
+    const { modelUpdateDismissed } = get()
+    set({ modelUpdateAvailable: outdated && !modelUpdateDismissed })
+  },
+
+  dismissModelUpdate: () => {
+    set({ modelUpdateAvailable: false, modelUpdateDismissed: true })
+  },
+
   openSettings: (open) => {
     if (!open) {
       set({ settingsOpen: false })
+      void get().checkModelUpdates()
       return
     }
     const permission = notificationSupport()
