@@ -10,8 +10,8 @@ export interface ContextInput {
   history: ChatMessage[]
   settings: Settings
   maxSeq: number
+  systemBlock?: string
   identityBlock?: string
-  replyGuide?: string
 }
 
 export interface ContextResult {
@@ -28,45 +28,36 @@ function messageTemplate(m: ChatMessage): string {
   return `<|im_start|>${m.role}\n${m.content}<|im_end|>\n`
 }
 
-function memoryTemplate(memoryBlock: string): string {
-  if (!memoryBlock) return ''
-  const ack = LANG === 'zh' ? '好的，我记得这些内容。' : 'Got it, I remember.'
-  return `<|im_start|>user\n${memoryBlock}<|im_end|>\n<|im_start|>assistant\n${ack}<|im_end|>\n`
+function systemTemplate(text: string): string {
+  if (!text) return ''
+  return `<|im_start|>system\n${text}<|im_end|>\n`
 }
 
-function identityTemplate(identityBlock: string): string {
-  if (!identityBlock) return ''
-  const ack = LANG === 'zh' ? '好的，我会记住。' : 'Got it.'
-  return `<|im_start|>user\n${identityBlock}<|im_end|>\n<|im_start|>assistant\n${ack}<|im_end|>\n`
-}
-
-function guideTemplate(guide: string): string {
-  if (!guide) return ''
-  const ack = LANG === 'zh' ? '好的。' : 'Okay.'
-  return `<|im_start|>user\n${guide}<|im_end|>\n<|im_start|>assistant\n${ack}<|im_end|>\n`
+function composeSystem(
+  systemBlock: string,
+  identityBlock: string,
+  memoryBlock: string,
+): string {
+  const parts: string[] = []
+  if (systemBlock.trim()) parts.push(systemBlock.trim())
+  if (identityBlock.trim()) parts.push(identityBlock.trim())
+  if (memoryBlock.trim()) {
+    parts.push(
+      LANG === 'zh'
+        ? `你记得之前聊过的内容：\n${memoryBlock.trim()}`
+        : `You remember these notes from earlier conversations:\n${memoryBlock.trim()}`,
+    )
+  }
+  return parts.join('\n')
 }
 
 function renderPrompt(
   tokenizer: HaidassTokenizer,
   history: ChatMessage[],
-  memoryBlock: string,
-  identityBlock: string,
-  replyGuide: string,
+  systemText: string,
 ): number[] {
-  let text = identityTemplate(identityBlock) + memoryTemplate(memoryBlock)
-  const guide = guideTemplate(replyGuide)
-  if (guide) {
-    for (const m of history.slice(0, -1)) {
-      text += `<|im_start|>${m.role}\n${m.content}<|im_end|>\n`
-    }
-    text += guide
-    const last = history[history.length - 1]
-    if (last) text += `<|im_start|>${last.role}\n${last.content}<|im_end|>\n`
-  } else {
-    for (const m of history) {
-      text += `<|im_start|>${m.role}\n${m.content}<|im_end|>\n`
-    }
-  }
+  let text = systemTemplate(systemText)
+  for (const m of history) text += messageTemplate(m)
   text += '<|im_start|>assistant\n'
   return tokenizer.encode(text)
 }
@@ -90,18 +81,16 @@ function truncateContent(
 }
 
 /**
- * Builds a prompt within the context window:
- * - reserves the requested generation window instead of a fixed 64 tokens
- * - keeps the newest turns verbatim
- * - converts evicted turns into embedded chunks in the LangChain vector store
- * - injects top-k related memory chunks within a bounded memory budget
- * - never slices role/template markers; only the oversized newest message is
- *   trimmed (head + tail) if it alone exceeds the prompt budget
+ * Builds a prompt within the context window using the model's native chat
+ * format (system + user/assistant turns, no synthetic acknowledgment turns):
+ * - reserves the requested generation window instead of a fixed small cap
+ * - keeps newest turns verbatim and moves evicted turns into vector memory
+ * - injects identity and retrieved memory in a single hidden system message
  */
 export async function buildContext(input: ContextInput): Promise<ContextResult> {
   const { tokenizer: tok, history: rawHistory, settings, maxSeq } = input
+  const systemBlock = input.systemBlock ?? ''
   const identityBlock = input.identityBlock ?? ''
-  const replyGuide = input.replyGuide ?? ''
   const history = rawHistory
   if (!history.length) {
     return {
@@ -118,22 +107,20 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
   const wanted = Math.max(1, Math.round(settings.maxNew))
   const reserve = Math.min(Math.max(64, wanted), Math.max(64, maxSeq - 128))
   const promptBudget = Math.max(128, maxSeq - reserve)
-  const memoryBudget = Math.min(280, Math.floor(promptBudget * 0.2))
+  const memoryBudget = Math.min(480, Math.floor(promptBudget * 0.25))
   const assistantHeader = tok.encode('<|im_start|>assistant\n').length
+  const userTemplateCost = tok.encode('<|im_start|>user\n<|im_end|>\n').length
 
   const lastIndex = history.length - 1
   const lastMessage = history[lastIndex]
   const query = lastMessage.role === 'user' ? lastMessage.content.trim() : ''
   const countTokens = (text: string) => tok.encode(text).length
   const baseCosts = history.map((m) => countTokens(messageTemplate(m)))
-  const memoryCost = (memoryBlock: string) =>
-    memoryBlock ? countTokens(memoryTemplate(memoryBlock)) : 0
-  const identityCost = identityBlock ? countTokens(identityTemplate(identityBlock)) : 0
-  const guideCost = replyGuide ? countTokens(guideTemplate(replyGuide)) : 0
- 
+  const systemCost = (memoryBlock: string) =>
+    countTokens(systemTemplate(composeSystem(systemBlock, identityBlock, memoryBlock)))
+
   const fitKeepFrom = (memoryBlock: string): number => {
-    let total =
-      assistantHeader + identityCost + guideCost + memoryCost(memoryBlock) + baseCosts[lastIndex]
+    let total = assistantHeader + systemCost(memoryBlock) + baseCosts[lastIndex]
     if (total > promptBudget) return lastIndex
     for (let i = lastIndex - 1; i >= 0; i--) {
       total += baseCosts[i]
@@ -142,7 +129,6 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
     return 0
   }
 
-  // Initial retrieval from the existing vector store; fall back to '' if unavailable.
   let memory = await retrieveRelevantMemory(query, memoryBudget, countTokens)
   let keepFrom = fitKeepFrom(memory.text)
   let addedUpTo = 0
@@ -162,26 +148,22 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
   }
 
   let kept = history.slice(keepFrom)
-  let ids = renderPrompt(tok, kept, memory.text, identityBlock, replyGuide)
+  let systemText = composeSystem(systemBlock, identityBlock, memory.text)
+  let ids = renderPrompt(tok, kept, systemText)
 
-  // Exact-token safety net: drop oldest kept messages if template boundaries differ.
   while (ids.length > promptBudget && kept.length > 1) {
     await addMessagesToMemory(kept.slice(0, 1))
     compressedMessages++
     keepFrom++
     kept = history.slice(keepFrom)
-    ids = renderPrompt(tok, kept, memory.text, identityBlock, replyGuide)
+    systemText = composeSystem(systemBlock, identityBlock, memory.text)
+    ids = renderPrompt(tok, kept, systemText)
   }
 
-  // The newest message alone is too large: trim only its content, keeping template tags.
   if (ids.length > promptBudget && kept.length === 1) {
     let block = memory.text
     const prefixCost = (memoryBlock: string) =>
-      identityCost +
-      guideCost +
-      memoryCost(memoryBlock) +
-      countTokens('<|im_start|>user\n<|im_end|>\n') +
-      assistantHeader
+      systemCost(memoryBlock) + userTemplateCost + assistantHeader
     let overhead = prefixCost(block)
     if (promptBudget - overhead < 16 && block) {
       block = ''
@@ -191,7 +173,11 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
     let budget = Math.max(8, promptBudget - overhead)
     for (let attempt = 0; attempt < 5; attempt++) {
       const content = truncateContent(tok, lastMessage.content, budget)
-      ids = renderPrompt(tok, [{ ...lastMessage, content }], block, identityBlock, replyGuide)
+      ids = renderPrompt(
+        tok,
+        [{ ...lastMessage, content }],
+        composeSystem(systemBlock, identityBlock, block),
+      )
       if (ids.length <= promptBudget) break
       budget -= ids.length - promptBudget + 2
     }

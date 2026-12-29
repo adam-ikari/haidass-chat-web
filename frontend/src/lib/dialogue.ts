@@ -1,11 +1,5 @@
 import { LANG } from './config'
 
-const ZH_PROACTIVE_GUIDE =
-  '（对方暂时没回复时，可以主动发一条消息：想想对方接下来可能想说什么，用一两句日常聊天的话，换个之前没说过的新方向接话，最后问一个容易回答的问题。）\n'
-
-const EN_PROACTIVE_GUIDE =
-  '(When the other person has not replied yet, you may start one message: think about what they might want to say next, say it in one or two casual sentences from a fresh direction not used before, and end with one easy question.)\n'
-
 const ZH_META_RE =
   /(提示词?|指令|系统消息|对话记录|上下文|预测|推测|用户|对方|内部|思考过程|分析过程|模型|助手|人工智能|语言模型|作为\s*AI|\bAI\b|上面(?:的|说)|新角度|换一个?角度|不要重复|重复(?:上面|内容|句子)|问号|一两句|规则|要求|任务|生成|回复格式)/i
 
@@ -13,10 +7,13 @@ const EN_META_RE =
   /\b(prompt|instruction|system|conversation history|context|predict\w*|user|the other person|internal|analysis|model|assistant|AI|language model|above|new angle|repeat\w*|question mark|one or two|rule|task|generate|format)\b/i
 
 const AI_SELF_RE =
-  /(?:作为|我是|我是一个|我是一名|我是个|我只是个?)\s*(?:一?名?)?\s*(?:AI|人工智能|语言模型|聊天机器人|聊天机器人程序|机器人|虚拟助手|虚拟角色|助手|程序|计算机程序|软件程序|机器|算法)|(?:我)?不是(?:真人|人类|真实的人)|不是真人|不是人类|as an AI|I(?:'m| am)(?: just)? (?:an? )?(?:AI|artificial|language model|chatbot|chat ?bot|assistant|program|robot|bot)|language model|chat ?bot/i
+  /(?:作为|我是|我是个|我是一个|我是一名|我只是个?)[^，。！？\n]{0,8}(?:AI|人工智能|语言模型|聊天机器人|机器人|虚拟助手|虚拟角色|助手|程序|软件|机器|算法)|(?:是个|是)[^，。！？\n]{0,6}(?:程序|机器人|AI|人工智能|语言模型)|(?:我)?不是(?:真人|人类|真实的人)|不是真人|不是人类|as an AI|I(?:'m| am)(?: just)?[^.!?\n]{0,12}(?:AI|artificial|language model|chatbot|chat ?bot|assistant|program|robot|bot)|language model|chat ?bot/i
 
 const REPLY_ECHO_RE =
   /(说话方式|对话方式|回复要求|回复风格|这条要求|这条规则|这条提示|不要提(?:及)?(?:这条)?(?:要求|规则|提示)|reply style|this note|this rule)/i
+
+const INNER_LEAK_RE =
+  /(内心(?:的)?想法|心里(?:的)?想法|刚才(?:的)?想法|内心活动|内心独白|思考过程|推理过程|系统提示|提示词|上下文|对话历史|你刚才那句[“"][^”"]*[“"]|private thought|inner thought|thinking process|chain of thought|system prompt|conversation history)/i
 
 function stripStageDirections(text: string): string {
   return text
@@ -49,11 +46,6 @@ function joinSentences(parts: string[]): string {
   return (LANG === 'zh' ? parts.join('') : parts.join(' ')).replace(/\s+/g, ' ').trim()
 }
 
-/** Hidden rule for proactive turns, kept away from the final cue. */
-export function buildProactiveGuide(): string {
-  return LANG === 'zh' ? ZH_PROACTIVE_GUIDE : EN_PROACTIVE_GUIDE
-}
-
 /** Last hidden user turn that tells the model it may start a proactive message. */
 export function proactiveCue(): string {
   return LANG === 'zh'
@@ -68,7 +60,9 @@ export function sanitizeProactiveReply(text: string): string {
   const metaRe = LANG === 'zh' ? ZH_META_RE : EN_META_RE
   const kept = splitSentences(cleaned)
     .map(stripRolePrefix)
-    .filter((s) => s.length > 0 && !metaRe.test(s) && !AI_SELF_RE.test(s))
+    .filter(
+      (s) => s.length > 0 && !metaRe.test(s) && !AI_SELF_RE.test(s) && !INNER_LEAK_RE.test(s),
+    )
   const result = joinSentences(kept)
   return /[A-Za-z\u4e00-\u9fff0-9]{2,}|\p{Extended_Pictographic}/u.test(result) ? result : ''
 }
@@ -83,6 +77,12 @@ export function sanitizeAssistantReply(text: string): string {
   const sentences = splitSentences(cleaned)
   const kept = sentences
     .map(stripRolePrefix)
-    .filter((s) => s.length > 0 && !AI_SELF_RE.test(s) && !REPLY_ECHO_RE.test(s))
+    .filter(
+      (s) =>
+        s.length > 0 &&
+        !AI_SELF_RE.test(s) &&
+        !REPLY_ECHO_RE.test(s) &&
+        !INNER_LEAK_RE.test(s),
+    )
   return joinSentences(kept)
 }

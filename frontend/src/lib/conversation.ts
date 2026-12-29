@@ -1,5 +1,4 @@
 import { LANG, MODEL_KEY } from './config'
-import { isEmojiOnly } from './expression'
 
 export type TurnIntent =
   | 'greeting'
@@ -19,12 +18,17 @@ export interface ConversationState {
   turn: number
   lastUser: string
   lastAssistant: string
+  innerThought: string
+  innerThoughts: string[]
   pendingThoughts: string[]
   updatedAt: number
 }
 
 const STORAGE_KEY = `hd-convo-${MODEL_KEY}`
+const INNER_MAP_KEY = `hd-inner-${MODEL_KEY}`
 const MAX_PENDING = 5
+const MAX_INNER = 5
+const MAX_INNER_MAP = 100
 
 function emptyState(): ConversationState {
   return {
@@ -33,6 +37,8 @@ function emptyState(): ConversationState {
     turn: 0,
     lastUser: '',
     lastAssistant: '',
+    innerThought: '',
+    innerThoughts: [],
     pendingThoughts: [],
     updatedAt: Date.now(),
   }
@@ -40,6 +46,15 @@ function emptyState(): ConversationState {
 
 function clip(value: string, max: number): string {
   return value.replace(/\s+/g, ' ').trim().slice(0, max)
+}
+
+function clipList(value: unknown, max: number, count: number): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((x): x is string => typeof x === 'string')
+    .map((x) => clip(x, max))
+    .filter(Boolean)
+    .slice(-count)
 }
 
 export function loadConversationState(): ConversationState {
@@ -68,12 +83,9 @@ export function loadConversationState(): ConversationState {
       lastUser: typeof parsed.lastUser === 'string' ? clip(parsed.lastUser, 160) : '',
       lastAssistant:
         typeof parsed.lastAssistant === 'string' ? clip(parsed.lastAssistant, 160) : '',
-      pendingThoughts: Array.isArray(parsed.pendingThoughts)
-        ? parsed.pendingThoughts
-            .filter((x): x is string => typeof x === 'string')
-            .map((x) => clip(x, 120))
-            .slice(-MAX_PENDING)
-        : [],
+      innerThought: typeof parsed.innerThought === 'string' ? clip(parsed.innerThought, 240) : '',
+      innerThoughts: clipList(parsed.innerThoughts, 240, MAX_INNER),
+      pendingThoughts: clipList(parsed.pendingThoughts, 120, MAX_PENDING),
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     }
   } catch {
@@ -92,13 +104,42 @@ function saveConversationState(state: ConversationState): void {
 export function resetConversationState(): void {
   try {
     localStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(INNER_MAP_KEY)
   } catch {
     // ignore
   }
 }
 
+/** Debug-only timeline map: assistant message id -> private inner activity. */
+export function loadInnerActivityMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(INNER_MAP_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const entries = Object.entries(parsed as Record<string, unknown>).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0,
+    )
+    return Object.fromEntries(entries.slice(-MAX_INNER_MAP))
+  } catch {
+    return {}
+  }
+}
+
+export function saveInnerActivity(messageId: string, thought: string): void {
+  const clean = clip(thought, 240)
+  if (!messageId || !clean) return
+  try {
+    const map = loadInnerActivityMap()
+    map[messageId] = clean
+    const trimmed = Object.fromEntries(Object.entries(map).slice(-MAX_INNER_MAP))
+    localStorage.setItem(INNER_MAP_KEY, JSON.stringify(trimmed))
+  } catch {
+    // debug metadata unavailable; current-session map still updates in store
+  }
+}
+
 function guessTopic(text: string): string {
-  // Keep a short surface topic from the user's latest turn; no external model call.
   const cleaned = text
     .replace(
       /^(你好|嗨|hi|hello|在吗|早上好|下午好|晚上好|今天|我|最近|其实|就是|那个|嗯|啊|哦)[，,。.!！?？\s]*/i,
@@ -189,67 +230,48 @@ export function observeAssistantTurn(text: string, thought = false): void {
   saveConversationState(next)
 }
 
-function quoted(text: string, max = 72): string {
-  const clean = text.replace(/\s+/g, ' ').trim()
-  return clean.length > max ? `${clean.slice(0, max)}…` : clean
+/** Store a private, model-generated inner reaction. Never shown in chat. */
+export function observeInnerThought(text: string): void {
+  const clean = clip(text, 240)
+  if (!clean) return
+  const state = loadConversationState()
+  saveConversationState({
+    ...state,
+    innerThought: clean,
+    innerThoughts: [...state.innerThoughts, clean].slice(-MAX_INNER),
+    updatedAt: Date.now(),
+  })
 }
 
-/** Short action guide for the current turn, quoting the user's own words. */
-export function buildReplyGuide(text: string): string {
-  const intent = classifyUserTurn(text)
-  const q = quoted(text)
-  const zh = LANG === 'zh'
-  if (isEmojiOnly(text)) {
-    return zh
-      ? `（对方发来纯表情：“${q}”。按朋友聊天的语气自然回应；可以只回 emoji，也可以一句简短的话。）`
-      : `(They sent only emoji: "${q}". React naturally like a friend; you may reply with emoji only or one short sentence.)`
-  }
-  if (zh) {
-    switch (intent) {
-      case 'greeting':
-        return `（对方在打招呼：“${q}”。像朋友见面一样自然回应，可以顺着问一句今天怎么样。）`
-      case 'farewell':
-        return `（对方要结束这次聊天：“${q}”。自然道别，语气轻松。）`
-      case 'identity_probe':
-        return `（对方在猜你的身份。像平时朋友聊天一样，轻松反问一句对方为什么这么问，保持原来的说话方式。）`
-      case 'question':
-        return `（对方刚才问：“${q}”。先直接回答，再自然补一句；不确定就说不确定。）`
-      case 'negative':
-        return `（对方刚才说：“${q}”，在说累或纠结。先回应他的感受，再问一句具体发生了什么。）`
-      case 'positive':
-        return `（对方刚才说：“${q}”，这是件顺心的小事。先顺着其中的具体细节一起高兴，语气轻松。）`
-      case 'correction':
-        return `（对方刚才说：“${q}”，在纠正你。先承认刚才理解偏了，再按对方的意思重新回应。）`
-      case 'request':
-        return `（对方刚才请求：“${q}”。直接按要求做，语气自然。）`
-      case 'share':
-        return `（对方刚才说：“${q}”。先抓住话里的具体细节回应，再自然追问一个细节；语气像朋友闲聊。）`
-      default:
-        return `（对方刚才说：“${q}”。像朋友聊天一样先回应这句话的意思，一次一两句。）`
-    }
-  }
-  switch (intent) {
-    case 'greeting':
-      return `(They are greeting you: "${q}". Respond like a friend meeting up; you can ask how their day is going.)`
-    case 'farewell':
-      return `(They are ending the chat: "${q}". Say goodbye naturally in a relaxed tone.)`
-    case 'identity_probe':
-      return `(They are guessing at your identity. Like a friend chatting as usual, lightly ask why they wonder, keeping your usual voice.)`
-    case 'question':
-      return `(They just asked: "${q}". Answer it directly first, then add a short natural line; say when you are unsure.)`
-    case 'negative':
-      return `(They just said: "${q}", telling you they feel tired or torn. Respond to their feeling first, then ask one concrete question.)`
-    case 'positive':
-      return `(They just said: "${q}", sharing a small good thing. Share that specific moment with them in a light tone.)`
-    case 'correction':
-      return `(They just said: "${q}", correcting you. Acknowledge the misread first, then respond to what they actually meant.)`
-    case 'request':
-      return `(They just asked: "${q}". Do the task directly in a natural tone.)`
-    case 'share':
-      return `(They just said: "${q}". Pick up one specific detail first, then ask one natural follow-up detail; keep it like a casual chat between friends.)`
-    default:
-      return `(They just said: "${q}". Reply like a friend, reacting to this meaning first in one or two sentences.)`
-  }
+/** Shared conversational style for the local model; no canned replies. */
+export function buildChatSystem(): string {
+  return LANG === 'zh'
+    ? '你是对方的朋友，用自然口语聊天。接住对方说的细节，说说你的感受或联想，再多聊几句。'
+    : 'You are their friend; chat in natural spoken language. Pick up the details they mention, share your reaction or thoughts, and keep talking for a few more sentences.'
+}
+
+/** Private inner-activity instruction: the model thinks before replying. */
+export function buildInnerSystem(): string {
+  return LANG === 'zh'
+    ? '你是对方的朋友。先在心里用第一人称冒出一两句真实反应和想法，想想对方这句话让你在意什么、想追问什么；只写内心想法，不对对方说话。'
+    : 'You are their friend. First let one or two real reactions or thoughts arise in first person about what the other person said and what you want to ask; write only your private thoughts, not a reply.'
+}
+
+/**
+ * Visible reply system. The private inner reaction is kept as internal state
+ * for reflection/proactive use; small models leak injected thought notes into
+ * replies, so the visible prompt stays clean.
+ */
+export function buildReplySystem(): string {
+  return buildChatSystem()
+}
+
+/** Proactive turn: use local model time to start a fresh topic and ask. */
+export function buildProactiveSystem(): string {
+  const base = buildChatSystem()
+  return LANG === 'zh'
+    ? `${base}\n过了一会儿对方还没回复。你可以主动发一条消息：想想对方接下来可能想说什么，换个之前没说过的新方向，自然接话，最后问一个容易回答的问题。`
+    : `${base}\nA little time has passed and the other person has not replied. Start a message: think about what they might say next, pick a fresh direction not used before, react naturally and end with one easy question.`
 }
 
 export { STORAGE_KEY as CONVERSATION_STORAGE_KEY }

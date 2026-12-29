@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bell, MessageCircle } from 'lucide-react'
+import { Bell, Dices, MessageCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
+import { loadIdentity } from '@/lib/identity'
 import type { ProactiveFrequency } from '@/lib/proactive'
 import { useChatStore } from '@/store/useChatStore'
 
@@ -20,16 +21,27 @@ const FREQUENCIES: Array<{ value: ProactiveFrequency; label: string }> = [
   { value: 'medium', label: copy.freqMedium },
   { value: 'low', label: copy.freqLow },
 ]
+const NAME_PRESETS: Record<string, string[]> = {
+  zh: ['小满', '阿澄', '阿禾', '初一', '知夏', '小野'],
+  en: ['Mia', 'Noah', 'Ivy', 'Leo', 'Nova', 'Eli'],
+}
 
 export function OnboardingDialog() {
   const onboardOpen = useChatStore((s) => s.onboardOpen)
   const notifyPermission = useChatStore((s) => s.notifyPermission)
   const finishOnboarding = useChatStore((s) => s.finishOnboarding)
   const skipOnboarding = useChatStore((s) => s.skipOnboarding)
+  const names = NAME_PRESETS[LANG] ?? NAME_PRESETS.zh
+  const [name, setName] = useState(() => loadIdentity().ai || names[0])
   const [proactive, setProactive] = useState(true)
   const [frequency, setFrequency] = useState<ProactiveFrequency>('medium')
   const [notify, setNotify] = useState(true)
   const notifyUnavailable = notifyPermission === 'unsupported' || notifyPermission === 'denied'
+  const rollName = () => {
+    const choices = names.filter((n) => n !== name)
+    const pool = choices.length ? choices : names
+    setName(pool[Math.floor(Math.random() * pool.length)])
+  }
 
   return (
     <Dialog
@@ -45,7 +57,49 @@ export function OnboardingDialog() {
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-2">
+            <label htmlFor="onboard-name" className="text-sm font-medium">
+              {copy.onboardNameLabel}
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="onboard-name"
+                value={name}
+                maxLength={40}
+                placeholder={copy.onboardNamePlaceholder}
+                onChange={(e) => setName(e.target.value)}
+                className="h-11 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-11 shrink-0 gap-1.5 px-3 sm:h-9"
+                onClick={rollName}
+              >
+                <Dices className="size-4" aria-hidden="true" />
+                {copy.onboardRandom}
+              </Button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {names.map((preset) => (
+                <Button
+                  key={preset}
+                  type="button"
+                  variant={preset === name ? 'secondary' : 'outline'}
+                  size="sm"
+                  className="h-9 px-2.5"
+                  aria-pressed={preset === name}
+                  onClick={() => setName(preset)}
+                >
+                  {preset}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">{copy.onboardNameHint}</p>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 border-t pt-4">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-sm font-medium">
                 <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
@@ -147,6 +201,7 @@ export function OnboardingDialog() {
             className="h-11 sm:h-9"
             onClick={() =>
               void finishOnboarding({
+                name: name.trim() || names[0],
                 proactive,
                 frequency,
                 notify: notify && !notifyUnavailable,

@@ -34,7 +34,7 @@ const zh: Record<LegalDocId, LegalDoc> = {
         heading: '2. 处理哪些信息、为什么处理、法律依据',
         bullets: [
           '对话与主动消息：你发送的内容、本地生成的回复和主动消息，只在当前浏览器中处理。目的：提供你主动请求的聊天和主动对话功能。依据：履行你的请求/使用功能所必需（GDPR 第 6(1)(b) 条）及本机处理。',
-          '对话记忆与设置：较早对话的本地记忆、对话状态（话题、意图、轮次、待说想法）、身份设定、称呼、设置和开关状态保存在浏览器本地存储中。目的：让长对话记得较早内容并保持你的偏好。依据同上；这些数据不离开设备。',
+          '对话记忆与设置：较早对话的本地记忆、对话状态（话题、意图、轮次、内心想法、待说想法）、调试开启时的内心活动时间线映射、身份设定、称呼、设置和开关状态保存在浏览器本地存储中。目的：让长对话记得较早内容并保持你的偏好。依据同上；这些数据不离开设备。',
           '下载与静态托管日志：模型文件只在你点击“下载并开始聊天”后从静态托管平台下载，下载会使用网络流量，移动网络下可能产生费用；确认页显示大小与流量提示，不自动下载。托管服务会收到 IP 地址、浏览器标识、请求时间与路径等常规网络日志。目的：提供文件、防止滥用与排查访问问题。依据：履行你的请求所必需及维护者的正当利益（GDPR 第 6(1)(f) 条）。该日志由托管平台按其政策保存。',
           '浏览器通知：只有你在浏览器中授予通知权限后，页面在后台时才会显示本地通知，内容由本机生成。依据：你的同意（GDPR 第 6(1)(a) 条）；可在浏览器站点设置中撤回。',
           '语音输入与朗读：使用浏览器提供的语音功能，本应用不保存音频。依据：你的操作及浏览器权限；部分浏览器的语音识别可能由其提供方联网处理。',
@@ -197,7 +197,7 @@ const en: Record<LegalDocId, LegalDoc> = {
         heading: '2. What we process, why, and legal bases',
         bullets: [
           'Conversations and proactive messages: messages you send, locally generated replies and proactive messages are processed only in this browser. Purpose: provide the chat and proactive features you requested. Basis: steps necessary to provide the requested service / local processing (GDPR Art. 6(1)(b)).',
-          'Conversation memory and settings: local memory of earlier turns, conversation state (topic, intent, turn count, pending thoughts), identity settings, preferred name, preferences and toggles are saved in browser local storage. Purpose: remember earlier conversation and keep your preferences. Same basis; this data does not leave the device.',
+          'Conversation memory and settings: local memory of earlier turns, conversation state (topic, intent, turn count, inner thoughts, pending thoughts), the debug timeline mapping of inner activity, identity settings, preferred name, preferences and toggles are saved in browser local storage. Purpose: remember earlier conversation and keep your preferences. Same basis; this data does not leave the device.',
           'Downloads and static-host logs: model files are downloaded from a static hosting platform only after you click “Download and start chatting”. Downloading uses network data and may cost money on mobile data; the confirmation page shows the size and data warning, and downloads never start automatically. The host receives ordinary network logs such as IP address, browser identity, request time and path. Purpose: deliver files, prevent abuse and troubleshoot access. Basis: necessary for the requested service and legitimate interests of the maintainers (GDPR Art. 6(1)(f)). The host retains these logs under its own policy.',
           'Browser notifications: only after you grant notification permission in your browser, local notifications are shown while the page is in the background. Content is generated locally. Basis: your consent (GDPR Art. 6(1)(a)), withdrawable in browser site settings.',
           'Voice input and spoken replies: use speech features provided by your browser. The app does not store audio. Basis: your action and browser permission; some browsers process speech recognition online through their providers.',

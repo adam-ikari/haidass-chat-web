@@ -5,51 +5,44 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T14:34:56"
+updated: "2026-12-29T14:59:07"
 ---
 
 <!-- compiled_truth -->
 ## 品牌与界面语言
 
-- 产品名：中文 **闲聊**，英文 **Small Talk**；`i18n.ts` 的 `appName/docTitle/notifyTitle`、`index.html`、`manifest.webmanifest` 同步；标题按语言设定。
-- 界面隐藏技术参数与内部名词：设置不出现 Temperature/Top-P/最大长度/重复惩罚/恢复默认、WebGPU/WebAssembly/backend、tokens/向量/BGE/模型/上下文窗口/分词器等；Header 不显示后端徽章。
-- 下载与容量显示 MB：确认页、下载进度、清除缓存说明、缓存状态徽章。
-- 下载需用户点击：未缓存时确认页无勾选框，按钮“下载并开始聊天（约 175 MB）”，提示网络流量与移动费用；旧 `hd-confirm` 不触发下载；完整缓存存在时打开直接进入对话，0 权重/embed 下载。
-- 文案区分“保存”与“缓存”；清除缓存保留聊天/记忆/设置但需重新下载；文案事实优先，不含赋能/无缝/极致/致力于/随时/随便聊聊等词与 em dash。
+- 中文 **闲聊**、英文 **Small Talk**；语言只影响界面文案与模型回复语言倾向，输入任何语言都可以。
+- 界面隐藏技术参数与内部名词；下载/容量显示 MB；聊天/记忆/设置叫“保存”，下载内容叫“缓存”。
+- 下载需用户点击：未缓存确认页无勾选框，按钮“下载并开始聊天（约 175 MB）”，提示流量/移动费用；`hd-confirm` 不触发下载；完整缓存直接进入对话且 0 权重/embed 下载。
+- 输入框 placeholder 为“说点什么…” / “Say something…”。
 
-## 对话生成原则（无映射、无预设模板）
+## 首次使用引导（AI 命名）
 
-- **不使用固定回复映射、关键词 emoji 映射、预设表情包或预设追问/兜底短句**；所有用户回合都交给本地模型生成。
-- `conversation.ts`：意图分类（greeting/question/negative/positive/correction/identity_probe/farewell/request/share/other）只用于选择隐藏的 `buildReplyGuide()` 回应指引，不产生回复文本；状态存 `hd-convo-<key>`（topic/intent/turn/lastUser/lastAssistant/pendingThoughts 最多 5）；新对话清空。
-- `buildReplyGuide()` 引用用户原话，针对问候/道别/身份试探/纯 emoji/提问/负面情绪/分享顺利小事/纠正/请求给模型简短指引，经 `context.ts` 的 `replyGuide` 隐藏轮次插在最后一条用户消息之前并计入预算。
-- `dialogue.ts`：`sanitizeAssistantReply()` 去模板标签、角色前缀、提示词/规则回声、括号舞台说明和 AI 自我暴露（含“我是个程序/不是真人”等）；清洗为空时返回空，不用预设短句兜底，store 不显示空回复。`sanitizeProactiveReply()` 额外丢弃提示词/规则/预测/内部思考/用户/对方/模型/助手/AI/新角度/问号等元信息句与舞台说明；纯 emoji 合法。
-- 主动生成：`buildProactiveGuide()` 隐藏规则要求换个新方向、结尾问一个容易回答的问题；`proactiveCue()` 最后隐藏提示；生成中不写 `streaming`，清洗后追加/通知；`isDuplicateThought()` 去重最近 8 条；结果记入 `pendingThoughts`；不调用 `ensureQuestion()` 或预设追问。
+- 模型就绪且 `!hasSeenOnboarding()` 时显示 `OnboardingDialog`。
+- 命名：输入框默认首预设名（zh 小满 / en Mia）、6 个预设按钮（zh 小满/阿澄/阿禾/初一/知夏/小野，en Mia/Noah/Ivy/Leo/Nova/Eli）、可编辑，“随机”随机选不同预设；保存写 `hd-identity-<lang>`。
+- 主动对话默认开、频率中、通知默认开（unsupported/denied 禁用并说明）；引导打开期间暂停主动调度。
+- “保存并开始聊天”：`hd-onboard-<key>=1`、保存名字与偏好、点击时请求通知权限并写 `hd-notify-<key>`；“暂不开启”写 `hd-onboard-<key>=1` 但不改名字/不请求通知，之后不再弹出。
+- 通知只在页面打开且 `document.hidden` 时本地显示。
 
-## 身份设定
+## 真实对话、内心活动与调试开关
 
-- 设置“它的身份”（最多 120 字）与“怎么称呼你”（最多 40 字），存 `hd-identity-<lang>` / `hd-user-<lang>`；隐藏身份轮次进入所有上下文，不写聊天记录；称呼用于问候轮换。
-- 对话不主动体现 AI/程序/助手身份；身份试探由隐藏指引让模型按朋友语气自然反问，并由清洗过滤 AI 自称/程序自认。
+- 无固定回复映射、无关键词 emoji 映射、无预设表情包/追问/兜底短句；回复全部由本地模型生成。
+- 提示词用模型原生 `system` + `user`/`assistant` 轮次；身份与检索记忆合并进一条 system 消息；不插入伪造“好的”确认轮或发言指引轮。
+- 本地模型不省 token：默认 `maxNew` 512（上限 1024），上下文 2048，记忆预算 25%/上限 480；system 风格：“你是对方的朋友，用自然口语聊天。接住对方说的细节，说说你的感受或联想，再多聊几句。”
+- **真实内心活动（严格与可见对话隔离）**：每轮先用 `buildInnerSystem()` 生成私密第一人称内心反应，最多 120 tokens，存 `hd-convo-<key>` 的 `innerThought` / `innerThoughts`（≤5）。**默认完全隐藏：不显示、不写聊天记录/记忆、不注入回复或主动消息的提示词/上下文、不用于通知**；可见回复用干净的 `buildReplySystem()` 生成。实测把内心想法塞进 system 会让小模型讨论“心里的想法”，故明确隔离；`INNER_LEAK_RE` 再过滤任何“内心想法/心里想法/刚才想法/思考过程/提示词/上下文”泄漏句。
+- **调试开关**：`Settings.debugShowInner`（默认 false，持久化 `hd-settings-<key>`，设置“调试”区开关，zh “在时间线显示内心活动”，en “Show inner activity in timeline”）。打开后：ChatArea 在每条助手消息前按 `hd-inner-<key>` 映射（消息 id→内心活动，≤100 条）显示虚线“内心活动 · 调试”注记；生成时阶段1把内心活动逐 token 实时显示为独立注记，阶段2在下方再流式显示回复；关闭后隐藏所有内心注记。仍不进入聊天记录/提示词/通知/语音。
+- `dialogue.ts` 清洗：`AI_SELF_RE` 过滤 AI 自我暴露；“`REPLY_ECHO_RE`”过滤提示词回声；`INNER_LEAK_RE` 过滤内心想法/上下文泄漏；空结果不显示、无兜底模板。
+- 纯 emoji：清洗保留 emoji；不按关键词映射；助手纯 emoji 保留上下文；ChatArea 44–48px 显示。
 
-## 首次使用引导
+## 合规
 
-- 模型就绪后首次进入（`!hasSeenOnboarding()`）显示 `OnboardingDialog`：主动对话开关默认开、频率默认中（高/中/低）、通知开关默认开（unsupported/denied 时禁用并说明）；弹窗打开期间 `scheduleProactive` 不调度。
-- “保存并开始聊天”：写 `hd-onboard-<key>=1`、应用 proactive/frequency、开启通知时在该点击中请求权限并写 `hd-notify-<key>`；“暂不开启”：写 `hd-onboard-<key>=1`，保持/关闭 proactive，不请求通知；之后不再自动弹出，设置里随时可改。
-- 通知仅在页面打开且 `document.hidden` 时本地显示；关闭页面不推送。
-
-## 表情与纯 emoji
-
-- 不按关键词映射 emoji，不自动追加表情或表情包；用户要表情包时由模型自然回应。
-- 纯 emoji 回复允许：清洗保留 emoji；用户发送“😊”时模型实测可生成独立“😊”；`ChatArea` 对纯 emoji 以 44–48px 渲染；助手纯 emoji 消息保留在模型上下文，不再过滤。
-
-## 合规文案与许可
-
-- 应用内 `InfoDialog` 覆盖 GDPR/UK GDPR/瑞士 FADP/CCPA-CPRA/LGPD/PIPL 权利/依据/接收方/跨境/保留删除/未成年人/自动化决策/通知限制/无服务端收集；不虚构 DPO/代表。
-- 下载与隐私政策说明点击后才下载、流量/移动费用、本地对话状态与缓存存储、静态托管日志、语音可能联网、无 Cookie/广告/统计。
-- 根目录 PRIVACY/TERMS/LICENSES/LICENSE；应用 MIT，Haidass 模型 Apache-2.0，BGE MIT。
+- 设置“它的身份”（≤120 字，引导写名字）与“怎么称呼你”（≤40 字），存 `hd-identity-<lang>` / `hd-user-<lang>`，不写聊天记录。
+- `InfoDialog` 覆盖 GDPR/UK GDPR/瑞士 FADP/CCPA-CPRA/LGPD/PIPL、权利、依据、接收方/跨境、保留删除、未成年人、自动化决策、通知限制、无服务端收集；隐私政策本地存储说明含内心想法/待说想法与调试时间线映射。
+- 根目录 PRIVACY/TERMS/LICENSES/LICENSE；应用 MIT，Haidass Apache-2.0，BGE MIT。
 
 ## 验证
 
-- agent-browser：未缓存确认页无勾选框/流量提示/0 模型请求；旧确认+清缓存仍停留确认页；下载后刷新直接进入、0 权重/embed 下载；无映射/无模板对话实测：`你好`→`嗯，挺自然的。`、`你是AI吗`→`不是。`、`😊`→`😊`、`拜拜`→`嗯，结束了。`；主动消息由模型生成且无提示词/内部思考泄漏；首次引导保存/跳过/刷新不再弹窗；纯 emoji 独立显示；设置无技术参数；移动端无溢出（既有验证）。
+- agent-browser：确认页无勾选框/流量提示/0 模型请求；旧确认+清缓存仍停确认页；缓存直接进入 0 权重下载；引导名字默认“小满”、随机→“阿澄”、保存 `hd-identity-zh=阿澄`、`hd-onboard-zh=1`，placeholder“说点什么…”；流式 DOM 文本逐 token 增长（“那”→17→34→48 字）；调试关闭时 `[data-inner-activity]` 为 0；开启后旧回复与新生成内心活动显示并流式增长（“绿”→“绿灯亮了…”），重载后仍显示，`innerMap` 2 条，助手回复 `hasInnerInReply:false`；主动/通知/设置/移动端既有验证。
 
 
 ## Timeline
@@ -91,6 +84,24 @@ updated: "2026-12-29T14:34:56"
   affects: [local-chat-product-experience]
 
 - time: 2026-12-29T14:34:56
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T14:51:56
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T14:55:42
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T14:59:07
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth

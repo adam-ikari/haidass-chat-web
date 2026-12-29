@@ -35,6 +35,8 @@ function SettingsForm() {
   const setProactiveEnabled = useChatStore((s) => s.setProactiveEnabled)
   const setProactiveFrequency = useChatStore((s) => s.setProactiveFrequency)
   const setNotifyEnabled = useChatStore((s) => s.setNotifyEnabled)
+  const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
+  const setSetting = useChatStore((s) => s.setSetting)
   const openSettings = useChatStore((s) => s.openSettings)
   const openAlert = useChatStore((s) => s.openAlert)
   const openInfo = useChatStore((s) => s.openInfo)
@@ -196,6 +198,28 @@ function SettingsForm() {
               {copy.clearCache}
             </Button>
           ) : null}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <h3 className="text-sm font-medium">{copy.debugSectionTitle}</h3>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm">{copy.debugInnerLabel}</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{copy.debugInnerHint}</p>
+          </div>
+          <Button
+            type="button"
+            role="switch"
+            aria-checked={debugShowInner}
+            aria-label={copy.debugInnerLabel}
+            variant={debugShowInner ? 'secondary' : 'outline'}
+            size="sm"
+            className="h-11 shrink-0 px-3 sm:h-9"
+            onClick={() => setSetting('debugShowInner', !debugShowInner)}
+          >
+            {debugShowInner ? copy.debugInnerOn : copy.debugInnerOff}
+          </Button>
         </div>
       </div>
 

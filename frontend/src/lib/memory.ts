@@ -263,10 +263,10 @@ export async function addMessagesToMemory(messages: ChatMessage[]): Promise<numb
 function formatMemoryBlock(items: Document[]): string {
   if (!items.length) return ''
   const zh = LANG === 'zh'
-  const lines = [zh ? '以下是之前聊过的相关内容：' : 'Notes from earlier in our conversation:']
+  const lines: string[] = []
   for (const doc of items) {
     const role =
-      doc.metadata.role === 'assistant' ? (zh ? '助手' : 'Assistant') : zh ? '用户' : 'User'
+      doc.metadata.role === 'assistant' ? (zh ? '你' : 'You') : zh ? '对方' : 'They'
     lines.push(zh ? `- ${role}：${doc.pageContent}` : `- ${role}: ${doc.pageContent}`)
   }
   return `${lines.join('\n')}\n`

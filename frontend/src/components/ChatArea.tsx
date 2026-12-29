@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import { AlertCircle, Sparkles } from 'lucide-react'
+import { Fragment, useEffect, useRef } from 'react'
+import { AlertCircle, Brain, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { LANG } from '@/lib/config'
@@ -53,8 +53,47 @@ function MessageBubble({
   )
 }
 
+function InnerActivityBubble({
+  content,
+  pending = false,
+}: {
+  content: string
+  pending?: boolean
+}) {
+  return (
+    <div className="flex flex-col items-start gap-1" data-inner-activity="true">
+      <span className="inline-flex items-center gap-1 px-1 text-xs text-muted-foreground">
+        <Brain className="size-3.5" aria-hidden="true" />
+        {copy.innerActivityLabel}
+      </span>
+      <div className="max-w-[85%] rounded-xl border border-dashed border-border bg-background/40 px-3.5 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+        {pending && !content ? (
+          <span className="inline-flex items-center gap-2">
+            <Sparkles className="size-3.5 motion-safe:animate-pulse" aria-hidden="true" />
+            {copy.thinking}
+          </span>
+        ) : (
+          <>
+            {content}
+            {pending ? (
+              <span
+                className="ml-0.5 inline-block h-3.5 w-1 translate-y-0.5 bg-current motion-safe:animate-pulse"
+                aria-hidden="true"
+              />
+            ) : null}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
   const messages = useChatStore((s) => s.messages)
+  const innerMap = useChatStore((s) => s.innerMap)
+  const pendingInner = useChatStore((s) => s.pendingInner)
+  const innerActive = useChatStore((s) => s.innerActive)
+  const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
   const streaming = useChatStore((s) => s.streaming)
   const busy = useChatStore((s) => s.busy)
   const genError = useChatStore((s) => s.genError)
@@ -64,7 +103,7 @@ export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
   useEffect(() => {
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [messages, streaming, busy, genError])
+  }, [messages, innerMap, pendingInner, innerActive, debugShowInner, streaming, busy, genError])
 
   const showWelcome = messages.length === 0 && !busy
 
@@ -108,10 +147,19 @@ export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
         ) : null}
 
         {messages.map((m) => (
-          <MessageBubble key={m.id} message={m} />
+          <Fragment key={m.id}>
+            {debugShowInner && m.role === 'assistant' && innerMap[m.id] ? (
+              <InnerActivityBubble content={innerMap[m.id]} />
+            ) : null}
+            <MessageBubble message={m} />
+          </Fragment>
         ))}
 
-        {busy ? (
+        {debugShowInner && (innerActive || pendingInner) ? (
+          <InnerActivityBubble content={pendingInner} pending={innerActive} />
+        ) : null}
+
+        {busy && !(debugShowInner && innerActive) ? (
           <MessageBubble
             message={{ id: 'streaming', role: 'assistant', content: streaming }}
             pending

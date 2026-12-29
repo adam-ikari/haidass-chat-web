@@ -50,6 +50,7 @@ export interface Settings {
   topP: number
   maxNew: number
   repPenalty: number
+  debugShowInner: boolean
 }
 
 export function defaultSettings(manifest?: Manifest | null): Settings {
@@ -57,8 +58,9 @@ export function defaultSettings(manifest?: Manifest | null): Settings {
   return {
     temperature: d?.temperature ?? (MODEL_KEY === 'zh' ? 0.3 : 0.4),
     topP: d?.topP ?? 0.9,
-    maxNew: d?.maxNew ?? (MODEL_KEY === 'zh' ? 160 : 256),
+    maxNew: d?.maxNew ?? 512,
     repPenalty: d?.repPenalty ?? 1.05,
+    debugShowInner: false,
   }
 }
 
@@ -71,8 +73,10 @@ export function clampSettings(s: Partial<Settings>, fallback: Settings): Setting
   return {
     temperature: n(s.temperature, fallback.temperature, 0, 2),
     topP: n(s.topP, fallback.topP, 0.05, 1),
-    maxNew: Math.round(n(s.maxNew, fallback.maxNew, 8, 512)),
+    maxNew: Math.round(n(s.maxNew, fallback.maxNew, 8, 1024)),
     repPenalty: n(s.repPenalty, fallback.repPenalty, 1, 2),
+    debugShowInner:
+      typeof s.debugShowInner === 'boolean' ? s.debugShowInner : fallback.debugShowInner,
   }
 }
 

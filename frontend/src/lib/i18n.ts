@@ -90,6 +90,10 @@ export interface Copy {
   onboardNotifyDesc: string
   onboardSave: string
   onboardSkip: string
+  onboardNameLabel: string
+  onboardNameHint: string
+  onboardNamePlaceholder: string
+  onboardRandom: string
   micStart: string
   micStop: string
   listening: string
@@ -110,6 +114,12 @@ export interface Copy {
   newChatConfirm: string
   newChatKeep: string
   thinking: string
+  debugSectionTitle: string
+  debugInnerLabel: string
+  debugInnerHint: string
+  debugInnerOn: string
+  debugInnerOff: string
+  innerActivityLabel: string
   cachingHint: string
   shortcutHint: string
   shortcutHintMobile: string
@@ -164,8 +174,8 @@ const zh: Copy = {
   exampleHint: '点击示例会填入输入框，可以修改后再发送。',
   you: '你',
   assistant: '助手',
-  placeholder: '输入消息，Enter 发送，Shift+Enter 换行',
-  placeholderShort: '输入消息…',
+  placeholder: '说点什么…',
+  placeholderShort: '说点什么…',
   inputLabel: '消息内容',
   send: '发送',
   sendInterruptTitle: '发送并打断当前回复',
@@ -215,6 +225,10 @@ const zh: Copy = {
   onboardNotifyDesc: '允许后，页面在后台时对新回复或主动消息显示通知；关闭页面后不会通知。',
   onboardSave: '保存并开始聊天',
   onboardSkip: '暂不开启',
+  onboardNameLabel: '给它起个名字',
+  onboardNameHint: '可以自己写，点预设或随机选一个；之后在设置里还能改。',
+  onboardNamePlaceholder: '输入名字',
+  onboardRandom: '随机',
   micStart: '开始语音输入',
   micStop: '停止语音输入',
   listening: '正在聆听…',
@@ -235,8 +249,14 @@ const zh: Copy = {
   newChatConfirm: '清空并开始新对话',
   newChatKeep: '保留对话',
   thinking: '正在思考…',
+  debugSectionTitle: '调试',
+  debugInnerLabel: '在时间线显示内心活动',
+  debugInnerHint: '打开后，每次生成回复前的内心活动会显示在对话时间线里，仅本机可见；关闭后不显示。',
+  debugInnerOn: '已开启',
+  debugInnerOff: '关闭显示',
+  innerActivityLabel: '内心活动 · 调试',
   cachingHint: '下载完成后会缓存在这台设备上，下次打开无需重新下载。',
-  shortcutHint: 'Enter 发送 · Shift+Enter 换行 · 生成中输入消息或说话会打断当前回复',
+  shortcutHint: 'Enter 发送 · Shift+Enter 换行 · 生成中可继续打字，发送或说话会打断当前回复',
   shortcutHintMobile: '生成中发消息或说话会打断当前回复',
   legalSectionTitle: '隐私、声明与许可',
   legalHint: '了解数据如何保存，以及使用条款和第三方许可。',
@@ -290,8 +310,8 @@ const en: Copy = {
   exampleHint: 'Clicking an example fills the input box so you can edit it before sending.',
   you: 'You',
   assistant: 'Assistant',
-  placeholder: 'Type a message. Enter to send, Shift+Enter for a new line',
-  placeholderShort: 'Message…',
+  placeholder: 'Say something…',
+  placeholderShort: 'Say something…',
   inputLabel: 'Message',
   send: 'Send',
   sendInterruptTitle: 'Send and interrupt current reply',
@@ -341,6 +361,10 @@ const en: Copy = {
   onboardNotifyDesc: 'If allowed, shows a notification for new replies or proactive messages while the page is in the background; none after you close the page.',
   onboardSave: 'Save and start chatting',
   onboardSkip: 'Not now',
+  onboardNameLabel: 'Give it a name',
+  onboardNameHint: 'Write your own, pick a preset, or roll a random one; you can change it later in settings.',
+  onboardNamePlaceholder: 'Type a name',
+  onboardRandom: 'Random',
   micStart: 'Start voice input',
   micStop: 'Stop voice input',
   listening: 'Listening…',
@@ -361,8 +385,14 @@ const en: Copy = {
   newChatConfirm: 'Clear and start new chat',
   newChatKeep: 'Keep conversation',
   thinking: 'Thinking…',
+  debugSectionTitle: 'Debug',
+  debugInnerLabel: 'Show inner activity in timeline',
+  debugInnerHint: 'When on, the inner activity generated before each reply appears in the conversation timeline on this device. Turn off to hide it.',
+  debugInnerOn: 'On',
+  debugInnerOff: 'Off',
+  innerActivityLabel: 'Inner activity · debug',
   cachingHint: 'After downloading, it is cached on this device so the next visit needs no download.',
-  shortcutHint: 'Enter to send · Shift+Enter newline · typing or speaking interrupts the current reply',
+  shortcutHint: 'Enter to send · Shift+Enter newline · keep typing while it replies; sending or speaking interrupts',
   shortcutHintMobile: 'Send or speak to interrupt the current reply',
   legalSectionTitle: 'Privacy, terms & licenses',
   legalHint: 'How data is stored, terms of use, and third-party licenses.',

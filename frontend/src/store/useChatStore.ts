@@ -21,18 +21,22 @@ import { buildContext } from '@/lib/context'
 import { loadMemoryEmbedder, type MemoryEmbedder } from '@/lib/embed-model'
 import { hasSeenOnboarding, markOnboardingSeen } from '@/lib/onboarding'
 import {
-  buildProactiveGuide,
   proactiveCue,
   sanitizeAssistantReply,
   sanitizeProactiveReply,
 } from '@/lib/dialogue'
 import {
-  buildReplyGuide,
+  buildInnerSystem,
+  buildProactiveSystem,
+  buildReplySystem,
+  loadInnerActivityMap,
   observeAssistantTurn,
+  observeInnerThought,
   observeUserTurn,
   resetConversationState,
+  saveInnerActivity,
 } from '@/lib/conversation'
-import { buildIdentityBlock, loadIdentity } from '@/lib/identity'
+import { buildIdentityBlock, loadIdentity, saveIdentity } from '@/lib/identity'
 import type { LegalDocId } from '@/lib/legal'
 import { clearMemory as clearMemoryStore, initMemory } from '@/lib/memory'
 import {
@@ -112,6 +116,9 @@ export interface ChatState {
   manifest: Manifest | null
   settings: Settings
   messages: ChatMessage[]
+  innerMap: Record<string, string>
+  pendingInner: string
+  innerActive: boolean
   streaming: string
   busy: boolean
   status: string
@@ -146,7 +153,7 @@ export interface ChatState {
   clearCache: () => Promise<void>
   openSettings: (open: boolean) => void
   openInfo: (doc: LegalDocId | null) => void
-  setSetting: <K extends keyof Settings>(key: K, value: number) => void
+  setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void
   resetSettings: () => void
   setInput: (value: string) => void
   send: (textOverride?: string) => Promise<void>
@@ -160,6 +167,7 @@ export interface ChatState {
   setProactiveEnabled: (enabled: boolean) => void
   setProactiveFrequency: (frequency: ProactiveFrequency) => void
   finishOnboarding: (options: {
+    name: string
     proactive: boolean
     frequency: ProactiveFrequency
     notify: boolean
@@ -176,6 +184,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   manifest: null,
   settings: defaultSettings(),
   messages: initialMessages,
+  innerMap: loadInnerActivityMap(),
+  pendingInner: '',
+  innerActive: false,
   streaming: '',
   busy: false,
   status: '',
@@ -415,26 +426,78 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       observeUserTurn(content)
       const identity = loadIdentity()
       const identityBlock = buildIdentityBlock(identity)
-      const ctx = await buildContext({
-        tokenizer: tok,
-        embedder,
-        history: baseMessages,
-        settings,
-        maxSeq,
-        identityBlock,
-        replyGuide: buildReplyGuide(content),
-      })
-      const { ids, maxNew } = ctx
-      set({ memoryCount: ctx.memoryCount, status: copy.statusPrefill(ids.length, ids.length) })
-      await tick()
-      await eng.reset()
-      let logits = await eng.prefill(ids)
-
       const gen: number[] = []
-      let reply = ''
+      let finalText = ''
+      let memoryUsed = 0
+      let memoryCount = get().memoryCount
       const tGen = performance.now()
 
+      // Phase 1: private inner reaction generated locally (never sent in prompts/replies).
+      let innerThought = ''
+      const debugInner = settings.debugShowInner
       if (!stopRequested) {
+        set({ status: copy.thinking, innerActive: true, pendingInner: '' })
+        const innerSettings = { ...settings, maxNew: Math.min(settings.maxNew, 120) }
+        const innerCtx = await buildContext({
+          tokenizer: tok,
+          embedder,
+          history: baseMessages,
+          settings: innerSettings,
+          maxSeq,
+          systemBlock: buildInnerSystem(),
+          identityBlock,
+        })
+        memoryCount = innerCtx.memoryCount
+        await tick()
+        await eng.reset()
+        let innerLogits = await eng.prefill(innerCtx.ids)
+        const innerGen: number[] = []
+        for (let step = 0; step < innerCtx.maxNew; step++) {
+          if (stopRequested) break
+          const next = sampleNext(innerLogits, innerGen, innerSettings)
+          if (isStopToken(next)) break
+          innerGen.push(next)
+          if (debugInner) {
+            set({ pendingInner: tok.decode(innerGen).trimStart() })
+            await tick()
+          }
+          if (step + 1 >= innerCtx.maxNew) break
+          innerLogits = await eng.step(next)
+          if (!debugInner && (step & 3) === 0) await tick()
+        }
+        if (!stopRequested) {
+          innerThought = sanitizeAssistantReply(tok.decode(innerGen).trim())
+          if (innerThought) observeInnerThought(innerThought)
+          set({
+            innerActive: false,
+            pendingInner: debugInner && innerThought ? innerThought : '',
+          })
+        } else {
+          set({ innerActive: false, pendingInner: '' })
+        }
+      } else {
+        set({ innerActive: false, pendingInner: '' })
+      }
+
+      // Phase 2: visible reply streams token by token from the local model.
+      if (!stopRequested) {
+        const ctx = await buildContext({
+          tokenizer: tok,
+          embedder,
+          history: baseMessages,
+          settings,
+          maxSeq,
+          systemBlock: buildReplySystem(),
+          identityBlock,
+        })
+        const { ids, maxNew } = ctx
+        memoryUsed = ctx.memoryUsed
+        memoryCount = ctx.memoryCount
+        set({ memoryCount, status: copy.statusPrefill(ids.length, ids.length) })
+        await tick()
+        await eng.reset()
+        let logits = await eng.prefill(ids)
+        let reply = ''
         for (let step = 0; step < maxNew; step++) {
           if (stopRequested) break
           const next = sampleNext(logits, gen, settings)
@@ -445,11 +508,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           set({ streaming: reply, status: copy.statusGenerating(gen.length) })
           if (step + 1 >= maxNew) break
           logits = await eng.step(next)
-          if ((step & 1) === 0) await tick()
+          await tick()
         }
+        finalText = sanitizeAssistantReply(tok.decode(gen).trim())
       }
 
-      const finalText = sanitizeAssistantReply(tok.decode(gen).trim())
       const stopped = stopRequested
       if (!finalText && stopped) {
         cancelSpeech()
@@ -458,6 +521,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         set({
           messages: rolledBack,
           input: queuedSend !== null ? '' : content,
+          pendingInner: '',
+          innerActive: false,
           streaming: '',
           status: copy.statusPrefill(0, 0),
         })
@@ -468,19 +533,27 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           speaker.flush()
           if (speechStream === speaker) speechStream = null
         }
+        const assistantId = newMessageId()
         const assistantMessages: ChatMessage[] = finalText
-          ? [{ id: newMessageId(), role: 'assistant', content: finalText }]
+          ? [{ id: assistantId, role: 'assistant', content: finalText }]
           : []
         const nextMessages = [...baseMessages, ...assistantMessages]
         saveMessages(nextMessages)
         if (finalText) observeAssistantTurn(finalText)
+        let nextInnerMap = get().innerMap
+        if (finalText && innerThought) {
+          saveInnerActivity(assistantId, innerThought)
+          nextInnerMap = { ...nextInnerMap, [assistantId]: innerThought }
+        }
         const secs = (performance.now() - tGen) / 1000
-        const memoryNote =
-          ctx.memoryUsed > 0 ? ` · ${copy.memoryUsedNote(ctx.memoryUsed)}` : ''
+        const memoryNote = memoryUsed > 0 ? ` · ${copy.memoryUsedNote(memoryUsed)}` : ''
         set({
           messages: nextMessages,
+          innerMap: nextInnerMap,
+          pendingInner: '',
+          innerActive: false,
           streaming: '',
-          memoryCount: ctx.memoryCount,
+          memoryCount,
           status: stopped ? '' : copy.statusDone(gen.length, secs) + memoryNote,
         })
         const notifyBody = finalText
@@ -496,6 +569,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       set({
         messages: rolledBack,
         input: queuedSend !== null ? '' : content,
+        pendingInner: '',
+        innerActive: false,
         streaming: '',
         genError: copy.errorGenerate,
         status: copy.errorGenerate,
@@ -530,6 +605,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     saveMessages([])
     set({
       messages: [],
+      innerMap: {},
+      pendingInner: '',
+      innerActive: false,
       streaming: '',
       genError: null,
       alert: null,
@@ -583,8 +661,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (get().proactiveEnabled) noteUserActivity()
   },
 
-  finishOnboarding: async ({ proactive, frequency, notify }) => {
+  finishOnboarding: async ({ name, proactive, frequency, notify }) => {
     markOnboardingSeen()
+    const currentIdentity = loadIdentity()
+    const trimmedName = name.trim()
+    if (trimmedName) saveIdentity({ ...currentIdentity, ai: trimmedName })
     set({ onboardOpen: false })
     get().setProactiveEnabled(proactive)
     get().setProactiveFrequency(frequency)
@@ -621,10 +702,7 @@ async function runProactive(): Promise<void> {
   const tok = tokenizer
   const eng = engine
   const manifest = state.manifest
-  const settings = {
-    ...state.settings,
-    maxNew: Math.min(state.settings.maxNew, 64),
-  }
+  const settings = state.settings
   const syntheticUser: ChatMessage = {
     id: newMessageId(),
     role: 'user',
@@ -649,8 +727,8 @@ async function runProactive(): Promise<void> {
       history: contextHistory,
       settings,
       maxSeq: manifest.maxSeq || 2048,
+      systemBlock: buildProactiveSystem(),
       identityBlock: buildIdentityBlock(loadIdentity()),
-      replyGuide: buildProactiveGuide(),
     })
     const { ids, maxNew } = ctx
     useChatStore.setState({
@@ -672,7 +750,7 @@ async function runProactive(): Promise<void> {
       useChatStore.setState({ status: copy.statusGenerating(gen.length) })
       if (step + 1 >= maxNew) break
       logits = await eng.step(next)
-      if ((step & 1) === 0) await tick()
+      await tick()
     }
 
     const finalText = sanitizeProactiveReply(tok.decode(gen).trim())

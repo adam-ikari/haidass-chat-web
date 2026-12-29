@@ -14,8 +14,8 @@ MODELS = {
         "dir": "model",
         "language": "en",
         "description": "English everyday chat model",
-        "placeholder": "Message in English. Enter to send, Shift+Enter for a new line",
-        "defaults": {"temperature": 0.4, "topP": 0.9, "maxNew": 256, "repPenalty": 1.05},
+        "placeholder": "Say something…",
+        "defaults": {"temperature": 0.4, "topP": 0.9, "maxNew": 512, "repPenalty": 1.05},
         "examples": [
             "My neighbor's leaf blower started at 6:45 AM on a Sunday. Truly a magical start to the weekend.",
             "I bought 5 movie tickets at 7 dollars each and paid with a 100 dollar bill. How much change do I get?",
@@ -27,8 +27,8 @@ MODELS = {
         "dir": "model-zh",
         "language": "zh",
         "description": "中文日常对话模型",
-        "placeholder": "输入中文消息，Enter 发送，Shift+Enter 换行",
-        "defaults": {"temperature": 0.3, "topP": 0.9, "maxNew": 160, "repPenalty": 1.05},
+        "placeholder": "说点什么…",
+        "defaults": {"temperature": 0.3, "topP": 0.9, "maxNew": 512, "repPenalty": 1.05},
         "examples": [
             "今天骑车一路绿灯，出门晚了还早到了五分钟。",
             "带了68元出门，买东西花掉19元，还剩多少钱？",
