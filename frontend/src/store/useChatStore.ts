@@ -19,7 +19,20 @@ import type { TokenEmbedder } from '@/lib/embedder'
 import { isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
 import { buildContext } from '@/lib/context'
 import { loadMemoryEmbedder, type MemoryEmbedder } from '@/lib/embed-model'
+import {
+  buildProactiveGuide,
+  proactiveCue,
+  sanitizeAssistantReply,
+  sanitizeProactiveReply,
+} from '@/lib/dialogue'
 import { decorateReply, stickerPromptHint, wantsSticker } from '@/lib/expression'
+import {
+  buildReplyGuide,
+  fixedReplyFor,
+  observeAssistantTurn,
+  observeUserTurn,
+  resetConversationState,
+} from '@/lib/conversation'
 import { buildIdentityBlock, loadIdentity } from '@/lib/identity'
 import type { LegalDocId } from '@/lib/legal'
 import { clearMemory as clearMemoryStore, initMemory } from '@/lib/memory'
@@ -31,7 +44,6 @@ import {
   loadProactiveEnabled,
   loadProactiveFrequency,
   notificationSupport,
-  proactivePrompt,
   requestNotificationPermission,
   saveNotifyEnabled,
   saveProactiveEnabled,
@@ -188,12 +200,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (initPromise) return initPromise
     initPromise = (async () => {
       const cached = await isModelCached()
-      // Always wait for an explicit click on this page load; cached files need no download.
-      set({
-        gateCached: cached,
-        cacheState: cached ? 'cached' : 'not-cached',
-        phase: 'gate',
-      })
+      set({ gateCached: cached, cacheState: cached ? 'cached' : 'not-cached' })
+      if (cached) await get().loadModel()
+      else set({ phase: 'gate' })
     })()
     return initPromise
   },
@@ -396,8 +405,33 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     })
 
     try {
+      const turnState = observeUserTurn(content)
+      const identity = loadIdentity()
+      const fixedReply = fixedReplyFor(content, turnState, identity.user)
+      if (fixedReply) {
+        const decorated = decorateReply(content, fixedReply)
+        const assistantMessages: ChatMessage[] = [
+          { id: newMessageId(), role: 'assistant', content: decorated.text },
+        ]
+        if (decorated.sticker) {
+          assistantMessages.push({
+            id: newMessageId(),
+            role: 'assistant',
+            content: decorated.sticker,
+          })
+        }
+        const nextMessages = [...baseMessages, ...assistantMessages]
+        saveMessages(nextMessages)
+        observeAssistantTurn(decorated.text)
+        set({
+          messages: nextMessages,
+          streaming: '',
+          status: copy.statusDone(0, 0.1),
+        })
+        return
+      }
       const identityBlock = [
-        buildIdentityBlock(loadIdentity()),
+        buildIdentityBlock(identity),
         wantsSticker(content) ? stickerPromptHint() : '',
       ]
         .filter(Boolean)
@@ -409,6 +443,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         settings,
         maxSeq,
         identityBlock,
+        replyGuide: buildReplyGuide(content),
       })
       const { ids, maxNew } = ctx
       set({ memoryCount: ctx.memoryCount, status: copy.statusPrefill(ids.length, ids.length) })
@@ -435,7 +470,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
       }
 
-      const finalText = tok.decode(gen).trim()
+      const finalText = sanitizeAssistantReply(tok.decode(gen).trim())
       const stopped = stopRequested
       if (!finalText && stopped) {
         cancelSpeech()
@@ -468,6 +503,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
         const nextMessages = [...baseMessages, ...assistantMessages]
         saveMessages(nextMessages)
+        if (decorated) observeAssistantTurn(decorated.text)
         const secs = (performance.now() - tGen) / 1000
         const memoryNote =
           ctx.memoryUsed > 0 ? ` · ${copy.memoryUsedNote(ctx.memoryUsed)}` : ''
@@ -524,6 +560,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     cancelSpeech()
     await engine?.reset()
     clearMemoryStore()
+    resetConversationState()
     saveMessages([])
     set({
       messages: [],
@@ -609,23 +646,12 @@ async function runProactive(): Promise<void> {
   const syntheticUser: ChatMessage = {
     id: newMessageId(),
     role: 'user',
-    content: proactivePrompt(),
+    content: proactiveCue(),
   }
   const contextHistory = [...state.messages, syntheticUser]
   cancelSpeech()
   stopRequested = false
   lastActivityAt = Date.now()
-  const speaker = state.autoSpeak ? createSpeechStream() : null
-  speechStream = speaker
-  let speechFed = ''
-  const feedSpeech = (text: string) => {
-    if (!speaker || !text) return
-    let common = 0
-    const min = Math.min(text.length, speechFed.length)
-    while (common < min && text.charCodeAt(common) === speechFed.charCodeAt(common)) common++
-    if (text.length > common) speaker.push(text.slice(common))
-    speechFed = text
-  }
 
   useChatStore.setState({
     busy: true,
@@ -642,6 +668,7 @@ async function runProactive(): Promise<void> {
       settings,
       maxSeq: manifest.maxSeq || 2048,
       identityBlock: buildIdentityBlock(loadIdentity()),
+      replyGuide: buildProactiveGuide(),
     })
     const { ids, maxNew } = ctx
     useChatStore.setState({
@@ -652,7 +679,6 @@ async function runProactive(): Promise<void> {
     await eng.reset()
     let logits = await eng.prefill(ids)
     const gen: number[] = []
-    let reply = ''
     const tGen = performance.now()
 
     for (let step = 0; step < maxNew; step++) {
@@ -660,23 +686,18 @@ async function runProactive(): Promise<void> {
       const next = sampleNext(logits, gen, settings)
       if (isStopToken(next)) break
       gen.push(next)
-      reply = tok.decode(gen).trimStart()
-      feedSpeech(reply)
-      useChatStore.setState({ streaming: reply, status: copy.statusGenerating(gen.length) })
+      // Keep proactive output hidden while generating; only sanitized text reaches the UI.
+      useChatStore.setState({ status: copy.statusGenerating(gen.length) })
       if (step + 1 >= maxNew) break
       logits = await eng.step(next)
       if ((step & 1) === 0) await tick()
     }
 
-    const finalText = tok.decode(gen).trim()
+    const finalText = sanitizeProactiveReply(tok.decode(gen).trim())
     if (stopRequested) {
       cancelSpeech()
       useChatStore.setState({ streaming: '', status: '' })
     } else {
-      if (speaker) {
-        speaker.flush()
-        if (speechStream === speaker) speechStream = null
-      }
       if (finalText) {
         const decorated = decorateReply('', ensureQuestion(finalText), true)
         const currentMessages = useChatStore.getState().messages
@@ -701,6 +722,7 @@ async function runProactive(): Promise<void> {
           }
           const nextMessages = [...currentMessages, ...assistantMessages]
           saveMessages(nextMessages)
+          observeAssistantTurn(decorated.text, true)
           const secs = (performance.now() - tGen) / 1000
           const memoryNote =
             ctx.memoryUsed > 0 ? ` · ${copy.memoryUsedNote(ctx.memoryUsed)}` : ''
@@ -712,6 +734,13 @@ async function runProactive(): Promise<void> {
           })
           lastProactiveAt = Date.now()
           lastActivityAt = Date.now()
+          if (useChatStore.getState().autoSpeak) {
+            const speaker = createSpeechStream()
+            speechStream = speaker
+            speaker.push(decorated.text)
+            speaker.flush()
+            if (speechStream === speaker) speechStream = null
+          }
           const notifyBody = decorated.sticker
             ? `${decorated.text} ${decorated.sticker}`
             : decorated.text
@@ -728,8 +757,9 @@ async function runProactive(): Promise<void> {
     cancelSpeech()
     useChatStore.setState({ streaming: '', status: '' })
   } finally {
-    if (speechStream === speaker) speechStream = null
     stopRequested = false
+    lastProactiveAt = Date.now()
+    lastActivityAt = Date.now()
     useChatStore.setState({ busy: false })
     const next = queuedSend
     queuedSend = null

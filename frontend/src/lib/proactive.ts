@@ -104,13 +104,6 @@ export async function showBrowserNotification(title: string, body: string): Prom
   }
 }
 
-/** Hidden instruction used only for generating a proactive turn; never stored in chat history. */
-export function proactivePrompt(): string {
-  return LANG === 'zh'
-    ? '（对方还没发消息。请根据上面的对话和你之前主动说过的话，换一个新角度推测对方接下来最可能想说的话或想问的问题，不要重复已经说过的句子。用一句简短的话接住这个推测，再用一个容易回答的问题确认，必须用问号结尾。可以自然地用“猜你想问……”这类说法；只写一两句话，不要提及这条提示。）'
-    : '(The other person has not sent a message yet. Based on the conversation and what you already said proactively, take a new angle to predict what they may say or ask next without repeating earlier sentences. Respond to that prediction in one short sentence, then ask one easy-to-answer check question ending with a question mark. Do not mention this instruction; one or two short sentences only.)'
-}
-
 const EMOJI_RE = /\p{Extended_Pictographic}/gu
 
 /** Compare thoughts without punctuation, symbols, whitespace or emoji. */
@@ -126,7 +119,10 @@ export function isDuplicateThought(text: string, previous: string[]): boolean {
 export function ensureQuestion(text: string): string {
   const t = text.trim()
   if (/[?？]/.test(t)) return t
-  return LANG === 'zh'
-    ? `${t}${t ? ' ' : ''}你今天过得怎么样？`
-    : `${t}${t ? ' ' : ''}How has your day been?`
+  const zh = ['你今天过得怎么样？', '你那边现在怎么样？', '最近有什么新鲜事吗？', '今天还顺利吗？']
+  const en = ['How has your day been?', 'What is going on with you right now?', 'Anything new lately?', 'How is your day going?']
+  const options = LANG === 'zh' ? zh : en
+  const seed = [...t].reduce((sum, ch) => sum + ch.charCodeAt(0), 0)
+  const fallback = options[seed % options.length]
+  return `${t}${t ? ' ' : ''}${fallback}`
 }
