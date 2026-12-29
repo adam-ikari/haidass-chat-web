@@ -10,9 +10,10 @@
 ## 运行
 
 ```bash
-# 1. 下载并转换权重（默认从 hf-mirror.com 下载，输出到 web/model 与 web/model-zh）
+# 1. 下载并转换权重（全自动，无需选择或确认；默认从 hf-mirror.com 下载两个模型，
+#    输出到 web/model 与 web/model-zh）
 python3 scripts/convert.py
-#    也可只转换一个：python3 scripts/convert.py --model en
+#    可选：只处理一个模型 python3 scripts/convert.py --model en
 #    或指定镜像：HF_ENDPOINT=https://hf-mirror.com python3 scripts/convert.py
 
 # 2. 构建 WASM 引擎（仓库已包含构建好的 web/haidass_engine.wasm，可跳过）

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [wasm, rust, quantization, haidass]
 created: "2026-12-29T10:01:56"
-updated: "2026-12-29T10:12:17"
+updated: "2026-12-29T10:18:29"
 ---
 
 <!-- compiled_truth -->
@@ -17,7 +17,8 @@ updated: "2026-12-29T10:12:17"
 - 不用 transformers.js / ONNX Runtime / llama.cpp：Haidass 架构不在其支持列表，算子（Canon、ngram 表、value residual、head gate、partial RoPE）需自实现，自写引擎更直接且产物体积小（48 KB wasm）。
 - 量化：所有矩阵按行对称 int8（151 MB/模型，原 BF16 296 MB），小向量保持 f32，ngram 索引保持 i64/i32；KV cache 用 bf16；残差流/计算全程 f32。与 fp32 numpy 参考相比 top-5 logits 一致、cosine 0.99999。
 - 双语：en 与 zh 两个 checkpoint 的 `config.json` 与 `tokenizer.json` 完全一致，仅 `model.safetensors` 不同；`scripts/convert.py` 按 `haidass_common.MODELS` 注册表生成 `web/model` 与 `web/model-zh`，UI 读取 manifest 中的默认采样参数、示例与占位文案。
-- 下载体验：模型较大，按需下载且需用户确认。未确认时只显示约 151 MB 的确认卡片，不发任何模型请求；点击确认后自动开始下载所选模型，一次只下载/加载一个；确认记录存于 `localStorage`（`hd-confirm-<key>`），之后同模型直接自动加载，另一未确认模型仍会询问。切换模型通过 `?model=en|zh` 整页重载释放旧 WASM 内存。
+- 脚本 vs 浏览器边界：工程脚本保持全自动，`python3 scripts/convert.py` 默认下载并转换两个模型，无选择/确认交互（可选 `--model en|zh` 只处理单个）；用户确认的要求仅针对浏览器页面按需下载大模型。
+- 浏览器下载体验：模型较大，按需下载且需用户确认。未确认时只显示约 151 MB 的确认卡片，不发任何模型请求；点击确认后自动开始下载所选模型，一次只下载/加载一个；确认记录存于 `localStorage`（`hd-confirm-<key>`），之后同模型直接自动加载，另一未确认模型仍会询问。切换模型通过 `?model=en|zh` 整页重载释放旧 WASM 内存。
 - 性能：prefill ~23 ms/token，decode 35–47 tok/s（单线程 SIMD128，2048 上下文），无需 COOP/COEP。
 - 拉取源：本地默认 `https://hf-mirror.com`，CI 使用 `https://huggingface.co`；均带 User-Agent 头；大文件不入库（`.gitignore`）。
 
@@ -58,4 +59,10 @@ updated: "2026-12-29T10:12:17"
   kind: decision
   summary: "补充浏览器按需下载与用户确认机制"
   source: "2026-12-29 浏览器用户体验调整"
+  affects: [wasm-browser-engine]
+
+- time: 2026-12-29T10:18:29
+  kind: decision
+  summary: "明确脚本全自动与浏览器确认的边界"
+  source: "2026-12-29 需求澄清"
   affects: [wasm-browser-engine]
