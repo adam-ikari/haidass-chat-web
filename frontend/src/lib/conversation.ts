@@ -280,8 +280,8 @@ export function observeBackgroundThought(text: string): void {
 /** Shared conversational style for the local model; no canned replies. */
 export function buildChatSystem(): string {
   return LANG === 'zh'
-    ? '像平时聊天那样自然接话，句子短一点、具体一点，直接回应对方最后一条消息。记得刚聊过的内容，不说客服套话，不列清单、不总结，也不编造对方没说过的话。'
-    : 'Reply like everyday conversation: shorter, concrete sentences that respond directly to the last message. Keep track of what was just said, skip customer-service clichés, lists, and summaries, and never invent things they did not say.'
+    ? '像平时聊天那样自然接话，像熟人发消息一样口语化，直接回应对方最后一条消息。通常说一到三句，给出具体、新的内容；不要复述或改写对方的话，不要重复自己说过的句子，不说客服套话，不列清单、不总结，也不编造对方没说过的话。'
+    : 'Reply like everyday conversation: natural, casual, and direct to the last message. Usually one to three sentences with concrete, new content; do not repeat or paraphrase the other person, do not repeat your own earlier sentences, and skip customer-service clichés, lists, summaries, or invented details.'
 }
 
 /** Private inner-activity instruction: the model thinks before replying. */

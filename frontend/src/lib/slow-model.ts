@@ -1,5 +1,11 @@
-import { deleteSmallModel, getSmallModelStatus, type SmallModelStatus } from './small-model'
-import { SLOW_MODEL } from './slow-spec'
+import {
+  deleteSmallModel,
+  downloadSmallModel,
+  getSmallModelStatus,
+  type SmallModelDownloadCallbacks,
+  type SmallModelStatus,
+} from './small-model'
+import { LEGACY_SLOW_MODELS, SLOW_MODEL } from './slow-spec'
 import type { ChatMessage } from './inference'
 
 export { SLOW_MODEL } from './slow-spec'
@@ -87,8 +93,26 @@ function ensureWorker(): Worker {
   return w
 }
 
+let legacyCleanup: Promise<void> | null = null
+
+/** Free the replaced 0.5B model cache once per session; it is no longer used. */
+function cleanupLegacySlowModels(): Promise<void> {
+  if (!legacyCleanup) {
+    legacyCleanup = Promise.all(LEGACY_SLOW_MODELS.map((spec) => deleteSmallModel(spec)))
+      .then(() => undefined)
+      .catch(() => undefined)
+  }
+  return legacyCleanup
+}
+
 export function getSlowModelStatus(): Promise<SmallModelStatus> {
+  void cleanupLegacySlowModels()
   return getSmallModelStatus(SLOW_MODEL)
+}
+
+export async function downloadSlowModel(callbacks?: SmallModelDownloadCallbacks): Promise<void> {
+  await downloadSmallModel(SLOW_MODEL, callbacks)
+  await cleanupLegacySlowModels()
 }
 
 export async function isSlowModelCached(): Promise<boolean> {
@@ -111,6 +135,7 @@ export async function disposeSlowModel(): Promise<void> {
 export async function deleteSlowModel(): Promise<void> {
   await disposeSlowModel()
   await deleteSmallModel(SLOW_MODEL)
+  await cleanupLegacySlowModels()
 }
 
 export function generateSlowReply(opts: SlowReplyOptions): Promise<SlowReplyResult> {

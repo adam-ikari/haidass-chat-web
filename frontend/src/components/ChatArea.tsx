@@ -209,7 +209,7 @@ export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
           <InnerActivityBubble content={pendingInner} pending={innerActive} />
         ) : null}
 
-        {busy && !(debugShowInner && innerActive) ? (
+        {busy && (streaming || !(debugShowInner && innerActive)) ? (
           <MessageBubble
             message={{ id: 'streaming', role: 'assistant', content: streaming }}
             pending

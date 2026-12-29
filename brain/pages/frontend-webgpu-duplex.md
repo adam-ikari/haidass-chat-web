@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T22:30:19"
+updated: "2026-12-29T23:02:40"
 ---
 
 <!-- compiled_truth -->
@@ -223,4 +223,10 @@ updated: "2026-12-29T22:30:19"
   kind: evidence
   summary: "GitHub Pages 对 JSON 响应 gzip 压缩，Content-Length 为压缩后长度；下载校验误按解压前长度拒绝同源故事模型。改为忽略压缩响应头长度、缓存写入剥离 content-encoding 并写入解压后字节数"
   source: "frontend/src/lib/small-model.ts, frontend/src/lib/vision.ts"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T23:02:40
+  kind: decision
+  summary: "可选的更完整回复模型由 Qwen2.5-0.5B q4f16 换为 Qwen3-0.6B int8（约 625MB，禁用思考模式），限制慢模型历史为最近 10 条、采用推荐采样并抑制复读；旧 0.5B 缓存清理；快速回答被质量裁决拒绝时不再清空，慢模型生成前保持可见，仅在慢模型开始输出时自然替换"
+  source: "frontend/src/lib/slow-spec.ts, slow-runtime.ts, slow-model.ts, frontend/src/store/useChatStore.ts, ChatArea.tsx"
   affects: [frontend-webgpu-duplex]

@@ -29,7 +29,7 @@ import {
   getSmallModelStatus,
   type SmallModelStatus,
 } from '@/lib/small-model'
-import { SLOW_MODEL, deleteSlowModel, getSlowModelStatus } from '@/lib/slow-model'
+import { SLOW_MODEL, deleteSlowModel, downloadSlowModel, getSlowModelStatus } from '@/lib/slow-model'
 import { STORY_MODEL, deleteStoryModel, getStoryModelStatus } from '@/lib/story-model'
 import {
   VISION_MODEL,
@@ -420,7 +420,7 @@ function SlowModelSection() {
     setProgress(0)
     setError(null)
     try {
-      await downloadSmallModel(SLOW_MODEL, {
+      await downloadSlowModel({
         onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
       })
       await refresh()

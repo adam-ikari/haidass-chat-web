@@ -861,9 +861,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               quickTokens = 0
               fastHandled = true
               set({ streaming: specText, status: copy.thinking })
-            } else {
-              quickShown = ''
-              set({ streaming: '' })
             }
           }
         }
@@ -888,9 +885,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             },
           })
           fastHandled = true
-          if (fastResult.stopped || stopRequested) {
-            if (quickShown) set({ streaming: '' })
-          } else {
+          if (!fastResult.stopped && !stopRequested) {
             const quickText = sanitizeAssistantReply(fastResult.text)
             if (quickText) {
               const quickVerdict = await judgeAnswer(content, quickText)
@@ -899,19 +894,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 quickAcceptedText = quickText
                 quickTokens = fastResult.tokens
                 set({ streaming: quickText, status: copy.thinking })
-              } else if (quickShown) {
-                set({ streaming: '' })
               }
-            } else if (quickShown) {
-              set({ streaming: '' })
             }
           }
         } catch (fastErr) {
           console.warn('fast worker quick reply failed; falling back to main engine', fastErr)
-          if (quickShown) {
-            set({ streaming: '' })
-            quickShown = ''
-          }
+          quickShown = ''
         }
         if (!fastHandled && !stopRequested) {
           try {
@@ -956,11 +944,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 quickAcceptedText = quickText
                 quickTokens = quickGen.length
                 set({ streaming: quickText, status: copy.thinking })
-              } else if (quickShown) {
-                set({ streaming: '' })
               }
-            } else if (quickShown && !stopRequested) {
-              set({ streaming: '' })
             }
           } catch (err) {
             console.warn('quick draft failed', err)
@@ -1167,6 +1151,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           memory: memory.text || undefined,
         })
       }
+      const slowSampling = (value: Settings) => ({
+        temperature: Math.max(0.6, value.temperature),
+        topP: Math.max(0.9, value.topP),
+        repetitionPenalty: Math.max(1.05, value.repPenalty),
+      })
       const generateVisible = async (systemText: string): Promise<{ text: string; tokens: number }> => {
         gen.length = 0
         if (!stopRequested && !isStory && (await isSlowModelCached())) {
@@ -1179,9 +1168,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               system,
               history: baseMessages,
               maxNewTokens: Math.min(settings.maxNew, 300),
-              temperature: settings.temperature,
-              topP: settings.topP,
-              repetitionPenalty: settings.repPenalty,
+              ...slowSampling(settings),
               shouldStop: () => stopRequested,
               onToken: (cumulative) => {
                 feedSpeech(cumulative)
@@ -1342,9 +1329,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                   system,
                   history: corrHistory,
                   maxNewTokens: corrSettings.maxNew,
-                  temperature: corrSettings.temperature,
-                  topP: corrSettings.topP,
-                  repetitionPenalty: corrSettings.repPenalty,
+                  ...slowSampling(corrSettings),
                   shouldStop: () => stopRequested,
                 })
                 if (!stopRequested) candidate = sanitizeAssistantReply(res.text)

@@ -133,6 +133,9 @@ function fallbackChatML(messages: Array<{ role: string; content: string }>): str
   return `${text}<|im_start|>assistant\n`
 }
 
+const MAX_HISTORY_MESSAGES = 10
+const MAX_HISTORY_CHARS = 600
+
 export async function runSlowGeneration(
   rootUrl: string,
   opts: SlowReplyOptions,
@@ -140,13 +143,20 @@ export async function runSlowGeneration(
   const { pipe, device } = await loadSlowPipe(rootUrl)
   const messages = [
     { role: 'system', content: opts.system },
-    ...opts.history.map((m) => ({ role: m.role, content: m.content })),
+    ...opts.history.slice(-MAX_HISTORY_MESSAGES).map((m) => ({
+      role: m.role,
+      content:
+        m.content.length > MAX_HISTORY_CHARS
+          ? m.content.slice(m.content.length - MAX_HISTORY_CHARS)
+          : m.content,
+    })),
   ]
   let prompt = ''
   try {
     const rendered = await pipe.tokenizer.apply_chat_template?.(messages, {
       tokenize: false,
       add_generation_prompt: true,
+      enable_thinking: false,
     })
     prompt = typeof rendered === 'string' ? rendered : ''
   } catch (err) {
@@ -173,9 +183,11 @@ export async function runSlowGeneration(
     await pipe(prompt, {
       max_new_tokens: maxTokens,
       do_sample: true,
-      temperature: opts.temperature ?? 0.7,
+      temperature: opts.temperature ?? 0.6,
       top_p: opts.topP ?? 0.9,
+      top_k: 20,
       repetition_penalty: opts.repetitionPenalty ?? 1.05,
+      no_repeat_ngram_size: 4,
       streamer,
     })
   } catch (err) {
