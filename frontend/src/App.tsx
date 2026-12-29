@@ -9,6 +9,7 @@ import { SettingsDialog } from '@/components/SettingsDialog'
 import { InfoDialog } from '@/components/InfoDialog'
 import { ConfirmDialogs } from '@/components/ConfirmDialogs'
 import { OnboardingDialog } from '@/components/OnboardingDialog'
+import { CalcPromptDialog } from '@/components/CalcPromptDialog'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
 import { useChatStore } from '@/store/useChatStore'
@@ -73,6 +74,7 @@ export default function App() {
       <InfoDialog />
       <ConfirmDialogs />
       <OnboardingDialog />
+      <CalcPromptDialog />
     </div>
   )
 }

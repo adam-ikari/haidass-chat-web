@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T14:59:07"
+updated: "2026-12-29T16:00:54"
 ---
 
 <!-- compiled_truth -->
@@ -128,3 +128,9 @@ updated: "2026-12-29T14:59:07"
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
   affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T16:00:54
+  kind: decision
+  summary: "新增本地 Jev 类语义路由（BGE 原型向量，无正则/关键词）、本地知识包（IndexedDB 正文+BGE 向量，隐藏参考注入）、故事大纲→流式正文、可选图片附件（IndexedDB）与按需小型计算模型：SmolLM2-135M-Instruct int8（约139MB，Apache-2.0）生成 Lua，wasmoon Lua 5.4 WASM 沙箱单次执行（无 os/io/debug/require/JS 桥，指令/输出/超时限制）；优先 WebGPU，失败回退 WASM；生成失败或本地求值器可解析时使用本地求值结果。浏览器实测：计算/故事/知识包/小模型下载与回退、图片上传；主模型对隐藏事实遵从有限。"
+  source: README.md
+  affects: [local-chat-product-experience, wasm-browser-engine]

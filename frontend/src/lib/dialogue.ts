@@ -13,7 +13,7 @@ const REPLY_ECHO_RE =
   /(说话方式|对话方式|回复要求|回复风格|这条要求|这条规则|这条提示|不要提(?:及)?(?:这条)?(?:要求|规则|提示)|reply style|this note|this rule)/i
 
 const INNER_LEAK_RE =
-  /(内心(?:的)?想法|心里(?:的)?想法|刚才(?:的)?想法|内心活动|内心独白|思考过程|推理过程|系统提示|提示词|上下文|对话历史|你刚才那句[“"][^”"]*[“"]|private thought|inner thought|thinking process|chain of thought|system prompt|conversation history)/i
+  /(内心(?:的)?想法|心里(?:的)?想法|刚才(?:的)?想法|内心活动|内心独白|思考过程|推理过程|系统提示|提示词|上下文|对话历史|故事大纲|大纲|outline|你刚才那句[“"][^”"]*[“"]|private thought|inner thought|thinking process|chain of thought|system prompt|conversation history)/i
 
 function stripStageDirections(text: string): string {
   return text
@@ -85,4 +85,14 @@ export function sanitizeAssistantReply(text: string): string {
         !INNER_LEAK_RE.test(s),
     )
   return joinSentences(kept)
+}
+
+
+/** Clean a story outline draft (kept hidden unless debug shows inner activity). */
+export function sanitizeStoryOutline(text: string): string {
+  return text
+    .replace(/<\|[^>]*\|>/g, '')
+    .replace(/\uFFFD/g, '')
+    .replace(/^\s*(?:故事)?(?:大纲|设定)\s*[：:]\s*/i, '')
+    .trim()
 }

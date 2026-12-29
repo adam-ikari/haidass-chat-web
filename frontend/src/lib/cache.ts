@@ -67,7 +67,8 @@ export async function deleteModelWeightsFromCache(): Promise<boolean> {
         req.url === base ||
         req.url.startsWith(`${base}?`) ||
         req.url.startsWith(modelBase) ||
-        req.url.startsWith(embed)
+        req.url.startsWith(embed) ||
+        req.url.startsWith('https://huggingface.co/') || req.url.startsWith('https://hf-mirror.com/')
       ) {
         await cache.delete(req)
         removed = true

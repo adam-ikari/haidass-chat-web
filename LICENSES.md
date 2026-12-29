@@ -12,11 +12,14 @@ MIT License，Copyright (c) 2026 Small Talk contributors。完整文本见 [LICE
 
 - **Haidass Chat 2.0 146M**（英文 `DALabCommunity/Haidass-Chat-2.0-146M`，中文 `DALabCommunity/Haidass-Chat-2.0-146M-zh`）：Apache License 2.0。
 - **BAAI bge-small-zh-v1.5 / bge-small-en-v1.5**（经 `Xenova` 转换为浏览器格式）：MIT License。
+- **SmolLM2-135M-Instruct**（`HuggingFaceTB/SmolLM2-135M-Instruct`，int8 ONNX，小型计算模型）：Apache License 2.0。
+- **SmolVLM-256M-Instruct**（`HuggingFaceTB/SmolVLM-256M-Instruct`，q4f16 ONNX，可选视觉模型）：Apache License 2.0。
 - 模型输出不代表维护者、模型作者或原模型仓库的观点。
 
 ## 开源组件与字体
 
 - Transformers.js (`@huggingface/transformers`)：Apache License 2.0。
+- wasmoon（Lua 5.4 WebAssembly 运行时，`public/lua/glue.wasm`）：MIT License；Lua 5.4：MIT License。许可文本见 `public/lua/LICENSE-wasmoon.txt`。
 - ONNX Runtime Web：MIT License。
 - React / React DOM：MIT License。
 - LangChain / LangChain Classic：MIT License。
@@ -24,5 +27,6 @@ MIT License，Copyright (c) 2026 Small Talk contributors。完整文本见 [LICE
 - lucide-react：ISC License。
 - Geist 字体 (`@fontsource-variable/geist`)：SIL Open Font License 1.1。
 - Vite、oxlint、TypeScript（仅构建开发使用）：各自 MIT / Apache-2.0 等许可。
+- 示例知识包（`frontend/public/knowledge/guide-zh.jsonl`、`guide-en.jsonl`）：由本项目编写，MIT License。
 
 各组件的完整许可文本随其软件包提供，也可在对应项目源代码仓库查看。

@@ -5,6 +5,10 @@
 - 英文对话模型：`DALabCommunity/Haidass-Chat-2.0-146M`
 - 中文对话模型：`DALabCommunity/Haidass-Chat-2.0-146M-zh`
 - 记忆检索模型：`Xenova/bge-small-zh-v1.5`（512 维）/ `Xenova/bge-small-en-v1.5`（384 维）
+- 可选的按需模型（首次使用前确认，不会自动下载；推理全部本地）：
+  - 小型计算模型：`HuggingFaceTB/SmolLM2-135M-Instruct`（int8 ONNX，约 139 MB，权重 137 MB，小于主模型 151 MB），按 few-shot 生成短 Lua 代码，在本地 Lua 5.4 WASM 沙箱（wasmoon，约 423 KB）中运行一次；生成代码失败或结果不可用时回退本地求值器
+  - 可选视觉模型：`HuggingFaceTB/SmolVLM-256M-Instruct`（q4f16 ONNX，约 194 MB），只输出图片观察或 OCR 文本
+  - 路由决策不新增下载：复用已打包 BGE，离线生成的原型向量约 141 KB
 
 界面中文名为 **闲聊**，英文名为 **Small Talk**。隐私政策见 [PRIVACY.md](PRIVACY.md)，使用声明见 [TERMS.md](TERMS.md)，许可证说明见 [LICENSES.md](LICENSES.md)，应用代码采用 [MIT License](LICENSE)。
 
@@ -21,9 +25,16 @@
 - **后台主动对话与预判**：设置里有开关与频率：高 30 秒 / 中 2 分钟 / 低 10 分钟；关闭后清除定时器。页面保持打开（含后台标签页）时，静默达到所选时间后由本地模型主动想一个之前没说过的新方向并发消息提问；用户未回复时每到一个周期继续积累新的想法和主动消息，用户发消息后这些内容都在上下文中并重置计时。隐藏提示不保存在聊天记录，不再用预设追问模板补问号；与最近 8 条内容去掉标点/emoji 后相同的想法会跳过，不重复写入。存 `hd-proactive-<lang>`、`hd-proactive-freq-<lang>`。
 - **浏览器通知**：需用户授权；页面在后台时对新回复或主动消息显示系统通知。仅页面打开时可用，关闭页面后不会推送或主动发起（纯静态站无服务端推送）。存 `hd-notify-<key>`。
   - 主动计时与频率：高 30 秒 / 中 2 分钟 / 低 10 分钟；开启后无用户输入会持续积累新想法并重置间隔，发送消息重置计时。
+- **本地计算**：`calculator.ts` 使用递归下降求值器，不使用 `eval` / `Function`；支持算术、幂、阶乘、括号、隐式乘法、常见数学函数与常量，中文（如 `2的10次方`、平方/立方/根号、度）及应用题（找零、总价、百分比、常见物理公式及逆解）。计算结果是隐藏事实块交给本地模型自然回复，不写入记忆、内心活动或聊天记录；日期等无计算意图的输入不会仅因含数字被当作计算。
+- **类 Jev 语义路由**：`decision.ts` 复用本地 BGE 嵌入，对离线生成的多组原型句向量（`decision-vectors.ts`）做余弦打分，一次回答多个结构化问题：路由 `chat|calc|story|code_calc`、是否使用知识包、是否观察图片、复杂度 1–5，并给出各项概率/置信度与原始分差；低置信度时仲裁回退到聊天。没有关键词、正则或字符匹配路由；没有网络请求或云端模型。`decision-vectors.ts` 按 BGE 模型分别保存 int8 量化原型向量；没有 BGE 时回退到 token embedding 运行时生成原型向量。
+- **故事流程**：路由为 `story` 时先单轮生成短大纲/设定并保存为私密内心活动（默认不显示，仅调试开关开启时显示）；再基于该大纲流式生成故事正文。大纲、设定、内心活动和提示词不进入可见回复；故事正文作为普通助手消息保存并写入记忆。`INNER_LEAK_RE` 过滤大纲/设定/提示词等泄漏句。
+- **本地知识包**：`frontend/public/knowledge/manifest.json` 列出可安装包（示例 `guide-zh` / `guide-en`，JSONL 每条含 `id/title/text/source/license/version`）。下载后正文与 BGE 向量存入 IndexedDB `haidass-knowledge-v1`，支持安装、启用/停用、更新、删除；只在路由判断为需要知识时检索 top-3（BGE 余弦阈值 0.42），带标题/来源/版本/许可作为隐藏参考注入 system，不写记忆、内心活动或聊天记录。字节数与字段校验失败不会写入；删除会移除包与条目。
+- **按需小型计算模型与 Lua 沙箱**：只有语义路由为 `code_calc` 且模型已缓存时，才单轮运行 `SmolLM2-135M-Instruct`（int8，约 139 MB，限制最多 24 个新 token、12 秒超时，调用后立即释放 pipeline）。模型按 few-shot 写一小段 Lua 代码，经清洗后交给 wasmoon Lua 5.4 WASM 沙箱（`public/lua/glue.wasm`，约 272 KB；总包约 423 KB）执行：沙箱环境只暴露数学/字符串/表/基础函数与 `print` 捕获，不提供 `os`、`io`、`debug`、`package`、`require`、`dofile` 或宿主 JS 桥；用调试钩子限制约 300 万条指令、输出 600 字符、外层 2 秒超时，每次创建并关闭引擎。用户输入的文字只作为题目，不当作代码执行；沙箱结果作为隐藏事实，若失败则回退本地求值器。选 Lua 而非 QuickJS 的依据：wasmoon 解包约 459 KB（wasm 272 KB + JS 152 KB），小于 quickjs-emscripten-core 795 KB + wasmfile 650 KB 等组合；亦评估过“只会 JS/Lua”的轻量模型：JS 微调（SmolLM2-135M JS，269 MB safetensors、无明确许可）与 Lua/Luau 模型（`rohinp/lua-codegen-model` 359 MB+，Luau 0.5B–30B）都不满足 <151 MB 且非合规 ONNX；通用小模型 LaMini-T5-77M 与 SmolLM2-135M 生成 Lua 不可靠，浏览器 WASM 兼容性最终决定选型：`Falcon-H1-Tiny-Coder-90M` 的 q4f16 在浏览器 WASM 下报 `Kernel not found`，q4 在 WASM 下报缺少 `GatherBlockQuantized`，WebGPU 在无头 SwiftShader 下也因 buffer map 失败；因此改用标准算子、能在浏览器 WASM 运行的 `SmolLM2-135M-Instruct` int8（约 139 MB，Apache-2.0，仍小于主模型 151 MB），对直接算式可生成合法 Lua，复杂题失败时由本地求值器兜底。
+- **图片与可选视觉观察**：Composer 可添加最多 4 张图片（单张 ≤12 MB），仅发图片也可发送；Blob 存 IndexedDB `haidass-attachments-v1`，消息与最近 100 条聊天记录只保存附件元数据并在时间线显示缩略图。未下载/未启用视觉模型时不会自动下载，只提示大小；首次在设置点击确认后下载 `SmolVLM-256M-Instruct` q4f16（约 194 MB），启用状态存 `hd-vision-enabled-<key>`。只有启用且已缓存时才观察第一张图，生成短观察/OCR 文本作为隐藏参考，不写入记忆或内心活动，限制 64 token/25 秒并释放模型。评估过的替代：SmolVLM-500M 体积约 357 MB+，Moondream2 无合适轻量 ONNX（社区 ONNX 更大），均未采用。
+- **下载与流量提示**：额外模型/知识包下载全部由用户点击触发，显示 MB 与进度；小型/视觉模型来自 `https://hf-mirror.com/`（CORS 已验证），缓存键存于 `haidass-model-v1`，清除模型缓存会同时清除 HF 与 hf-mirror 缓存项；知识包随站点静态文件分发。页面不上传用户数据，本地功能无需隐私授权弹窗；只有会消耗流量的下载做提醒。下载失败/缓存不完整则提示重试，不自动回退云端模型。
 - **本地模型 token 预算**：不按云端成本压缩回复；默认 `maxNew` 为 512（上限 1024），上下文上限 2048，记忆检索预算提升到 prompt 预算的 25%（上限 480 tokens），让本地模型有足够空间生成完整、自然的多句回复。
 - **纯 emoji 回复**：不使用关键词到 emoji 的映射，也不自动追加表情或表情包；纯 emoji 输出允许，清洗不会丢弃 emoji，ChatArea 以 44–48px 显示独立 emoji 消息，助手 emoji 消息保留在模型上下文中。
-- **流式语音**：浏览器 Web Speech API 连续识别（interim 写入输入框、final 自动发送、900ms 静音自动提交）与 speechSynthesis 按句朗读；说话/发送/新消息会打断生成与朗读；支持启动超时、连续静音自动关闭、点击停止；自动朗读存 `hd-autospeak-<key>`。
+- **离线语音**：语音输入使用浏览器 Web Speech API 的本地模式（强制 `processLocally=true`，先用 `SpeechRecognition.available({langs, processLocally:true})` 检查；需要下载离线语音包时先提示会消耗网络流量并经确认再调用 `install()`；不支持本地识别的设备关闭语音输入，不回退到云端识别）。识别为连续模式（interim 写入输入框、final 自动发送、900ms 静音自动提交），朗读用 speechSynthesis 按句播放；说话/发送/新消息会打断生成与朗读；支持启动超时、连续静音自动关闭、点击停止；自动朗读存 `hd-autospeak-<key>`。
 - **可安装 PWA 与离线**：Service Worker 预缓存应用壳、图标与本地 `ort/` 资产（ONNX Runtime Web）；`/model*` 请求不进入 SW 缓存，由应用自己的 Cache Storage 管理；manifest、tokenizer 也缓存并支持离线回退；已加载模型离线可用。
 - **设置与界面**：设置包含身份、后台主动对话、浏览器通知、对话记忆、下载与缓存、隐私/使用声明/许可；不显示温度、Top-P、生成长度、重复惩罚、后端等技术项（默认温度中文 0.3 / 英文 0.4）。聊天/记忆/设置使用“保存”，下载内容使用“缓存”。支持中英文文案、深浅色、移动端安全区、触控目标 ≥ 44px、可滚动弹窗与吸底操作栏。
 - **隐私与合规文案**：应用内弹窗与仓库文档包含隐私政策（GDPR/UK GDPR/瑞士 FADP/加州 CCPA-CPRA/巴西 LGPD/中国 PIPL 权利说明）、使用声明与许可证说明；模型/组件许可见 [LICENSES.md](LICENSES.md)。
@@ -108,12 +119,12 @@ PRIVACY.md / TERMS.md / LICENSES.md / LICENSE
 - **权重格式**：矩阵按行对称 int8 量化，每行一个 f32 scale；norm、canon、value_mix 保持 f32；ngram 索引保持 i64/i32；头部 64 字节自描述并双向校验；KV cache 为 bf16，残差流与计算为 f32。
 - **WebGPU / WASM**：WGSL kernels 复刻全部算子；WebGPU 初始化失败自动回退 WASM；WASM 单线程 SIMD128。
 - **采样**：屏蔽 `36800` 与 `>=36802`，最后 64 token 重复惩罚，temperature/top-p，终止于 `0`（EOS）或 `36801`（`<|im_end|>`）；默认温度中文 0.3 / 英文 0.4。
-- **BGE 记忆**：使用 `@huggingface/transformers` + `onnxruntime-web`，模型与 ORT wasm 全部本地加载（`web/ort/`，无 jsdelivr 请求）；`allowRemoteModels=false`，缓存走自定义 Cache Storage；BGE 加载失败回退主模型 token embedding。
+- **BGE 记忆**：使用 `@huggingface/transformers` + `onnxruntime-web`，模型与 ORT wasm 全部本地加载（`web/ort/`，无 jsdelivr 请求）；`allowRemoteModels=false`，缓存走自定义 Cache Storage；BGE 加载失败回退主模型 token embedding。知识包向量与路由原型复用同一本地 BGE；BGE 不可用时知识包使用 token 回退嵌入。
 - **离线元数据**：manifest/tokenizer 也先走网络写入 Cache Storage，失败时读缓存，离线刷新可用。
-- **上下文注入顺序**：一条 `system` 隐藏消息（角色风格 + 身份 + 检索到的记忆）→ 保留的历史消息 → 当前消息；预算计算计入系统消息；不再插入伪造确认轮或指引轮，不过滤助手纯 emoji 消息。
+- **上下文注入顺序**：一条 `system` 隐藏消息（角色风格 + 身份 + 图片观察 + 计算事实 + 知识参考 + 检索到的记忆）→ 保留的历史消息 → 当前消息；预算计算计入系统消息；不再插入伪造确认轮或指引轮，不过滤助手纯 emoji 消息。新增的隐藏块不写入记忆、内心活动或聊天记录。
 - **对话模拟 / 主动 / 通知**：`conversation.ts` 记录话题、意图、`innerThought`/`innerThoughts` 与 `pendingThoughts`；每轮先生成并保存私密内心想法，再用 `buildReplySystem()` 的干净系统风格指令生成可见回复（内心想法不注入回复提示词、不展示、不外泄；`dialogue.ts` 的 `INNER_LEAK_RE` 过滤相关泄漏句）；所有回复均由模型生成，无本地固定回复、无 emoji 映射、无伪造指引轮；`sanitizeAssistantReply()` 过滤提示词回声、AI 自我暴露和内心想法/上下文泄漏，空结果不显示。主动生成时 `buildProactiveSystem()` 作为系统指令、`proactiveCue()` 作为最后隐藏提示，不写入聊天记录；只对清洗后的 `sanitizeProactiveReply()` 结果做去重（最近 8 条）与显示，生成过程不把原始流写入 `streaming`；不再用预设追问模板兜底；`isDuplicateThought()` 相同内容跳过保存并继续计时。无用户输入时按周期继续积累待说想法（`pendingThoughts` 最多 5 条），通知仅在 `document.hidden` 且已授权时由 `new Notification` 或 Service Worker `showNotification` 发送。
 - **PWA**：`vite.config.ts` 构建插件把带 hash 的资源、图标、manifest、`ort/` 写入 `web/sw.js`；导航网络优先回退缓存 `index.html`，同源静态缓存优先，`/model[^/]*/` 交给应用缓存。
-- **存储键**：Cache `haidass-model-v1`；`hd-settings-<key>`、`hd-messages-<key>`、`hd-memory-<key>`、`hd-convo-<key>`、`hd-inner-<key>`（调试时间线映射）、`hd-onboard-<key>`、`hd-notify-<key>`、`hd-autospeak-<key>`；`hd-proactive-<lang>`、`hd-proactive-freq-<lang>`、`hd-identity-<lang>`、`hd-user-<lang>`。旧 `hd-confirm-<key>` 不再读取，也不触发下载。
+- **存储键**：Cache `haidass-model-v1`（主模型、BGE、可选小型计算/视觉模型，含 `hf-mirror.com` 与 `huggingface.co` 键）；IndexedDB `haidass-knowledge-v1`（知识包与向量）、`haidass-attachments-v1`（图片 Blob）；`hd-settings-<key>`、`hd-messages-<key>`、`hd-memory-<key>`、`hd-convo-<key>`、`hd-inner-<key>`（调试时间线映射）、`hd-vision-enabled-<key>`、`hd-onboard-<key>`、`hd-notify-<key>`、`hd-autospeak-<key>`；`hd-proactive-<lang>`、`hd-proactive-freq-<lang>`、`hd-identity-<lang>`、`hd-user-<lang>`。旧 `hd-confirm-<key>` 不再读取，也不触发下载。
 
 ## 验证
 
@@ -131,3 +142,4 @@ PRIVACY.md / TERMS.md / LICENSES.md / LICENSE
   - 后台主动对话与预判：默认开关关闭、频率中；选中高（30 秒）后等待约 36 秒生成预判式主动消息，含问号与 😊，隐藏提示不写入 `hd-messages-zh`；用户不回复时按周期继续积累新想法，重复内容被 `isDuplicateThought` 跳过（再等 36 秒消息数保持不变）；设置持久化 `hd-proactive-zh=1`、`hd-proactive-freq-zh=high`；关闭开关后 `hd-proactive-zh=0`，再等待 34 秒不再新增消息。
   - 通知：stub `Notification` 且页面后台时，开启通知后主动消息触发系统通知（title “闲聊”，body 为消息内容）；通知偏好 `hd-notify-zh=1`。
   - 其他既有验证：中文/英文对话与默认温度、长对话 BGE 记忆检索与新对话/清空记忆确认、语音 stub（连续识别/自动提交/打断/超时/静音停止）、PWA 离线与安装性（installability 无错误）、移动端 320/390/430px 无横向溢出、触控目标 ≥44px。
+  - 本次新增验证（浏览器无头实测）：`计算 (5+7)*3` 路由 calc，回复含 36；`给我讲个睡前故事` 路由 story，默认时间线不显示大纲，`hd-memory-zh` 有故事正文；设置安装 `guide-zh` 知识包后 IndexedDB 写入成功并显示已启用，询问“这个应用怎么下载模型”时路由 useKnowledge 且检索到 3 条带来源/版本/许可的参考，未写入记忆/内心；小模型未缓存时 `calcPrompt` 弹窗可取消/确认，点击后下载显示进度；`Falcon-H1-Tiny-Coder-90M` q4f16/q4 在浏览器 WASM 分别报 `Kernel not found` / 缺少 `GatherBlockQuantized`，WebGPU（SwiftShader）buffer map 失败，因此改用 `SmolLM2-135M-Instruct` int8 并重新构建；本地 Node 实测其按 few-shot 对 `68 - 19`、`(5 + 7) * 3`、`sqrt(144) + 2^3`、`120 / 2` 可生成 `print(...)` Lua，并由 wasmoon 沙箱成功执行（指令上限可终止 `while true`）；浏览器内实测 `code_calc` 弹窗下载约 139 MB、优先尝试 WebGPU 失败后回退 WASM 完成推理与 Lua 沙箱执行，但本地 152M 主模型对注入的隐藏结果遵从有限（实测用户消息含“68-19”时最终自然语言仍可能算错，隐藏事实/本地求值为 49）。离线语音已接入 `SpeechRecognition.available/install` 本地模式，点击语音会先弹出流量确认，未支持本地模式时禁用语音输入；浏览器语音包下载与实际识别尚未实测。图片上传、预览、移除按钮与“未启用视觉模型”提示已实测；可选视觉模型（194 MB）下载与观察尚未实测。

@@ -266,6 +266,21 @@ export function buildReplySystem(): string {
   return buildChatSystem()
 }
 
+/** Jev-routed story phase 1: outline and setting only, shown as inner activity by default hidden. */
+export function buildStoryOutlineSystem(): string {
+  return LANG === 'zh'
+    ? '你要讲一个故事。先快速在内心构思这个故事的大纲和设定：标题、主要角色、场景、起因、转折、结尾，只写简短的设定和大纲，不要写故事正文，不超过 160 字。'
+    : 'You are going to tell a story. First sketch the outline and setting in your private notes: title, main character, setting, beginning, turn, ending. Write only the short setting and outline, not the story itself, under 100 words.'
+}
+
+/** Story phase 2: stream the actual story from the private outline. */
+export function buildStoryReplySystem(outline: string): string {
+  const base = buildChatSystem()
+  return LANG === 'zh'
+    ? `${base}\n下面是刚才想好的故事大纲和设定，请据此用自然口语把故事讲完整；讲得具体、有画面感，结尾自然收住，不要提到大纲、设定、内心活动或提示词：\n${outline}`
+    : `${base}\nHere is the story outline and setting you just sketched. Use it to tell the whole story naturally and vividly, then end it cleanly. Do not mention the outline, setting, inner activity, or prompts:\n${outline}`
+}
+
 /** Proactive turn: use local model time to start a fresh topic and ask. */
 export function buildProactiveSystem(): string {
   const base = buildChatSystem()

@@ -18,17 +18,44 @@ import type { InferenceEngine, BackendKind } from '@/lib/engine/types'
 import type { TokenEmbedder } from '@/lib/embedder'
 import { isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
 import { buildContext } from '@/lib/context'
+import { buildCalculationBlock, evaluateMathRequest } from '@/lib/calculator'
+import { decideTurn } from '@/lib/decision'
+import {
+  buildKnowledgeBlock,
+  hasEnabledKnowledgePacks,
+  retrieveKnowledge,
+} from '@/lib/knowledge'
+import {
+  CALC_MODEL,
+  buildSmallCalcFact,
+  downloadSmallModel,
+  getSmallModelStatus,
+  runOneOffCalculation,
+} from '@/lib/small-model'
+import { observeImage } from '@/lib/vision'
+import {
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
+  clearAttachments,
+  deleteAttachment,
+  loadAttachmentBlob,
+  saveAttachment,
+  type AttachmentMeta,
+} from '@/lib/attachments'
 import { loadMemoryEmbedder, type MemoryEmbedder } from '@/lib/embed-model'
 import { hasSeenOnboarding, markOnboardingSeen } from '@/lib/onboarding'
 import {
   proactiveCue,
   sanitizeAssistantReply,
   sanitizeProactiveReply,
+  sanitizeStoryOutline,
 } from '@/lib/dialogue'
 import {
   buildInnerSystem,
   buildProactiveSystem,
   buildReplySystem,
+  buildStoryOutlineSystem,
+  buildStoryReplySystem,
   loadInnerActivityMap,
   observeAssistantTurn,
   observeInnerThought,
@@ -38,7 +65,12 @@ import {
 } from '@/lib/conversation'
 import { buildIdentityBlock, loadIdentity, saveIdentity } from '@/lib/identity'
 import type { LegalDocId } from '@/lib/legal'
-import { clearMemory as clearMemoryStore, initMemory } from '@/lib/memory'
+import {
+  addMessagesToMemory,
+  clearMemory as clearMemoryStore,
+  getMemoryCount,
+  initMemory,
+} from '@/lib/memory'
 import {
   PROACTIVE_FREQ_MS,
   isDuplicateThought,
@@ -144,6 +176,12 @@ export interface ChatState {
   proactiveEnabled: boolean
   proactiveFrequency: ProactiveFrequency
   onboardOpen: boolean
+  pendingAttachments: AttachmentMeta[]
+  attachmentError: string | null
+  calcPrompt: string | null
+  calcPromptBusy: boolean
+  calcPromptPct: number
+  calcPromptError: string | null
  
   init: () => Promise<void>
   loadModel: () => Promise<void>
@@ -156,6 +194,10 @@ export interface ChatState {
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void
   resetSettings: () => void
   setInput: (value: string) => void
+  attachFiles: (files: File[]) => Promise<void>
+  removeAttachment: (id: string) => Promise<void>
+  confirmCalcModelDownload: () => Promise<void>
+  cancelCalcModelPrompt: () => void
   send: (textOverride?: string) => Promise<void>
   bargeIn: () => void
   requestNewChat: () => void
@@ -212,6 +254,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   proactiveEnabled: loadProactiveEnabled(),
   proactiveFrequency: loadProactiveFrequency(),
   onboardOpen: false,
+  pendingAttachments: [],
+  attachmentError: null,
+  calcPrompt: null,
+  calcPromptBusy: false,
+  calcPromptPct: 0,
+  calcPromptError: null,
 
   init: () => {
     if (initPromise) return initPromise
@@ -377,10 +425,77 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (get().busy) stopRequested = true
   },
 
+  attachFiles: async (files) => {
+    const state = get()
+    if (state.phase !== 'ready') return
+    const room = MAX_ATTACHMENTS - state.pendingAttachments.length
+    if (room <= 0) {
+      set({ attachmentError: copy.imageLimitError(MAX_ATTACHMENTS) })
+      return
+    }
+    const images = files.filter((f) => f.type.startsWith('image/')).slice(0, room)
+    if (!images.length) {
+      set({ attachmentError: copy.imageTypeError })
+      return
+    }
+    const added: AttachmentMeta[] = []
+    let error: string | null = null
+    for (const file of images) {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        error = copy.imageSizeError
+        continue
+      }
+      try {
+        added.push(await saveAttachment(file))
+      } catch (err) {
+        console.warn('attachment save failed', err)
+        error = copy.imageSaveError
+      }
+    }
+    set({
+      pendingAttachments: [...get().pendingAttachments, ...added].slice(0, MAX_ATTACHMENTS),
+      attachmentError: error,
+    })
+  },
+
+  removeAttachment: async (id) => {
+    await deleteAttachment(id)
+    set({
+      pendingAttachments: get().pendingAttachments.filter((a) => a.id !== id),
+      attachmentError: null,
+    })
+  },
+
+  cancelCalcModelPrompt: () => {
+    set({ calcPrompt: null, calcPromptBusy: false, calcPromptError: null })
+  },
+
+  confirmCalcModelDownload: async () => {
+    const text = get().calcPrompt
+    if (!text || get().calcPromptBusy) return
+    set({ calcPromptBusy: true, calcPromptPct: 0, calcPromptError: null })
+    try {
+      await downloadSmallModel(CALC_MODEL, {
+        onProgress: (got, total) =>
+          set({ calcPromptPct: total ? Math.round((got / total) * 100) : 0 }),
+      })
+      set({ calcPrompt: null, calcPromptBusy: false, calcPromptPct: 0 })
+      void get().send(text)
+    } catch (err) {
+      console.warn('small model download failed', err)
+      set({
+        calcPromptBusy: false,
+        calcPromptError: copy.modelDownloadError,
+      })
+    }
+  },
+
   send: async (textOverride) => {
     const state = get()
     if (state.phase !== 'ready' || !engine || !tokenizer || !state.manifest) return
-    const content = (textOverride ?? state.input).trim()
+    const pending = state.pendingAttachments.slice(0, MAX_ATTACHMENTS)
+    const rawContent = (textOverride ?? state.input).trim()
+    const content = rawContent || (pending.length ? copy.imageMessageFallback : '')
     if (!content) return
     lastActivityAt = Date.now()
     clearProactiveTimer()
@@ -396,7 +511,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     const manifest = state.manifest
     const settings = state.settings
     const maxSeq = manifest.maxSeq || 2048
-    const userMsg: ChatMessage = { id: newMessageId(), role: 'user', content }
+    const userMsg: ChatMessage = {
+      id: newMessageId(),
+      role: 'user',
+      content,
+      attachments: pending.length ? pending : undefined,
+    }
     const baseMessages = [...state.messages, userMsg]
 
     cancelSpeech()
@@ -419,11 +539,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       genError: null,
       streaming: '',
       messages: baseMessages,
+      pendingAttachments: [],
+      attachmentError: null,
       status: copy.statusPrefill(0, 0),
     })
 
     try {
-      observeUserTurn(content)
       const identity = loadIdentity()
       const identityBlock = buildIdentityBlock(identity)
       const gen: number[] = []
@@ -432,19 +553,80 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let memoryCount = get().memoryCount
       const tGen = performance.now()
 
-      // Phase 1: private inner reaction generated locally (never sent in prompts/replies).
+      // Jev-style local semantic decision model arbitrates the route and tools.
+      const knowledgeEnabled = await hasEnabledKnowledgePacks()
+      const decision = await decideTurn(content, {
+        hasImage: pending.length > 0,
+        knowledgeEnabled,
+      })
+      let factsBlock = ''
+      let referenceBlock = ''
+      let observationBlock = ''
+      if (decision.route === 'code_calc') {
+        const status = await getSmallModelStatus(CALC_MODEL)
+        if (!status.cached) {
+          cancelSpeech()
+          saveMessages(state.messages)
+          set({
+            messages: state.messages,
+            input: content,
+            busy: false,
+            streaming: '',
+            pendingInner: '',
+            innerActive: false,
+            status: '',
+            pendingAttachments: pending,
+            calcPrompt: content,
+            calcPromptBusy: false,
+            calcPromptError: null,
+          })
+          return
+        }
+        set({ status: copy.statusCalcModelRunning })
+        const outcome = await runOneOffCalculation(content)
+        const local = evaluateMathRequest(content)
+        // The deterministic evaluator is authoritative whenever it can parse the
+        // request; the model sandbox result is only used when it cannot.
+        if (local) {
+          factsBlock = buildCalculationBlock(local)
+        } else if (outcome.output) {
+          factsBlock = buildSmallCalcFact(outcome.output)
+        }
+      } else if (decision.route === 'calc') {
+        const local = evaluateMathRequest(content)
+        if (local) factsBlock = buildCalculationBlock(local)
+      }
+      if (decision.useKnowledge) {
+        const hits = await retrieveKnowledge(content, 3)
+        referenceBlock = buildKnowledgeBlock(hits)
+      }
+      if (decision.imageAction === 'observe' && pending.length > 0) {
+        const blob = await loadAttachmentBlob(pending[0].id)
+        if (blob) {
+          set({ status: copy.statusVisionObserving })
+          const observation = await observeImage(blob)
+          if (observation.text) observationBlock = observation.text
+        }
+      }
+      observeUserTurn(content)
+      const isStory = decision.route === 'story'
+
+      // Phase 1: private inner reaction (or story outline) generated locally.
       let innerThought = ''
       const debugInner = settings.debugShowInner
       if (!stopRequested) {
         set({ status: copy.thinking, innerActive: true, pendingInner: '' })
-        const innerSettings = { ...settings, maxNew: Math.min(settings.maxNew, 120) }
+        const innerSettings = {
+          ...settings,
+          maxNew: Math.min(settings.maxNew, isStory ? 180 : 120),
+        }
         const innerCtx = await buildContext({
           tokenizer: tok,
           embedder,
           history: baseMessages,
           settings: innerSettings,
           maxSeq,
-          systemBlock: buildInnerSystem(),
+          systemBlock: isStory ? buildStoryOutlineSystem() : buildInnerSystem(),
           identityBlock,
         })
         memoryCount = innerCtx.memoryCount
@@ -466,7 +648,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (!debugInner && (step & 3) === 0) await tick()
         }
         if (!stopRequested) {
-          innerThought = sanitizeAssistantReply(tok.decode(innerGen).trim())
+          const rawInner = tok.decode(innerGen).trim()
+          innerThought = isStory ? sanitizeStoryOutline(rawInner) : sanitizeAssistantReply(rawInner)
           if (innerThought) observeInnerThought(innerThought)
           set({
             innerActive: false,
@@ -487,8 +670,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           history: baseMessages,
           settings,
           maxSeq,
-          systemBlock: buildReplySystem(),
+          systemBlock:
+            isStory && innerThought ? buildStoryReplySystem(innerThought) : buildReplySystem(),
           identityBlock,
+          factsBlock: factsBlock || undefined,
+          referenceBlock: referenceBlock || undefined,
+          observationBlock: observationBlock || undefined,
         })
         const { ids, maxNew } = ctx
         memoryUsed = ctx.memoryUsed
@@ -521,6 +708,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         set({
           messages: rolledBack,
           input: queuedSend !== null ? '' : content,
+          pendingAttachments: queuedSend !== null ? [] : pending,
           pendingInner: '',
           innerActive: false,
           streaming: '',
@@ -544,6 +732,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         if (finalText && innerThought) {
           saveInnerActivity(assistantId, innerThought)
           nextInnerMap = { ...nextInnerMap, [assistantId]: innerThought }
+        }
+        if (isStory && finalText && assistantMessages.length > 0) {
+          try {
+            await addMessagesToMemory(assistantMessages)
+            memoryCount = getMemoryCount()
+          } catch (err) {
+            console.warn('story memory write failed', err)
+          }
         }
         const secs = (performance.now() - tGen) / 1000
         const memoryNote = memoryUsed > 0 ? ` · ${copy.memoryUsedNote(memoryUsed)}` : ''
@@ -569,6 +765,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       set({
         messages: rolledBack,
         input: queuedSend !== null ? '' : content,
+        pendingAttachments: queuedSend !== null ? [] : pending,
         pendingInner: '',
         innerActive: false,
         streaming: '',
@@ -603,8 +800,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     clearMemoryStore()
     resetConversationState()
     saveMessages([])
+    await clearAttachments()
     set({
       messages: [],
+      pendingAttachments: [],
+      attachmentError: null,
+      calcPrompt: null,
+      calcPromptBusy: false,
       innerMap: {},
       pendingInner: '',
       innerActive: false,

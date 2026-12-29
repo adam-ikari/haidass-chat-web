@@ -1,9 +1,18 @@
 import { IM_START, STOP_IDS, V, type Settings } from './config'
 
+export interface ChatMessageAttachment {
+  id: string
+  name: string
+  type: string
+  size: number
+  createdAt?: number
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  attachments?: ChatMessageAttachment[]
 }
 
 export function newMessageId(): string {

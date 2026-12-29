@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [speech, tts, asr, duplex, web-speech]
 created: "2026-12-29T11:58:12"
-updated: "2026-12-29T14:51:56"
+updated: "2026-12-29T16:00:54"
 ---
 
 <!-- compiled_truth -->
@@ -50,3 +50,9 @@ updated: "2026-12-29T14:51:56"
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
   affects: [streaming-voice-duplex]
+
+- time: 2026-12-29T16:00:54
+  kind: reversal
+  summary: "语音输入强制浏览器内置离线识别（SpeechRecognition.processLocally=true；available/install 本地语言包；仅下载时提示流量并确认；不支持则禁用，不回退云端）。UI 文案改为‘朗读回复’并统一显示‘正在思考’，不暴露流式等内部细节。"
+  source: README.md
+  affects: [frontend-webgpu-duplex]

@@ -163,6 +163,18 @@ export function getMemoryCount(): number {
   return vectorStore?.memoryVectors.length ?? 0
 }
 
+export interface ActiveEmbeddings {
+  embeddings: Embeddings
+  id: string
+  dim: number
+}
+
+/** Shared local embedding runtime (BGE when available) used by memory and knowledge packs. */
+export function getActiveEmbeddings(): ActiveEmbeddings | null {
+  if (!embeddings || !embedderId || !embedderDim) return null
+  return { embeddings, id: embedderId, dim: embedderDim }
+}
+
 export function clearMemory(): void {
   if (vectorStore) vectorStore.memoryVectors = []
   try {

@@ -35,16 +35,18 @@ const zh: Record<LegalDocId, LegalDoc> = {
         bullets: [
           '对话与主动消息：你发送的内容、本地生成的回复和主动消息，只在当前浏览器中处理。目的：提供你主动请求的聊天和主动对话功能。依据：履行你的请求/使用功能所必需（GDPR 第 6(1)(b) 条）及本机处理。',
           '对话记忆与设置：较早对话的本地记忆、对话状态（话题、意图、轮次、内心想法、待说想法）、调试开启时的内心活动时间线映射、身份设定、称呼、设置和开关状态保存在浏览器本地存储中。目的：让长对话记得较早内容并保持你的偏好。依据同上；这些数据不离开设备。',
-          '下载与静态托管日志：模型文件只在你点击“下载并开始聊天”后从静态托管平台下载，下载会使用网络流量，移动网络下可能产生费用；确认页显示大小与流量提示，不自动下载。托管服务会收到 IP 地址、浏览器标识、请求时间与路径等常规网络日志。目的：提供文件、防止滥用与排查访问问题。依据：履行你的请求所必需及维护者的正当利益（GDPR 第 6(1)(f) 条）。该日志由托管平台按其政策保存。',
+          '下载与静态托管日志：对话模型、记忆模型、可选的小型计算模型和视觉模型只在你点击确认后从静态托管平台或 hf-mirror.com / Hugging Face 下载，下载会使用网络流量，移动网络下可能产生费用；确认页显示大小与流量提示，不自动下载。托管服务会收到 IP 地址、浏览器标识、请求时间与路径等常规网络日志。目的：提供文件、防止滥用与排查访问问题。依据：履行你的请求所必需及维护者的正当利益（GDPR 第 6(1)(f) 条）。该日志由托管平台按其政策保存。',
+          '本地知识包、图片与计算：安装的知识包正文和向量保存在 IndexedDB（haidass-knowledge-v1）；添加的图片保存在 IndexedDB（haidass-attachments-v1），聊天记录只保存最近 100 条消息的附件元数据。计算结果、知识包参考片段和图片观察文字只作为当前回复的隐藏上下文，不写入对话记忆、内心活动或聊天记录；故事大纲作为私密内心活动保存（默认不显示），故事正文按普通消息保存并写入记忆。模型推理全部在设备本地完成，不调用云端推理服务。',
+          '模型生成代码的本地沙箱：使用小型计算模型时，模型生成的 Lua 代码只在本机 WebAssembly Lua 沙箱中运行一次，沙箱不提供文件、网络或系统接口，并限制指令数、输出长度和运行时间；不执行你输入的文字为代码。运行结果作为隐藏计算参考，不单独上传。',
           '浏览器通知：只有你在浏览器中授予通知权限后，页面在后台时才会显示本地通知，内容由本机生成。依据：你的同意（GDPR 第 6(1)(a) 条）；可在浏览器站点设置中撤回。',
-          '语音输入与朗读：使用浏览器提供的语音功能，本应用不保存音频。依据：你的操作及浏览器权限；部分浏览器的语音识别可能由其提供方联网处理。',
-          '本应用不使用 Cookie、广告、分析统计、跨站追踪或用户画像；使用浏览器本地存储、IndexedDB（如适用）与服务工作线程缓存，仅用于提供你请求的聊天、记忆与离线功能，属于严格必要的存储。',
+          '语音输入与朗读：语音输入强制使用浏览器内置的离线识别（本地模式）；不支持离线识别的设备会关闭语音输入，不回退到云端识别。若浏览器需要下载离线语音包，首次会提示会消耗流量并经你确认后由浏览器安装。朗读使用系统语音合成。本应用不保存音频。依据：你的操作及浏览器权限。',
+          '本应用不使用 Cookie、广告、分析统计、跨站追踪或用户画像；使用浏览器本地存储、IndexedDB（如适用）与服务工作线程缓存，仅用于提供你请求的聊天、记忆与离线功能，属于严格必要的存储。因为页面不上传用户数据，本地功能不需要额外的隐私授权弹窗；只有会消耗流量的下载会提示大小与流量，浏览器通知权限由浏览器询问。',
         ],
       },
       {
         heading: '3. 存储位置、期限与删除',
         bullets: [
-          '对话、记忆、身份、设置和缓存只存在你的设备浏览器中，直到你在设置中清空记忆、清除缓存、开始新对话，或在浏览器中清除该站点数据。没有云端副本，本应用无法帮你恢复已清除的本地数据。',
+          '对话、记忆、身份、设置和缓存只存在你的设备浏览器中，直到你在设置中清空记忆、清除缓存、删除知识包或可选模型、开始新对话，或在浏览器中清除该站点数据。清除模型缓存会删除主模型、记忆模型及已缓存的可选模型文件，但不会自动删除知识包和图片附件；知识包可在设置中删除，图片附件随新对话清空。没有云端副本，本应用无法帮你恢复已清除的本地数据。',
           '主动消息和通知只在页面打开时存在/触发；关闭页面后不会在后台生成或推送。',
           '托管平台保存的访问日志由平台按其保留政策处理，本应用不额外复制或保存这些日志。',
         ],
@@ -53,7 +55,7 @@ const zh: Record<LegalDocId, LegalDoc> = {
         heading: '4. 接收方、共享与跨境传输',
         paragraphs: [
           '我们不会出售、出租或向广告商共享你的个人信息，也没有第三方分析工具。对话、记忆和身份设定不会发送给维护者、模型作者或任何第三方。',
-          '仅有的外部接收方是：提供静态文件下载的托管服务商（接收常规网络请求信息）以及你选择的浏览器语音服务提供方（如浏览器语音识别需要联网）。如果托管平台在你所在地区以外处理请求（例如欧盟境外的服务器），由其按适用法律及合同（如标准合同条款）提供保障；具体以其隐私政策为准。本应用自身不进行额外的跨境传输。',
+          '仅有的外部接收方是：提供静态文件下载的托管服务商、hf-mirror.com 与 Hugging Face（仅在下载模型或知识包时接收常规网络请求信息），以及你选择的浏览器语音服务提供方（如浏览器语音识别需要联网）。如果托管平台在你所在地区以外处理请求（例如欧盟境外的服务器），由其按适用法律及合同（如标准合同条款）提供保障；具体以其隐私政策为准。本应用自身不进行额外的跨境传输，也不向任何云端推理接口发送对话、图片或知识包内容。',
         ],
       },
       {
@@ -69,7 +71,7 @@ const zh: Record<LegalDocId, LegalDoc> = {
       {
         heading: '6. 自动化决策与模型输出',
         paragraphs: [
-          '本应用不进行用户画像，也不进行会对你的权利产生法律或重大影响的自动化决策。主动对话仅由本地计时器在你开启后触发；本地模型只生成文本回复，可能不准确或不完整，不代表事实判断。',
+          '本应用不进行用户画像，也不进行会对你的权利产生法律或重大影响的自动化决策。主动对话仅由本地计时器在你开启后触发；本地规则与语义决策只用于选择聊天、计算、故事或按需模型，以及是否参考知识包或观察图片，不用于对个人作出法律或重大影响决定。本地求值器、对话模型、小型计算模型和可选的视觉模型都可能不准确或不完整，不代表事实判断。',
         ],
       },
       {
@@ -112,7 +114,7 @@ const zh: Record<LegalDocId, LegalDoc> = {
       {
         heading: '2. 生成内容仅供参考',
         bullets: [
-          '回复由本地模型根据上下文和你的设定生成，可能不准确、不完整、重复、冒犯、过时或不符合你的预期。',
+          '回复由本地模型根据上下文和你的设定生成，可能不准确、不完整、重复、冒犯、过时或不符合你的预期。本地计算结果、知识包参考和图片识别也可能出错；小型计算模型生成并交给本地沙箱运行的代码可能给出错误结果。',
           '请自行核实重要信息；不要把生成内容作为医疗、法律、财务、安全等专业决定的唯一依据。',
           '主动对话、表情和 emoji 由本地模型或界面生成，不代表真实情感或事实判断。',
         ],
@@ -121,7 +123,7 @@ const zh: Record<LegalDocId, LegalDoc> = {
         heading: '3. 你的使用责任',
         bullets: [
           '你对自己输入、使用和传播的内容负责，并应遵守适用法律法规，不得利用本应用制作或传播违法、侵权、骚扰、仇恨、欺诈或危害他人的内容。',
-          '下载的文件会占用设备存储空间；清除缓存后需要重新下载，具体大小以页面提示为准。',
+          '下载的文件会占用设备存储空间；可选的小型计算模型和视觉模型只在点击确认后下载，具体大小以页面提示为准。清除缓存后需要重新下载；知识包和图片附件保存在本机，可分别删除或随新对话清空。',
           '如果你是未成年人，请在监护人同意和指导下使用。',
         ],
       },
@@ -158,6 +160,8 @@ const zh: Record<LegalDocId, LegalDoc> = {
         bullets: [
           'Haidass Chat 2.0 146M 中文/英文对话模型（DALabCommunity/Haidass-Chat-2.0-146M、Haidass-Chat-2.0-146M-zh）：Apache License 2.0。',
           'BAAI bge-small-zh-v1.5、bge-small-en-v1.5 记忆检索模型：MIT License。',
+          'SmolLM2-135M-Instruct（HuggingFaceTB/SmolLM2-135M-Instruct，int8 ONNX，小型计算模型）：Apache License 2.0。',
+          'SmolVLM-256M-Instruct（HuggingFaceTB/SmolVLM-256M-Instruct，可选视觉模型）：Apache License 2.0。',
           '模型文件由对应公开仓库转换为浏览器格式后提供；模型输出不代表开发者或原模型作者的观点。',
         ],
       },
@@ -165,6 +169,7 @@ const zh: Record<LegalDocId, LegalDoc> = {
         heading: '开源组件与字体',
         bullets: [
           'Transformers.js (@huggingface/transformers)：Apache License 2.0。',
+          'wasmoon（Lua 5.4 WebAssembly 运行时）与 Lua 5.4：MIT License。',
           'ONNX Runtime Web：MIT License。',
           'React、React DOM：MIT License。',
           'LangChain、LangChain Classic：MIT License。',
@@ -172,6 +177,7 @@ const zh: Record<LegalDocId, LegalDoc> = {
           'lucide-react：ISC License。',
           'Geist 字体（@fontsource-variable/geist）：SIL Open Font License 1.1。',
           'Vite、oxlint、TypeScript（仅构建开发使用）：MIT / Apache-2.0 等各自许可。',
+          '示例知识包（guide-zh / guide-en）：由本项目编写，MIT License。',
         ],
         paragraphs: ['各组件的完整许可文本随其软件包提供，也可在对应项目的源代码仓库中查看。'],
       },
@@ -198,16 +204,18 @@ const en: Record<LegalDocId, LegalDoc> = {
         bullets: [
           'Conversations and proactive messages: messages you send, locally generated replies and proactive messages are processed only in this browser. Purpose: provide the chat and proactive features you requested. Basis: steps necessary to provide the requested service / local processing (GDPR Art. 6(1)(b)).',
           'Conversation memory and settings: local memory of earlier turns, conversation state (topic, intent, turn count, inner thoughts, pending thoughts), the debug timeline mapping of inner activity, identity settings, preferred name, preferences and toggles are saved in browser local storage. Purpose: remember earlier conversation and keep your preferences. Same basis; this data does not leave the device.',
-          'Downloads and static-host logs: model files are downloaded from a static hosting platform only after you click “Download and start chatting”. Downloading uses network data and may cost money on mobile data; the confirmation page shows the size and data warning, and downloads never start automatically. The host receives ordinary network logs such as IP address, browser identity, request time and path. Purpose: deliver files, prevent abuse and troubleshoot access. Basis: necessary for the requested service and legitimate interests of the maintainers (GDPR Art. 6(1)(f)). The host retains these logs under its own policy.',
+          'Downloads and static-host logs: chat models, memory models, the optional small calculation model and optional vision model are downloaded from a static hosting platform or hf-mirror.com / Hugging Face only after you click to confirm. Downloading uses network data and may cost money on mobile data; the confirmation page shows the size and data warning, and downloads never start automatically. The host receives ordinary network logs such as IP address, browser identity, request time and path. Purpose: deliver files, prevent abuse and troubleshoot access. Basis: necessary for the requested service and legitimate interests of the maintainers (GDPR Art. 6(1)(f)). The host retains these logs under its own policy.',
+          'Local knowledge packs, images and calculation: installed pack text and vectors live in IndexedDB (haidass-knowledge-v1); added images live in IndexedDB (haidass-attachments-v1), while chat history stores only attachment metadata for the latest 100 messages. Calculation results, knowledge references and image observations are used only as hidden context for the current reply and are not written to conversation memory, inner activity or chat history. Story outlines are kept as private inner activity (hidden by default); story replies are saved and added to memory like normal messages. All model inference runs on your device; no cloud inference service is called.',
+          'Local sandbox for model-generated code: when you use the small calculation model, the Lua code it generates runs once in a local WebAssembly Lua sandbox with no file, network or system APIs, capped instructions, output length and runtime. Text you type is never executed as code. The result is used only as hidden calculation context and is not uploaded separately.',
           'Browser notifications: only after you grant notification permission in your browser, local notifications are shown while the page is in the background. Content is generated locally. Basis: your consent (GDPR Art. 6(1)(a)), withdrawable in browser site settings.',
-          'Voice input and spoken replies: use speech features provided by your browser. The app does not store audio. Basis: your action and browser permission; some browsers process speech recognition online through their providers.',
-          'The app uses no cookies, ads, analytics, cross-site tracking or profiling. Browser local storage, IndexedDB (where used) and service-worker caches are used only for the chat, memory and offline features you request and are strictly necessary storage.',
+          'Voice input and spoken replies: voice input forces the browser\'s built-in on-device recognition (local mode); devices without local recognition have voice input disabled and never fall back to cloud recognition. If the browser needs to download an offline speech pack, the app first warns that this uses network data and asks for confirmation before the browser installs it. Spoken replies use system speech synthesis. The app does not store audio. Basis: your action and browser permission.',
+          'The app uses no cookies, ads, analytics, cross-site tracking or profiling. Browser local storage, IndexedDB (where used) and service-worker caches are used only for the chat, memory and offline features you request and are strictly necessary storage. Because the page does not upload user data, local features need no separate privacy consent prompt; only traffic-consuming downloads show size and data warnings, and browser notifications ask for the browser permission.',
         ],
       },
       {
         heading: '3. Where data is stored, retention and deletion',
         bullets: [
-          'Conversations, memory, identity, settings and cache remain in your browser on your device until you clear memory, clear the cache or start a new chat in Settings, or clear this site\'s data in your browser. There is no cloud copy, and the app cannot restore locally deleted data.',
+          'Conversations, memory, identity, settings and cache remain in your browser on your device until you clear memory, clear the cache, delete knowledge packs or optional models, start a new chat, or clear this site\'s data in your browser. Clearing the model cache removes the main model, memory model and cached optional models, but does not automatically remove knowledge packs or image attachments; delete packs in Settings and start a new chat to clear images. There is no cloud copy, and the app cannot restore locally deleted data.',
           'Proactive messages and notifications exist or trigger only while the page is open. Nothing is generated or pushed in the background after the page is closed.',
           'Access logs kept by the hosting platform are retained under that platform\'s policy. The app does not separately copy or store those logs.',
         ],
@@ -216,7 +224,7 @@ const en: Record<LegalDocId, LegalDoc> = {
         heading: '4. Recipients, sharing and international transfers',
         paragraphs: [
           'We do not sell, rent or share your personal information with advertisers, and there are no third-party analytics tools. Conversations, memory and identity settings are not sent to the maintainers, model authors or any third party.',
-          'The only external recipients are the static hosting provider that delivers files (receiving ordinary network request information) and the browser speech provider you choose to use, where speech recognition requires a network connection. If the hosting platform processes requests outside your region (for example, EU requests handled on servers elsewhere), it provides safeguards under applicable law and its contracts, such as standard contractual clauses; see its privacy policy. The app itself makes no additional international transfers.',
+          'The only external recipients are the static hosting provider that delivers files, hf-mirror.com and Hugging Face (which receive ordinary network request information only when you download models or knowledge packs), and the browser speech provider you choose to use, where speech recognition requires a network connection. If the hosting platform processes requests outside your region (for example, EU requests handled on servers elsewhere), it provides safeguards under applicable law and its contracts, such as standard contractual clauses; see its privacy policy. The app itself makes no additional international transfers and sends no conversations, images or knowledge content to any cloud inference API.',
         ],
       },
       {
@@ -232,7 +240,7 @@ const en: Record<LegalDocId, LegalDoc> = {
       {
         heading: '6. Automated decision-making and model output',
         paragraphs: [
-          'The app does not profile users or make automated decisions that produce legal or similarly significant effects. Proactive chat is triggered only by a local timer when you enable it; the local model generates text replies that may be inaccurate or incomplete and are not factual judgments.',
+          'The app does not profile users or make automated decisions that produce legal or similarly significant effects. Proactive chat is triggered only by a local timer when you enable it; local rules and semantic decisions are used only to choose chat, calculation, story or an on-demand model, and whether to use knowledge packs or read an image, not to make legal or similarly significant decisions about you. Local evaluation, the chat model, the small calculation model and the optional vision model may all be inaccurate or incomplete and are not factual judgments.',
         ],
       },
       {
@@ -275,7 +283,7 @@ const en: Record<LegalDocId, LegalDoc> = {
       {
         heading: '2. Generated content is for reference only',
         bullets: [
-          'Replies are generated locally from context and your settings. They may be inaccurate, incomplete, repetitive, offensive, outdated or not what you expected.',
+          'Replies are generated locally from context and your settings. They may be inaccurate, incomplete, repetitive, offensive, outdated or not what you expected. Local calculation results, knowledge-pack references and image observations may be wrong, and code generated by the small calculation model and run in the local sandbox may produce an incorrect result.',
           'Verify important information yourself. Do not rely on generated content as the sole basis for medical, legal, financial or safety decisions.',
           'Proactive messages, stickers and emoji are generated by the local model or interface and do not represent real feelings or factual judgment.',
         ],
@@ -284,7 +292,7 @@ const en: Record<LegalDocId, LegalDoc> = {
         heading: '3. Your responsibilities',
         bullets: [
           'You are responsible for the content you enter, use and share, and must follow applicable laws. Do not use the app to create or spread unlawful, infringing, harassing, hateful, fraudulent or harmful content.',
-          'Downloaded files use device storage. Clearing the cache means downloading them again; sizes are shown on the page.',
+          'Downloaded files use device storage. The optional small calculation model and vision model download only after you confirm, and sizes are shown on the page. Clearing the cache means downloading them again; knowledge packs and image attachments stay on this device until you delete them or start a new chat.',
           'If you are a minor, use the app with the consent and guidance of a parent or guardian.',
         ],
       },
@@ -321,6 +329,8 @@ const en: Record<LegalDocId, LegalDoc> = {
         bullets: [
           'Haidass Chat 2.0 146M Chinese/English chat models (DALabCommunity/Haidass-Chat-2.0-146M and Haidass-Chat-2.0-146M-zh): Apache License 2.0.',
           'BAAI bge-small-zh-v1.5 and bge-small-en-v1.5 memory retrieval models: MIT License.',
+          'SmolLM2-135M-Instruct (HuggingFaceTB/SmolLM2-135M-Instruct, int8 ONNX, small calculation model): Apache License 2.0.',
+          'SmolVLM-256M-Instruct (HuggingFaceTB/SmolVLM-256M-Instruct, optional vision model): Apache License 2.0.',
           'Model files are converted for browser use from their public repositories. Model outputs do not represent the views of the developers or model authors.',
         ],
       },
@@ -328,6 +338,7 @@ const en: Record<LegalDocId, LegalDoc> = {
         heading: 'Open-source components and fonts',
         bullets: [
           'Transformers.js (@huggingface/transformers): Apache License 2.0.',
+          'wasmoon (Lua 5.4 WebAssembly runtime) and Lua 5.4: MIT License.',
           'ONNX Runtime Web: MIT License.',
           'React and React DOM: MIT License.',
           'LangChain and LangChain Classic: MIT License.',
@@ -335,6 +346,7 @@ const en: Record<LegalDocId, LegalDoc> = {
           'lucide-react: ISC License.',
           'Geist font (@fontsource-variable/geist): SIL Open Font License 1.1.',
           'Vite, oxlint and TypeScript (build and development only): their respective MIT / Apache-2.0 terms.',
+          'Example knowledge packs (guide-zh / guide-en): written for this project under the MIT License.',
         ],
         paragraphs: ['Full license texts ship with each package and are available in their source repositories.'],
       },

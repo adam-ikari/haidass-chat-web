@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Database, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Database, Download, RefreshCw, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,6 +14,29 @@ import { Label } from '@/components/ui/label'
 import { APPROX_MODEL_MB, LANG } from '@/lib/config'
 import { loadIdentity, saveIdentity, type IdentitySettings } from '@/lib/identity'
 import { COPY } from '@/lib/i18n'
+import {
+  deleteKnowledgePack,
+  formatPackSize,
+  getKnowledgePackStates,
+  installKnowledgePack,
+  setKnowledgePackEnabled,
+  type KnowledgePackState,
+} from '@/lib/knowledge'
+import {
+  CALC_MODEL,
+  deleteSmallModel,
+  downloadSmallModel,
+  getSmallModelStatus,
+  type SmallModelStatus,
+} from '@/lib/small-model'
+import {
+  VISION_MODEL,
+  deleteVisionModel,
+  downloadVisionModel,
+  getVisionStatus,
+  saveVisionEnabled,
+  type VisionStatus,
+} from '@/lib/vision'
 import type { ProactiveFrequency } from '@/lib/proactive'
 import { useChatStore } from '@/store/useChatStore'
 
@@ -24,6 +47,476 @@ const FREQUENCIES: { value: ProactiveFrequency; label: string }[] = [
   { value: 'medium', label: copy.freqMedium },
   { value: 'low', label: copy.freqLow },
 ]
+
+
+function KnowledgeSection() {
+  const [states, setStates] = useState<KnowledgePackState[]>([])
+  const [loading, setLoading] = useState(true)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [progress, setProgress] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+  const [confirmId, setConfirmId] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      setStates(await getKnowledgePackStates())
+    } catch (err) {
+      console.warn('knowledge list failed', err)
+      setError(copy.knowledgeError)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    getKnowledgePackStates()
+      .then((next) => {
+        if (!alive) return
+        setStates(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((err) => {
+        console.warn('knowledge list failed', err)
+        if (!alive) return
+        setError(copy.knowledgeError)
+        setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const install = async (state: KnowledgePackState) => {
+    setBusyId(state.def.id)
+    setProgress(0)
+    setError(null)
+    try {
+      await installKnowledgePack(state.def, {
+        onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+      })
+      await refresh()
+    } catch (err) {
+      console.warn('knowledge install failed', err)
+      setError(copy.knowledgeError)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const toggle = async (state: KnowledgePackState) => {
+    if (!state.installed) return
+    try {
+      await setKnowledgePackEnabled(state.def.id, !state.installed.enabled)
+      await refresh()
+    } catch (err) {
+      console.warn('knowledge toggle failed', err)
+      setError(copy.knowledgeError)
+    }
+  }
+
+  const remove = async (id: string) => {
+    try {
+      await deleteKnowledgePack(id)
+      setConfirmId(null)
+      await refresh()
+    } catch (err) {
+      console.warn('knowledge delete failed', err)
+      setError(copy.knowledgeError)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2 border-t pt-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">{copy.knowledgeSectionTitle}</h3>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-9 gap-1 px-2"
+          disabled={loading || busyId !== null}
+          onClick={() => void refresh()}
+        >
+          <RefreshCw className="size-3.5" aria-hidden="true" />
+          {copy.knowledgeRefresh}
+        </Button>
+      </div>
+      <p className="text-xs leading-relaxed text-muted-foreground">{copy.knowledgeHint}</p>
+      {error ? (
+        <p className="text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {!loading && states.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{copy.knowledgeEmpty}</p>
+      ) : null}
+      <div className="flex flex-col gap-3">
+        {states.map((state) => {
+          const def = state.def
+          const installed = state.installed
+          const busy = busyId === def.id
+          const size = formatPackSize(def.bytes)
+          return (
+            <div key={def.id} className="flex flex-col gap-1.5 rounded-lg border p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{def.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {copy.knowledgeMeta(def.version, size)} · {def.language.toUpperCase()}
+                  </p>
+                </div>
+                <Badge variant={installed?.enabled ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
+                  {installed
+                    ? installed.enabled
+                      ? copy.knowledgeEnabled
+                      : copy.knowledgeDisabled
+                    : copy.knowledgeNotInstalled}
+                </Badge>
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">{def.description}</p>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {copy.knowledgeSource(def.source, def.license)}
+              </p>
+              {installed ? (
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {copy.knowledgeInstalledAt(installed.version)}
+                </p>
+              ) : null}
+              {state.updateAvailable ? (
+                <p className="text-xs text-foreground">{copy.knowledgeUpdateAvailable(def.version)}</p>
+              ) : null}
+              {busy ? (
+                <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+                  {copy.knowledgeInstalling(progress)}
+                </p>
+              ) : null}
+              {confirmId === def.id ? (
+                <div className="flex flex-col gap-2 rounded-md bg-muted/60 p-2">
+                  <p className="text-xs leading-relaxed">{copy.knowledgeDeleteConfirm(def.name)}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-11 px-3 text-destructive hover:text-destructive sm:h-9"
+                      onClick={() => void remove(def.id)}
+                    >
+                      {copy.knowledgeDeleteYes}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-11 px-3 sm:h-9"
+                      onClick={() => setConfirmId(null)}
+                    >
+                      {copy.knowledgeDeleteNo}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {!installed || state.updateAvailable ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-11 gap-1.5 px-3 sm:h-9"
+                      disabled={busyId !== null}
+                      onClick={() => void install(state)}
+                    >
+                      <Download className="size-3.5" aria-hidden="true" />
+                      {installed
+                        ? copy.knowledgeUpdate(size)
+                        : copy.knowledgeInstall(size)}
+                    </Button>
+                  ) : null}
+                  {installed ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant={installed.enabled ? 'secondary' : 'outline'}
+                        size="sm"
+                        className="h-11 px-3 sm:h-9"
+                        disabled={busyId !== null}
+                        aria-pressed={installed.enabled}
+                        onClick={() => void toggle(state)}
+                      >
+                        {installed.enabled ? copy.knowledgeDisable : copy.knowledgeEnable}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+                        disabled={busyId !== null}
+                        onClick={() => setConfirmId(def.id)}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                        {copy.knowledgeDelete}
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function SmallModelSection() {
+  const [status, setStatus] = useState<SmallModelStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await getSmallModelStatus(CALC_MODEL))
+    } catch {
+      setStatus(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    getSmallModelStatus(CALC_MODEL)
+      .then((next) => {
+        if (alive) setStatus(next)
+      })
+      .catch(() => {
+        if (alive) setStatus(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const download = async () => {
+    setBusy(true)
+    setProgress(0)
+    setError(null)
+    try {
+      await downloadSmallModel(CALC_MODEL, {
+        onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+      })
+      await refresh()
+    } catch (err) {
+      console.warn('small model download failed', err)
+      setError(copy.modelDownloadError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteSmallModel(CALC_MODEL)
+      await refresh()
+    } catch (err) {
+      console.warn('small model delete failed', err)
+      setError(copy.modelDownloadError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const mb = `${(CALC_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+  const cached = !!status?.cached
+  return (
+    <div className="flex flex-col gap-2 border-t pt-4">
+      <h3 className="text-sm font-medium">{copy.smallModelSectionTitle}</h3>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {copy.smallModelDesc(mb)}
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Badge variant={cached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
+          {cached ? copy.smallModelCached : copy.smallModelNotCached}
+        </Badge>
+      </div>
+      {busy ? (
+        <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+          {copy.smallModelDownloading(progress)}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <p className="text-xs leading-relaxed text-muted-foreground">{copy.smallModelHint}</p>
+      <div className="flex flex-wrap gap-2">
+        {!cached ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 gap-1.5 px-3 sm:h-9"
+            disabled={busy}
+            onClick={() => void download()}
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            {copy.smallModelDownload(mb)}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+            disabled={busy}
+            onClick={() => void remove()}
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            {copy.smallModelDelete}
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function VisionSection() {
+  const [status, setStatus] = useState<VisionStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await getVisionStatus())
+    } catch {
+      setStatus(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    getVisionStatus()
+      .then((next) => {
+        if (alive) setStatus(next)
+      })
+      .catch(() => {
+        if (alive) setStatus(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const download = async () => {
+    setBusy(true)
+    setProgress(0)
+    setError(null)
+    try {
+      await downloadVisionModel((got, total) =>
+        setProgress(total ? Math.round((got / total) * 100) : 0),
+      )
+      await refresh()
+    } catch (err) {
+      console.warn('vision model download failed', err)
+      setError(copy.modelDownloadError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteVisionModel()
+      await refresh()
+    } catch (err) {
+      console.warn('vision model delete failed', err)
+      setError(copy.modelDownloadError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggle = async () => {
+    saveVisionEnabled(!(status?.enabled ?? false))
+    await refresh()
+  }
+
+  const mb = `${(VISION_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+  const cached = !!status?.cached
+  const enabled = !!status?.enabled
+  return (
+    <div className="flex flex-col gap-2 border-t pt-4">
+      <h3 className="text-sm font-medium">{copy.visionSectionTitle}</h3>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {copy.visionDesc(mb)}
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Badge variant={cached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
+          {cached ? copy.visionCached : copy.visionNotCached}
+        </Badge>
+      </div>
+      {busy ? (
+        <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+          {copy.visionDownloading(progress)}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <p className="text-xs leading-relaxed text-muted-foreground">{copy.visionHint}</p>
+      <div className="flex flex-wrap gap-2">
+        {!cached ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 gap-1.5 px-3 sm:h-9"
+            disabled={busy}
+            onClick={() => void download()}
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            {copy.visionDownload(mb)}
+          </Button>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant={enabled ? 'secondary' : 'outline'}
+              size="sm"
+              className="h-11 px-3 sm:h-9"
+              disabled={busy}
+              aria-pressed={enabled}
+              onClick={() => void toggle()}
+            >
+              {enabled ? copy.visionDisable : copy.visionEnable}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              {copy.visionDelete}
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
 
 function SettingsForm() {
   const cacheState = useChatStore((s) => s.cacheState)
@@ -200,6 +693,10 @@ function SettingsForm() {
           ) : null}
         </div>
       </div>
+
+      <KnowledgeSection />
+      <SmallModelSection />
+      <VisionSection />
 
       <div className="flex flex-col gap-2 border-t pt-4">
         <h3 className="text-sm font-medium">{copy.debugSectionTitle}</h3>

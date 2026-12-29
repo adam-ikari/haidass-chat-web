@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T14:59:07"
+updated: "2026-12-29T16:00:54"
 ---
 
 <!-- compiled_truth -->
@@ -105,4 +105,10 @@ updated: "2026-12-29T14:59:07"
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T16:00:54
+  kind: decision
+  summary: "文案原则：界面不暴露模型名、沙箱、Lua、WASM、IndexedDB、向量等技术细节与内部运行状态（统一‘正在思考’）；仅消耗流量的下载提示大小与流量；页面不上传用户数据，不做隐私授权弹窗；模型/组件许可声明只放在许可证说明；计算模型生成代码/沙箱细节只写入 README/PRIVACY/LICENSES 等文档。"
+  source: README.md
   affects: [local-chat-product-experience]

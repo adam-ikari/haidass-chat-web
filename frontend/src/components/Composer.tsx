@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { Mic, Send, Square, Volume2, VolumeX } from 'lucide-react'
+import { ImagePlus, Mic, Send, Square, Volume2, VolumeX, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
+import { loadAttachmentBlob, type AttachmentMeta } from '@/lib/attachments'
+import { getVisionStatus } from '@/lib/vision'
 import {
   isSpeechRecognitionSupported,
   isSpeechSynthesisSupported,
+  getLocalSpeechState,
+  installLocalSpeech,
   startRecognition,
   type RecognitionController,
   type RecognitionPhase,
@@ -14,6 +18,57 @@ import {
 import { useChatStore } from '@/store/useChatStore'
 
 const copy = COPY[LANG]
+
+function PendingThumb({
+  attachment,
+  onRemove,
+  disabled,
+}: {
+  attachment: AttachmentMeta
+  onRemove: (id: string) => void
+  disabled: boolean
+}) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    let objectUrl: string | null = null
+    void loadAttachmentBlob(attachment.id).then((blob) => {
+      if (!alive || !blob) return
+      objectUrl = URL.createObjectURL(blob)
+      setUrl(objectUrl)
+    })
+    return () => {
+      alive = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [attachment.id])
+  return (
+    <div className="relative size-16 shrink-0 overflow-hidden rounded-lg border bg-muted">
+      {url ? (
+        <img
+          src={url}
+          alt={copy.imagePreviewAlt}
+          className="size-full object-cover"
+          data-attachment-preview={attachment.id}
+        />
+      ) : (
+        <span className="flex size-full items-center justify-center px-1 text-[10px] text-muted-foreground">
+          {attachment.name.slice(0, 12)}
+        </span>
+      )}
+      <button
+        type="button"
+        className="absolute top-0.5 right-0.5 flex size-6 items-center justify-center rounded-full bg-background/90 text-foreground shadow-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+        disabled={disabled}
+        aria-label={`${copy.removeImage}: ${attachment.name}`}
+        title={copy.removeImage}
+        onClick={() => onRemove(attachment.id)}
+      >
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
 
 export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaElement | null> }) {
   const phase = useChatStore((s) => s.phase)
@@ -25,15 +80,21 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
   const setInput = useChatStore((s) => s.setInput)
   const send = useChatStore((s) => s.send)
   const setAutoSpeak = useChatStore((s) => s.setAutoSpeak)
+  const pendingAttachments = useChatStore((s) => s.pendingAttachments)
+  const attachmentError = useChatStore((s) => s.attachmentError)
+  const attachFiles = useChatStore((s) => s.attachFiles)
+  const removeAttachment = useChatStore((s) => s.removeAttachment)
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 639px)').matches)
   const [micActive, setMicActive] = useState(false)
   const [recPhase, setRecPhase] = useState<RecognitionPhase>('idle')
   const [voiceError, setVoiceError] = useState<string | null>(null)
   const recRef = useRef<RecognitionController | null>(null)
   const baseRef = useRef('')
+  const fileRef = useRef<HTMLInputElement | null>(null)
+  const [visionReady, setVisionReady] = useState<boolean | null>(null)
 
   const ready = phase === 'ready'
-  const canSend = ready && input.trim().length > 0
+  const canSend = ready && (input.trim().length > 0 || pendingAttachments.length > 0)
   const listening = recPhase === 'listening'
   const canRecognize = isSpeechRecognitionSupported()
   const canSpeak = isSpeechSynthesisSupported()
@@ -57,12 +118,27 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
     [],
   )
 
+  useEffect(() => {
+    if (!pendingAttachments.length) return
+    let alive = true
+    getVisionStatus()
+      .then((s) => {
+        if (alive) setVisionReady(s.cached && s.enabled)
+      })
+      .catch(() => {
+        if (alive) setVisionReady(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [pendingAttachments.length])
+
   const submit = () => {
     if (!canSend) return
     void send()
   }
 
-  const toggleMic = () => {
+  const toggleMic = async () => {
     if (!canRecognize) return
     if (micActive) {
       recRef.current?.abort()
@@ -72,6 +148,23 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
       return
     }
     setVoiceError(null)
+    const speechState = await getLocalSpeechState()
+    if (speechState === 'unavailable') {
+      setVoiceError(copy.speechUnavailable)
+      return
+    }
+    if (speechState === 'downloading') {
+      setVoiceError(copy.speechDownloading)
+      return
+    }
+    if (speechState === 'downloadable') {
+      if (!window.confirm(copy.speechDownloadConfirm)) return
+      const installed = await installLocalSpeech()
+      if (!installed) {
+        setVoiceError(copy.speechUnavailable)
+        return
+      }
+    }
     baseRef.current = useChatStore.getState().input.trim()
     const controller = startRecognition({
       onInterim: (transcript) => {
@@ -116,6 +209,28 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 px-3 py-2.5 sm:px-4 sm:py-3">
+        {pendingAttachments.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {pendingAttachments.map((a) => (
+                <PendingThumb
+                  key={a.id}
+                  attachment={a}
+                  onRemove={(id) => void removeAttachment(id)}
+                  disabled={!ready}
+                />
+              ))}
+            </div>
+            <p className="text-[11px] leading-snug text-muted-foreground">
+              {visionReady === false ? copy.imageVisionHint : copy.imageOnlyHint}
+            </p>
+          </div>
+        ) : null}
+        {attachmentError ? (
+          <p className="text-[11px] leading-snug text-destructive" role="alert">
+            {attachmentError}
+          </p>
+        ) : null}
         <form
           className="flex items-end gap-1.5 sm:gap-2"
           onSubmit={(e) => {
@@ -140,6 +255,30 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
             enterKeyHint="send"
             className="field-sizing-content max-h-40 min-h-11 min-w-0 flex-1 resize-none py-2.5 text-base leading-relaxed sm:text-[15px]"
           />
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              if (files.length) void attachFiles(files)
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-lg"
+            className="h-11 w-11 shrink-0 sm:h-10 sm:w-10"
+            disabled={!ready}
+            onClick={() => fileRef.current?.click()}
+            aria-label={copy.attachImage}
+            title={copy.attachImage}
+          >
+            <ImagePlus className="size-4" aria-hidden="true" />
+          </Button>
           <Button
             type="button"
             variant={micActive ? 'destructive' : 'outline'}

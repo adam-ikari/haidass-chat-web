@@ -1,14 +1,54 @@
-import { Fragment, useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { AlertCircle, Brain, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { LANG } from '@/lib/config'
 import { isEmojiOnly } from '@/lib/expression'
 import { COPY } from '@/lib/i18n'
-import type { ChatMessage } from '@/lib/inference'
+import type { ChatMessage, ChatMessageAttachment } from '@/lib/inference'
+import { loadAttachmentBlob } from '@/lib/attachments'
 import { useChatStore } from '@/store/useChatStore'
 
 const copy = COPY[LANG]
+
+function StoredAttachmentImage({ attachment }: { attachment: ChatMessageAttachment }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [missing, setMissing] = useState(false)
+  useEffect(() => {
+    let alive = true
+    let objectUrl: string | null = null
+    void loadAttachmentBlob(attachment.id).then((blob) => {
+      if (!alive) return
+      if (!blob) {
+        setMissing(true)
+        return
+      }
+      objectUrl = URL.createObjectURL(blob)
+      setUrl(objectUrl)
+    })
+    return () => {
+      alive = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [attachment.id])
+  if (missing) {
+    return (
+      <span className="inline-flex rounded-lg border bg-background/60 px-2 py-1 text-xs text-muted-foreground">
+        {attachment.name}
+      </span>
+    )
+  }
+  if (!url) return null
+  return (
+    <img
+      src={url}
+      alt={attachment.name || copy.imagePreviewAlt}
+      loading="lazy"
+      data-message-attachment={attachment.id}
+      className="max-h-48 max-w-full rounded-xl border object-contain"
+    />
+  )
+}
 
 function MessageBubble({
   message,
@@ -18,6 +58,9 @@ function MessageBubble({
   pending?: boolean
 }) {
   const isUser = message.role === 'user'
+  const attachments = message.attachments ?? []
+  const showText =
+    message.content.length > 0 && !(attachments.length > 0 && message.content === copy.imageMessageFallback)
   const sticker = !isUser && !pending && isEmojiOnly(message.content)
   return (
     <div className={cn('flex flex-col gap-1', isUser ? 'items-end' : 'items-start')}>
@@ -32,12 +75,19 @@ function MessageBubble({
           pending && 'text-muted-foreground',
         )}
       >
+        {attachments.length > 0 ? (
+          <div className="mb-2 flex max-w-full flex-wrap gap-2">
+            {attachments.map((a) => (
+              <StoredAttachmentImage key={a.id} attachment={a} />
+            ))}
+          </div>
+        ) : null}
         {pending && !message.content ? (
           <span className="inline-flex items-center gap-2">
             <Sparkles className="size-4 motion-safe:animate-pulse" aria-hidden="true" />
             {copy.thinking}
           </span>
-        ) : (
+        ) : showText ? (
           <>
             {message.content}
             {pending ? (
@@ -47,7 +97,7 @@ function MessageBubble({
               />
             ) : null}
           </>
-        )}
+        ) : null}
       </div>
     </div>
   )

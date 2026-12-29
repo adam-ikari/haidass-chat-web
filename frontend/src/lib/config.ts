@@ -105,6 +105,7 @@ export interface StoredMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  attachments?: { id: string; name: string; type: string; size: number; createdAt?: number }[]
 }
 
 function messagesStorageKey(): string {
@@ -126,6 +127,22 @@ export function loadSavedMessages(): StoredMessage[] {
           ((m as StoredMessage).role === 'user' || (m as StoredMessage).role === 'assistant') &&
           typeof (m as StoredMessage).content === 'string',
       )
+      .map((m) => {
+        const raw = m as unknown as { attachments?: unknown }
+        if (!Array.isArray(raw.attachments)) return { ...m, attachments: undefined }
+        const attachments = raw.attachments
+          .filter(
+            (a): a is { id: string; name: string; type: string; size: number; createdAt?: number } =>
+              !!a &&
+              typeof a === 'object' &&
+              typeof (a as { id?: unknown }).id === 'string' &&
+              typeof (a as { name?: unknown }).name === 'string' &&
+              typeof (a as { type?: unknown }).type === 'string' &&
+              typeof (a as { size?: unknown }).size === 'number',
+          )
+          .slice(0, 4)
+        return { ...m, attachments: attachments.length ? attachments : undefined }
+      })
       .slice(-100)
   } catch {
     return []

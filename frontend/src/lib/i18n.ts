@@ -100,6 +100,9 @@ export interface Copy {
   starting: string
   micUnsupported: string
   speechError: string
+  speechDownloadConfirm: string
+  speechDownloading: string
+  speechUnavailable: string
   speechTimeout: string
   autoSpeak: string
   autoSpeakHint: string
@@ -129,6 +132,67 @@ export interface Copy {
   legalTerms: string
   legalLicense: string
   close: string
+  statusRouting: string
+  statusCalcModelRunning: string
+  statusVisionObserving: string
+  imageMessageFallback: string
+  attachImage: string
+  removeImage: string
+  imageTypeError: string
+  imageSizeError: string
+  imageSaveError: string
+  imageLimitError: (max: number) => string
+  imagePreviewAlt: string
+  imageVisionHint: string
+  imageOnlyHint: string
+  calcPromptTitle: string
+  calcPromptDesc: (mb: string) => string
+  calcPromptDownload: string
+  calcPromptCancel: string
+  calcPromptBusy: (pct: number) => string
+  calcPromptError: string
+  modelDownloadError: string
+  smallModelSectionTitle: string
+  smallModelDesc: (mb: string) => string
+  smallModelCached: string
+  smallModelNotCached: string
+  smallModelDownload: (mb: string) => string
+  smallModelDelete: string
+  smallModelDownloading: (pct: number) => string
+  smallModelHint: string
+  knowledgeSectionTitle: string
+  knowledgeHint: string
+  knowledgeMeta: (version: string, size: string) => string
+  knowledgeSource: (source: string, license: string) => string
+  knowledgeInstall: (size: string) => string
+  knowledgeUpdate: (size: string) => string
+  knowledgeDelete: string
+  knowledgeDeleteConfirm: (name: string) => string
+  knowledgeDeleteYes: string
+  knowledgeDeleteNo: string
+  knowledgeEnable: string
+  knowledgeDisable: string
+  knowledgeEnabled: string
+  knowledgeDisabled: string
+  knowledgeNotInstalled: string
+  knowledgeInstalling: (pct: number) => string
+  knowledgeUpdateAvailable: (version: string) => string
+  knowledgeInstalledAt: (version: string) => string
+  knowledgeError: string
+  knowledgeEmpty: string
+  knowledgeRefresh: string
+  visionSectionTitle: string
+  visionDesc: (mb: string) => string
+  visionCached: string
+  visionNotCached: string
+  visionDownload: (mb: string) => string
+  visionDelete: string
+  visionDownloading: (pct: number) => string
+  visionEnable: string
+  visionDisable: string
+  visionEnabled: string
+  visionDisabled: string
+  visionHint: string
 }
 
 const zh: Copy = {
@@ -235,8 +299,11 @@ const zh: Copy = {
   starting: '正在启动语音识别…',
   micUnsupported: '当前浏览器不支持语音识别',
   speechError: '语音识别不可用或未授权麦克风',
+  speechDownloadConfirm: '首次使用语音输入需要下载本机语音识别包，会消耗网络流量。现在下载吗？',
+  speechDownloading: '语音识别包正在下载，请稍后再试。',
+  speechUnavailable: '这台设备暂不支持离线语音识别。',
   speechTimeout: '语音识别未启动，请检查麦克风权限或网络后重试',
-  autoSpeak: '流式朗读回复',
+  autoSpeak: '朗读回复',
   autoSpeakHint: '生成回复时逐句朗读；开始说话或发送消息会打断当前朗读与生成',
   errorLoadTitle: '加载失败',
   errorLoadBody: '加载时出了点问题，请检查网络后重试。',
@@ -264,6 +331,67 @@ const zh: Copy = {
   legalTerms: '使用声明',
   legalLicense: '许可证说明',
   close: '关闭',
+  statusRouting: '正在思考…',
+  statusCalcModelRunning: '正在思考…',
+  statusVisionObserving: '正在思考…',
+  imageMessageFallback: '（发了一张图片）',
+  attachImage: '添加图片',
+  removeImage: '移除图片',
+  imageTypeError: '只能添加图片文件。',
+  imageSizeError: '图片太大，单张不能超过 12 MB。',
+  imageSaveError: '图片保存失败，请重试。',
+  imageLimitError: (max) => `最多添加 ${max} 张图片。`,
+  imagePreviewAlt: '待发送的图片',
+  imageVisionHint: '需要先在设置里下载并开启视觉模型（约 194 MB），才能看懂图片。',
+  imageOnlyHint: '可以只发图片。',
+  calcPromptTitle: '要用一下小型计算模型吗？',
+  calcPromptDesc: (mb) => `这个请求会用小型计算模型算一次。先下载约 ${mb}（会消耗网络流量），再开始回答。`,
+  calcPromptDownload: '下载并计算',
+  calcPromptCancel: '取消',
+  calcPromptBusy: (pct) => `正在下载小型计算模型… ${pct}%`,
+  calcPromptError: '下载失败，请检查网络后重试。',
+  modelDownloadError: '下载失败，请检查网络后重试。',
+  smallModelSectionTitle: '小型计算模型',
+  smallModelDesc: (mb) => `用于少量计算请求，按需下载（约 ${mb}）。`,
+  smallModelCached: '已缓存',
+  smallModelNotCached: '未缓存',
+  smallModelDownload: (mb) => `下载（约 ${mb}）`,
+  smallModelDelete: '删除缓存',
+  smallModelDownloading: (pct) => `下载中… ${pct}%`,
+  smallModelHint: '普通聊天不会用到它；第一次使用会先请你确认下载，之后可随时在设置里删除缓存。',
+  knowledgeSectionTitle: '本地知识库',
+  knowledgeHint: '知识包下载后保存在本机，相关提问时会参考它回答。',
+  knowledgeMeta: (version, size) => `版本 ${version} · ${size}`,
+  knowledgeSource: (source, license) => `来源：${source} · 许可：${license}`,
+  knowledgeInstall: (size) => `下载并安装（${size}）`,
+  knowledgeUpdate: (size) => `更新（${size}）`,
+  knowledgeDelete: '删除',
+  knowledgeDeleteConfirm: (name) => `确认删除知识包“${name}”？这会移除本地正文和向量。`,
+  knowledgeDeleteYes: '确认删除',
+  knowledgeDeleteNo: '保留',
+  knowledgeEnable: '启用',
+  knowledgeDisable: '停用',
+  knowledgeEnabled: '已启用',
+  knowledgeDisabled: '已停用',
+  knowledgeNotInstalled: '未安装',
+  knowledgeInstalling: (pct) => `正在下载… ${pct}%`,
+  knowledgeUpdateAvailable: (version) => `有新版本 ${version}`,
+  knowledgeInstalledAt: (version) => `已安装版本 ${version}`,
+  knowledgeError: '知识包操作失败，请重试。',
+  knowledgeEmpty: '没有可用知识包。',
+  knowledgeRefresh: '刷新列表',
+  visionSectionTitle: '图片识别（可选）',
+  visionDesc: (mb) => `可选：让模型看懂你发的图片，按需下载（约 ${mb}）。`,
+  visionCached: '已缓存',
+  visionNotCached: '未缓存',
+  visionDownload: (mb) => `下载视觉模型（约 ${mb}）`,
+  visionDelete: '删除缓存',
+  visionDownloading: (pct) => `下载中… ${pct}%`,
+  visionEnable: '启用图片识别',
+  visionDisable: '停用图片识别',
+  visionEnabled: '图片识别已启用',
+  visionDisabled: '图片识别已停用',
+  visionHint: '第一次下载需要你点一下确认；之后可在设置里随时开启、关闭或删除缓存。',
 }
 
 const en: Copy = {
@@ -371,8 +499,11 @@ const en: Copy = {
   starting: 'Starting voice recognition…',
   micUnsupported: 'Voice recognition is not supported in this browser',
   speechError: 'Voice recognition unavailable or microphone permission denied',
+  speechDownloadConfirm: 'Voice input needs a one-time download of the on-device speech pack, which uses network data. Download now?',
+  speechDownloading: 'The speech pack is downloading. Try again shortly.',
+  speechUnavailable: 'Offline voice recognition is not available on this device.',
   speechTimeout: 'Voice recognition did not start. Check microphone permission or network and try again',
-  autoSpeak: 'Stream spoken replies',
+  autoSpeak: 'Read replies aloud',
   autoSpeakHint: 'Speaks replies sentence by sentence while they generate; speaking or sending interrupts reading and generation',
   errorLoadTitle: 'Failed to load',
   errorLoadBody: 'Something went wrong while loading. Check your connection and try again.',
@@ -400,6 +531,67 @@ const en: Copy = {
   legalTerms: 'Terms of Use',
   legalLicense: 'License Notice',
   close: 'Close',
+  statusRouting: 'Thinking…',
+  statusCalcModelRunning: 'Thinking…',
+  statusVisionObserving: 'Thinking…',
+  imageMessageFallback: '(sent an image)',
+  attachImage: 'Add image',
+  removeImage: 'Remove image',
+  imageTypeError: 'Only image files can be added.',
+  imageSizeError: 'Image is too large; max 12 MB per image.',
+  imageSaveError: 'Could not save the image. Try again.',
+  imageLimitError: (max) => `You can add up to ${max} images.`,
+  imagePreviewAlt: 'Image to send',
+  imageVisionHint: 'Download and turn on the vision model (~194 MB) in Settings to read images.',
+  imageOnlyHint: 'You can send an image without text.',
+  calcPromptTitle: 'Use the small calculation model?',
+  calcPromptDesc: (mb) => `This request uses the small calculation model once. Download ~${mb} first (uses network data), then the reply starts.`,
+  calcPromptDownload: 'Download and calculate',
+  calcPromptCancel: 'Cancel',
+  calcPromptBusy: (pct) => `Downloading small calculation model… ${pct}%`,
+  calcPromptError: 'Download failed. Check your connection and try again.',
+  modelDownloadError: 'Download failed. Check your connection and try again.',
+  smallModelSectionTitle: 'Small calculation model',
+  smallModelDesc: (mb) => `For occasional calculation requests; downloads on demand (~${mb}).`,
+  smallModelCached: 'Cached',
+  smallModelNotCached: 'Not cached',
+  smallModelDownload: (mb) => `Download (~${mb})`,
+  smallModelDelete: 'Delete cache',
+  smallModelDownloading: (pct) => `Downloading… ${pct}%`,
+  smallModelHint: 'Normal chat does not use it. The first use asks you to confirm the download; you can delete the cache in Settings at any time.',
+  knowledgeSectionTitle: 'Local knowledge packs',
+  knowledgeHint: 'Downloaded packs stay on this device and are used as references for relevant questions.',
+  knowledgeMeta: (version, size) => `Version ${version} · ${size}`,
+  knowledgeSource: (source, license) => `Source: ${source} · License: ${license}`,
+  knowledgeInstall: (size) => `Download and install (${size})`,
+  knowledgeUpdate: (size) => `Update (${size})`,
+  knowledgeDelete: 'Delete',
+  knowledgeDeleteConfirm: (name) => `Delete knowledge pack “${name}”? Local text and vectors will be removed.`,
+  knowledgeDeleteYes: 'Delete',
+  knowledgeDeleteNo: 'Keep',
+  knowledgeEnable: 'Enable',
+  knowledgeDisable: 'Disable',
+  knowledgeEnabled: 'Enabled',
+  knowledgeDisabled: 'Disabled',
+  knowledgeNotInstalled: 'Not installed',
+  knowledgeInstalling: (pct) => `Downloading… ${pct}%`,
+  knowledgeUpdateAvailable: (version) => `New version ${version}`,
+  knowledgeInstalledAt: (version) => `Installed version ${version}`,
+  knowledgeError: 'Knowledge pack action failed. Try again.',
+  knowledgeEmpty: 'No knowledge packs available.',
+  knowledgeRefresh: 'Refresh list',
+  visionSectionTitle: 'Image reading (optional)',
+  visionDesc: (mb) => `Optional: lets the model read images you send; downloads on demand (~${mb}).`,
+  visionCached: 'Cached',
+  visionNotCached: 'Not cached',
+  visionDownload: (mb) => `Download vision model (~${mb})`,
+  visionDelete: 'Delete cache',
+  visionDownloading: (pct) => `Downloading… ${pct}%`,
+  visionEnable: 'Turn on image reading',
+  visionDisable: 'Turn off image reading',
+  visionEnabled: 'Image reading is on',
+  visionDisabled: 'Image reading is off',
+  visionHint: 'The first download needs your click. After that you can turn it on or off, or delete the cache, in Settings.',
 }
 
 export const COPY: Record<Lang, Copy> = { zh, en }

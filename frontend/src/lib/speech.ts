@@ -1,8 +1,9 @@
 import { LANG, MODEL_KEY } from './config'
 
-// Browser-native Web Speech APIs: no extra speech model download.
-// Recognition is continuous/streaming; synthesis is fed sentence chunks while
-// the reply is still being generated.
+// Browser-native Web Speech APIs in on-device mode: recognition forces the
+// browser's built-in offline language pack (`processLocally`), and only starts
+// when that local mode is supported. No audio is sent to a remote recognizer.
+// Synthesis is fed sentence chunks while the reply is still being generated.
 
 interface RecognitionAlternativeLike {
   transcript: string
@@ -24,6 +25,7 @@ interface RecognitionLike {
   interimResults: boolean
   lang: string
   maxAlternatives: number
+  processLocally?: boolean
   onstart: (() => void) | null
   onresult: ((event: RecognitionEventLike) => void) | null
   onerror: ((event: RecognitionErrorLike) => void) | null
@@ -32,7 +34,15 @@ interface RecognitionLike {
   stop(): void
   abort(): void
 }
-type RecognitionCtor = new () => RecognitionLike
+type LocalSpeechState = 'available' | 'downloadable' | 'downloading' | 'unavailable'
+interface LocalSpeechOptions {
+  langs: string[]
+  processLocally: boolean
+}
+type RecognitionCtor = (new () => RecognitionLike) & {
+  available?: (options: LocalSpeechOptions) => Promise<LocalSpeechState>
+  install?: (options: LocalSpeechOptions) => Promise<boolean>
+}
 
 function getRecognitionCtor(): RecognitionCtor | null {
   if (typeof window === 'undefined') return null
@@ -48,7 +58,29 @@ export function speechLocale(): string {
 }
 
 export function isSpeechRecognitionSupported(): boolean {
-  return getRecognitionCtor() !== null
+  const ctor = getRecognitionCtor()
+  return ctor !== null && typeof ctor.available === 'function' && typeof ctor.install === 'function'
+}
+
+export async function getLocalSpeechState(lang = speechLocale()): Promise<LocalSpeechState> {
+  const ctor = getRecognitionCtor()
+  if (!ctor?.available) return 'unavailable'
+  try {
+    return await ctor.available({ langs: [lang], processLocally: true })
+  } catch {
+    return 'unavailable'
+  }
+}
+
+/** Ask the browser to download its built-in offline speech pack (user gesture required). */
+export async function installLocalSpeech(lang = speechLocale()): Promise<boolean> {
+  const ctor = getRecognitionCtor()
+  if (!ctor?.install) return false
+  try {
+    return await ctor.install({ langs: [lang], processLocally: true })
+  } catch {
+    return false
+  }
 }
 
 export function isSpeechSynthesisSupported(): boolean {
@@ -104,11 +136,13 @@ const SILENCE_COMMIT_MS = 900
 export function startRecognition(options: RecognitionOptions): RecognitionController | null {
   const Ctor = getRecognitionCtor()
   if (!Ctor) return null
+  if (!isSpeechRecognitionSupported()) return null
   const rec = new Ctor()
   rec.continuous = true
   rec.interimResults = true
   rec.lang = options.lang ?? speechLocale()
   rec.maxAlternatives = 1
+  rec.processLocally = true
 
   let active = true
   let phase: RecognitionPhase = 'idle'
