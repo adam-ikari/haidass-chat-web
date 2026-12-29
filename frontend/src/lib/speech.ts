@@ -80,11 +80,14 @@ export function saveAutoSpeak(enabled: boolean): void {
   }
 }
 
+export type RecognitionPhase = 'idle' | 'starting' | 'listening'
+
 export interface RecognitionOptions {
   lang?: string
   onInterim: (text: string) => void
   onFinal: (text: string) => void
-  onState?: (listening: boolean) => void
+  /** Only reports 'listening' after the browser actually fires onstart. */
+  onState?: (phase: RecognitionPhase) => void
   onError?: (error: string) => void
 }
 
@@ -93,7 +96,10 @@ export interface RecognitionController {
   abort(): void
 }
 
-/** Start continuous streaming recognition. Auto-restarts after browser idle end. */
+const START_TIMEOUT_MS = 8000
+const RESTART_DELAY_MS = 200
+
+/** Start continuous streaming recognition with honest start/listening state. */
 export function startRecognition(options: RecognitionOptions): RecognitionController | null {
   const Ctor = getRecognitionCtor()
   if (!Ctor) return null
@@ -104,24 +110,77 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   rec.maxAlternatives = 1
 
   let active = true
+  let phase: RecognitionPhase = 'idle'
   let restartTimer: number | null = null
-  const setListening = (listening: boolean) => options.onState?.(listening)
+  let startTimer: number | null = null
+  let noSpeechCount = 0
 
-  const start = () => {
-    if (!active) return
-    try {
-      rec.start()
-      setListening(true)
-    } catch (err) {
-      if (!active) return
-      active = false
-      setListening(false)
-      options.onError?.(err instanceof Error ? err.message : 'start-failed')
+  const setPhase = (next: RecognitionPhase) => {
+    if (phase === next) return
+    phase = next
+    options.onState?.(next)
+  }
+
+  const clearTimers = () => {
+    if (restartTimer !== null) {
+      window.clearTimeout(restartTimer)
+      restartTimer = null
+    }
+    if (startTimer !== null) {
+      window.clearTimeout(startTimer)
+      startTimer = null
     }
   }
 
-  rec.onstart = () => setListening(true)
+  const fail = (code: string) => {
+    if (!active) return
+    active = false
+    clearTimers()
+    setPhase('idle')
+    options.onError?.(code)
+  }
+
+  const start = () => {
+    if (!active) return
+    clearTimers()
+    setPhase('starting')
+    try {
+      rec.start()
+    } catch (err) {
+      fail(err instanceof Error ? err.message : 'start-failed')
+      return
+    }
+    // Some browsers (or blocked speech services) never fire onstart/onerror/onend.
+    startTimer = window.setTimeout(() => {
+      startTimer = null
+      if (!active || phase === 'listening') return
+      try {
+        rec.abort()
+      } catch {
+        // ignore
+      }
+      fail('start-timeout')
+    }, START_TIMEOUT_MS)
+  }
+
+  rec.onstart = () => {
+    if (!active) return
+    if (startTimer !== null) {
+      window.clearTimeout(startTimer)
+      startTimer = null
+    }
+    setPhase('listening')
+  }
   rec.onresult = (event) => {
+    if (!active) return
+    noSpeechCount = 0
+    if (phase !== 'listening') {
+      if (startTimer !== null) {
+        window.clearTimeout(startTimer)
+        startTimer = null
+      }
+      setPhase('listening')
+    }
     let interim = ''
     let finalText = ''
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -138,48 +197,59 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   }
   rec.onerror = (event) => {
     const code = event?.error || 'unknown'
-    if (!active && code === 'aborted') return
+    if (!active) return
     if (
       code === 'not-allowed' ||
       code === 'service-not-allowed' ||
       code === 'audio-capture' ||
-      code === 'language-not-supported'
+      code === 'language-not-supported' ||
+      code === 'network'
     ) {
-      active = false
-      setListening(false)
+      fail(code)
+      return
     }
-    options.onError?.(code)
+    if (code === 'no-speech') {
+      noSpeechCount++
+      // Stop quietly after repeated silence instead of looping on "listening" forever.
+      if (noSpeechCount >= 3) fail('no-speech')
+      return
+    }
+    if (code !== 'aborted') fail(code)
   }
   rec.onend = () => {
     if (!active) {
-      setListening(false)
+      setPhase('idle')
       return
     }
+    if (startTimer !== null) {
+      window.clearTimeout(startTimer)
+      startTimer = null
+    }
     // Continuous full-duplex listening: restart after the browser's idle end.
+    setPhase('starting')
     if (restartTimer === null) {
       restartTimer = window.setTimeout(() => {
         restartTimer = null
         start()
-      }, 150)
+      }, RESTART_DELAY_MS)
     }
   }
 
-  start()
+  setPhase('starting')
+  // Defer first start so callers can attach the controller before any sync failure callback.
+  window.setTimeout(start, 0)
 
   const stopInternal = (abort: boolean) => {
     if (!active) return
     active = false
-    if (restartTimer !== null) {
-      window.clearTimeout(restartTimer)
-      restartTimer = null
-    }
+    clearTimers()
     try {
       if (abort) rec.abort()
       else rec.stop()
     } catch {
       // ignore
     }
-    setListening(false)
+    setPhase('idle')
   }
 
   return {

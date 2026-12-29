@@ -2,7 +2,7 @@
 slug: stack
 title: Tech stack
 role: tech-stack choices
-updated: "2026-12-29T11:58:45"
+updated: "2026-12-29T12:15:29"
 ---
 
 # Tech stack
@@ -24,7 +24,8 @@ updated: "2026-12-29T11:58:45"
 | 持久化 | 无 / localStorage / IndexedDB | localStorage（确认/设置/消息/向量记忆/自动朗读） | 小体量、同步读写；消息保留最近 100 条、记忆 240 条 |
 | 上下文与记忆 | 固定 64 截断 / 文本摘要 / 向量检索 | LangChain.js `MemoryVectorStore` + 自模型 512 维 token embedding | 用户要求 LangChain、向量化记忆、不要文本记忆；零额外模型下载，zh/en 通用 |
 | 嵌入 schema | 手写断言 / zod | zod 校验 `hd-memory-<key>`（version/dim/items/vec base64） | 损坏数据安全丢弃；@langchain/core 生态已用 zod |
-| 语音 | Whisper/SpeechT5 模型 / Web Speech API | 浏览器原生 SpeechRecognition + SpeechSynthesis | 无额外模型/依赖，连续流式 ASR 与按句流式 TTS；不支持时优雅降级 |
+| 语音 | Whisper/SpeechT5 模型 / Web Speech API | 浏览器原生 SpeechRecognition + SpeechSynthesis | 无额外模型/依赖，连续流式 ASR 与按句流式 TTS；不支持时优雅降级；仅 `onstart` 后报告 listening，带启动超时/静音退出 |
+| PWA/离线 | 不安装 / 手写 SW / Workbox | 原生 manifest + 自写 Vite 插件生成 sw.js（无新增依赖） | 相对路径兼容 Pages 子路径；预缓存 hashed app shell 与 wasm，离线可启动；`/model*` 仍由应用 Cache Storage 管理，避免重复缓存 151 MB 权重；installability 无错误 |
 | 下载源 | huggingface.co / hf-mirror.com | 本地默认 hf-mirror（`HF_ENDPOINT` 覆盖），CI 用 huggingface.co | 本机镜像快；CI 直连稳定 |
 
 ## Open items

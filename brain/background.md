@@ -2,7 +2,7 @@
 slug: background
 title: Project background
 role: project background
-updated: "2026-12-29T11:58:45"
+updated: "2026-12-29T12:15:29"
 ---
 
 # Project background
@@ -19,6 +19,7 @@ updated: "2026-12-29T11:58:45"
 - 双工式对话：生成期间可继续输入/说话，直接打断当前回复/TTS 并切换，不设停止按钮；已完成消息持久化到 localStorage。
 - 上下文优化与向量记忆：按 `maxNew` 预留生成窗口；超窗旧轮次嵌入 512 维向量进入 LangChain.js 向量库，按相关度检索注入，不做文本摘要；无额外嵌入模型下载。
 - 流式语音全双工：连续流式 ASR（interim 实时输入、final 自动发送）+ 生成中按句流式 TTS + 用户开口/发送即时打断（barge-in）；浏览器不支持时优雅降级。
+- 支持 PWA：可安装为独立窗口应用，Service Worker 预缓存应用壳实现离线启动；模型由应用缓存管理，缓存过模型后断网仍可对话。
 - 遵循 Nielsen 可用性原则：系统状态可见、用户控制、错误恢复、二次确认、一致性与移动端可达（390px 无横向溢出、触控目标 ≥44px）。
 - 与官方实现数值一致（int8 量化后 top-5 logits 一致，cosine ≈1）；WASM 单线程即可运行，无需 COOP/COEP。
 
@@ -32,4 +33,4 @@ updated: "2026-12-29T11:58:45"
 
 ## Target user
 
-想零配置在浏览器体验本地对话模型的人，以及需要参考实现来在浏览器运行自定义 Transformer 变体的开发者。相关决策见 [[wasm-browser-engine]]、[[frontend-webgpu-duplex]]、[[langchain-vector-memory]]、[[streaming-voice-duplex]] 与 [[github-pages-deploy]]。
+想零配置在浏览器体验本地对话模型的人，以及需要参考实现来在浏览器运行自定义 Transformer 变体的开发者。相关决策见 [[wasm-browser-engine]]、[[frontend-webgpu-duplex]]、[[langchain-vector-memory]]、[[streaming-voice-duplex]]、[[pwa-offline-shell]] 与 [[github-pages-deploy]]。

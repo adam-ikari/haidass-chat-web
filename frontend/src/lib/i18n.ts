@@ -65,8 +65,10 @@ export interface Copy {
   micStart: string
   micStop: string
   listening: string
+  starting: string
   micUnsupported: string
   speechError: string
+  speechTimeout: string
   autoSpeak: string
   autoSpeakHint: string
   cacheNoteCache: string
@@ -161,8 +163,10 @@ const zh: Copy = {
   micStart: '开始语音输入',
   micStop: '停止语音输入',
   listening: '正在聆听…',
+  starting: '正在启动语音识别…',
   micUnsupported: '当前浏览器不支持语音识别',
   speechError: '语音识别不可用或未授权麦克风',
+  speechTimeout: '语音识别未启动，请检查麦克风权限或网络后重试',
   autoSpeak: '流式朗读回复',
   autoSpeakHint: '生成回复时边生成边流式朗读；开始说话或发送消息会随时打断',
   cacheNoteCache: '已从浏览器缓存加载',
@@ -260,8 +264,10 @@ const en: Copy = {
   micStart: 'Start voice input',
   micStop: 'Stop voice input',
   listening: 'Listening…',
+  starting: 'Starting voice recognition…',
   micUnsupported: 'Voice recognition is not supported in this browser',
   speechError: 'Voice recognition unavailable or microphone permission denied',
+  speechTimeout: 'Voice recognition did not start. Check microphone permission or network and try again',
   autoSpeak: 'Stream spoken replies',
   autoSpeakHint: 'Speaks sentences while a reply is generated; speaking or sending interrupts it',
   cacheNoteCache: 'loaded from browser cache',

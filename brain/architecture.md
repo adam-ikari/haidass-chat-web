@@ -2,7 +2,7 @@
 slug: architecture
 title: System architecture
 role: system architecture
-updated: "2026-12-29T11:58:45"
+updated: "2026-12-29T12:15:29"
 ---
 
 # System architecture
@@ -42,6 +42,7 @@ graph TD
 - `frontend/src/lib/inference.ts`：采样（`sampleNext`、停止 token）。
 - `frontend/src/store/useChatStore.ts`：全局状态与动作（确认门、加载/错误、设置、发送/双工打断、向量记忆计数/清空、流式朗读开关、新对话、清缓存、消息持久化）。
 - `frontend/src/components/`：Header、ModelGate、LoadingPanel、ErrorPanel、ChatArea、Composer（麦克风/自动朗读）、SettingsDialog（参数/记忆/缓存）、ConfirmDialogs（新对话/清记忆/清缓存）。
+- `frontend/public/manifest.webmanifest` + `public/icons/`、`src/service-worker.template.js` + `vite.config.ts` 的 `pwaServiceWorker()` 插件：生成 `sw.js`，预缓存 app shell 并支持离线启动；`/model*` 交由应用 Cache Storage 管理；见 [[pwa-offline-shell]]。
 - `engine/src/lib.rs`：权重解析与前向；`scripts/convert.py`：下载 safetensors、校验布局、int8 行量化生成双模型。
 - 依赖：React 19、Vite 8、Tailwind v4、shadcn/ui（Radix）、Zustand、lucide-react、`@langchain/core` + `@langchain/classic`（向量库）、`zod`。
 - `brain/`：决策记忆（`brain` CLI 维护）。
@@ -54,3 +55,4 @@ graph TD
 - 向量记忆不做文本摘要：只把旧轮次切块嵌入为 512 维向量，检索向量相似度后注入原始片段；按模型隔离存 `hd-memory-<key>`（上限 240 条）。
 - 语音依赖浏览器 Web Speech API（ASR 可用性因浏览器/网络而异），不支持时禁用/隐藏相关控件且不报错；朗读在生成过程中流式入队，语音/文字输入可打断。
 - `web/` 是构建产物（Vite `emptyOutDir` 清空），模型由 `convert.py` 在构建后写入。
+- PWA 全部使用相对路径以兼容 GitHub Pages 子路径；Service Worker 仅在 production 注册，缓存命名 `haidass-shell-<hash>`，不拦截 `/model*`，不删除应用模型缓存 `haidass-model-v1`。

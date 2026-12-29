@@ -2,7 +2,7 @@
 slug: mindmap
 title: Feature mindmap
 role: feature mindmap
-updated: "2026-12-29T11:58:45"
+updated: "2026-12-29T12:15:29"
 ---
 
 # Feature mindmap
@@ -38,6 +38,12 @@ mindmap
       开口/发送即时打断
       自动朗读开关持久化
       不支持优雅降级
+      启动超时与静音自动关闭
+    可安装 PWA / 离线
+      manifest + 192/512/maskable 图标
+      Service Worker 预缓存 app shell
+      离线启动 + 已缓存模型对话
+      不重复缓存模型权重
     对话体验
       双工式打断发送（无停止按钮）
       流式输出与状态/进度

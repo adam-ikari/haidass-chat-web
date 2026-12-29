@@ -9,6 +9,7 @@ import {
   isSpeechSynthesisSupported,
   startRecognition,
   type RecognitionController,
+  type RecognitionPhase,
 } from '@/lib/speech'
 import { useChatStore } from '@/store/useChatStore'
 
@@ -24,13 +25,15 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
   const setInput = useChatStore((s) => s.setInput)
   const send = useChatStore((s) => s.send)
   const setAutoSpeak = useChatStore((s) => s.setAutoSpeak)
-  const [listening, setListening] = useState(false)
+  const [micActive, setMicActive] = useState(false)
+  const [recPhase, setRecPhase] = useState<RecognitionPhase>('idle')
   const [voiceError, setVoiceError] = useState<string | null>(null)
   const recRef = useRef<RecognitionController | null>(null)
   const baseRef = useRef('')
 
   const ready = phase === 'ready'
   const canSend = ready && input.trim().length > 0
+  const listening = recPhase === 'listening'
   const canRecognize = isSpeechRecognitionSupported()
   const canSpeak = isSpeechSynthesisSupported()
 
@@ -53,10 +56,11 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
 
   const toggleMic = () => {
     if (!canRecognize) return
-    if (listening) {
-      recRef.current?.stop()
+    if (micActive) {
+      recRef.current?.abort()
       recRef.current = null
-      setListening(false)
+      setMicActive(false)
+      setRecPhase('idle')
       return
     }
     setVoiceError(null)
@@ -77,11 +81,16 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
         setVoiceError(null)
         void send(text)
       },
-      onState: (on) => setListening(on),
+      onState: setRecPhase,
       onError: (error) => {
-        if (error === 'no-speech' || error === 'aborted') return
-        setVoiceError(copy.speechError)
-        setListening(false)
+        recRef.current = null
+        setMicActive(false)
+        setRecPhase('idle')
+        if (error === 'no-speech') {
+          setVoiceError(null)
+        } else {
+          setVoiceError(error === 'start-timeout' || error === 'start-failed' ? copy.speechTimeout : copy.speechError)
+        }
       },
     })
     if (!controller) {
@@ -89,7 +98,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
       return
     }
     recRef.current = controller
-    setListening(true)
+    setMicActive(true)
   }
 
   return (
@@ -120,22 +129,22 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
           />
           <Button
             type="button"
-            variant={listening ? 'destructive' : 'outline'}
+            variant={micActive ? 'destructive' : 'outline'}
             size="icon-lg"
             className="h-11 w-11 shrink-0 sm:h-10 sm:w-10"
             disabled={!ready || !canRecognize}
             onClick={toggleMic}
-            aria-pressed={listening}
-            aria-label={listening ? copy.micStop : copy.micStart}
+            aria-pressed={micActive}
+            aria-label={micActive ? copy.micStop : copy.micStart}
             title={
               canRecognize
-                ? listening
+                ? micActive
                   ? copy.micStop
                   : copy.micStart
                 : copy.micUnsupported
             }
           >
-            {listening ? (
+            {micActive ? (
               <Square className="size-4" aria-hidden="true" />
             ) : (
               <Mic className="size-4" aria-hidden="true" />
@@ -178,7 +187,11 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
             <span className="text-destructive">{voiceError}</span>
           ) : (
             <>
-              {listening ? `${copy.listening} · ` : ''}
+              {recPhase === 'starting'
+                ? `${copy.starting} · `
+                : listening
+                  ? `${copy.listening} · `
+                  : ''}
               {status}
             </>
           )}

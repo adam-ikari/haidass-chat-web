@@ -2,7 +2,7 @@
 slug: flow
 title: Key flows
 role: key flows
-updated: "2026-12-29T11:58:45"
+updated: "2026-12-29T12:15:29"
 ---
 
 # Key flows
@@ -76,4 +76,29 @@ sequenceDiagram
 - 设置面板“对话记忆（向量检索）”显示当前模型记忆条数；清空记忆 → AlertDialog 确认 → 清空 LangChain 内存库并删除 `hd-memory-<key>`；另一模型不受影响。
 - 清除缓存（设置面板）→ AlertDialog 二次确认 → 删除当前模型 Cache Storage 权重并移除 `hd-confirm-<key>`；消息、向量记忆与设置不受影响。
 - 新对话按钮（仅 ready 且有消息显示）→ AlertDialog 确认 → 清空消息、当前模型向量记忆、写回 `[]`、重置引擎历史与朗读。
-- 语音：Composer 麦克风启动连续识别（interim 实时回填输入框，final 自动发送），自动朗读开关控制生成中流式 TTS；任何语音/文字新输入立即打断生成与朗读。
+- 语音：Composer 麦克风启动连续识别（interim 实时回填输入框，final 自动发送），自动朗读开关控制生成中流式 TTS；任何语音/文字新输入立即打断生成与朗读。启动阶段先显示“正在启动语音识别”，收到 `onstart` 才进入“正在聆听”；8 秒未启动超时提示并复位，连续 3 次 no-speech 自动关闭；再次点击麦克风 `abort()` 停止且不自动重启。
+
+## PWA 安装与离线启动
+
+```mermaid
+sequenceDiagram
+  participant B as 浏览器/用户
+  participant S as 页面应用
+  participant SW as sw.js
+  participant SC as Cache Storage<br/>haidass-shell-*
+  participant MC as Cache Storage<br/>haidass-model-v1
+  B->>S: 首次访问页面（production）
+  S->>SW: window.load 后 register('./sw.js', updateViaCache none)
+  SW->>SC: install: precache index/assets/fonts/icons/wasm
+  SW->>SW: activate: 清理旧 haidass-shell-*，clients.claim()
+  B->>S: 离线刷新页面
+  S->>SW: navigate 请求
+  SW-->>S: 网络失败 → 回退缓存 index.html
+  S->>SW: 请求 hashed JS/CSS/wasm
+  SW-->>S: cache-first 返回
+  S->>MC: 打开本地模型缓存（/model* 不经过 SW）
+  S-->>B: 应用可用，历史/记忆/已缓存模型离线对话
+```
+
+- 导航请求网络优先并回写 `index.html`；静态同源资源 cache-first；`/model`、`/model-zh/` 不拦截。
+- manifest 与 192/512/maskable 图标使应用可安装（standalone），Service Worker 仅在 production 构建注册。
