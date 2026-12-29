@@ -5,15 +5,15 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T11:11:57"
+updated: "2026-12-29T11:32:18"
 ---
 
 <!-- compiled_truth -->
 ## 前端架构
 
-- 前端位于 `frontend/`：React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + shadcn/ui（radix-nova）+ lucide-react；全局状态由 Zustand 5 store（`src/store/useChatStore.ts`）管理，engine/tokenizer 实例放在模块级不可序列化变量中。构建输出到 `web/`（`emptyOutDir: true`），模型文件由 `scripts/convert.py` 之后写入 `web/model*`。
+- 前端位于 `frontend/`：React 19 + TypeScript + Vite 8（`base: './'`）+ Tailwind CSS v4 + shadcn/ui（radix-nova）+ lucide-react；全局状态由 Zustand 5 store（`src/store/useChatStore.ts`）管理，engine/tokenizer 实例放在模块级不可序列化变量中。构建输出到 `web/`（`emptyOutDir: true`），模型文件由 `scripts/convert.py` 之后写入 `web/model*`。
 - UI 组件全部基于 shadcn/ui 组合（Button/Card/Badge/Progress/Dialog/AlertDialog/Input/Label/Textarea），没有另起第二套设计系统；深浅色跟随系统 `prefers-color-scheme` 并同步 `html.dark`。移动端 390px 无横向溢出，主要控件触控目标 ≥44px，Enter 发送 / Shift+Enter 换行并跳过 IME 组合态。
-- 文案与语言跟随后端模型：中文模型显示中文 UI，英文模型显示英文 UI；界面按 `navigator.language`（`zh*`）或 `?model=en|zh` 选择唯一模型，不提供跨模型切换控件，避免让用户看到另一语言模型。manifest 的 description/placeholder/examples 为对应语言，UI 直接读取示例，避免重复硬编码。
+- 文案与语言跟随后端模型：中文模型显示中文 UI，英文模型显示英文 UI，界面入口命名“设置”/“Settings”（对话框同时包含生成参数与当前模型缓存管理）；界面按 `navigator.language`（`zh*`）或 `?model=en|zh` 选择唯一模型，不提供跨模型切换控件，避免让用户看到另一语言模型。manifest 的 description/placeholder/examples 为对应语言，UI 直接读取示例，避免重复硬编码。
 - Nielsen 原则落地：首次确认门展示大小/缓存状态，未确认前零模型请求；加载有可见进度与阶段文案；错误面板提供重试与清除缓存并重试及可展开详情；生成出错时回滚本轮用户消息并恢复输入；新对话与清除缓存均二次确认；状态行 `role=status` 实时播报。
 
 ## WebGPU 与 WASM 双后端
@@ -28,8 +28,8 @@ updated: "2026-12-29T11:11:57"
 
 - 双工式对话（参考 Skydive 式持续输入）：生成回复期间输入框保持可用；用户按 Enter/发送时立即打断当前生成并切换到新消息，不提供单独的停止按钮。当前生成在下一个 token 边界结束，已生成的非空部分回复保留为 assistant 消息；若尚无输出则回滚该条未回答的 user 消息，再发送新消息。输入被清空，新请求在当前请求 settle 后立即启动，维持 user/assistant 交替历史。
 - 会话持久化：每个模型最近 100 条已完成消息存 `localStorage`（`hd-messages-<key>`），刷新/重新加载后恢复，不显示欢迎页；生成中不写入未完成轮次，失败或中断按最终结果保存；新对话确认后清空并写回 `[]`。
-- 缓存与存储键按模型隔离：`haidass-model-v1` Cache Storage 中权重键含 `weightsId`；`hd-confirm-<key>` 确认标记；`hd-settings-<key>` 采样设置。清除当前模型缓存同时删除该模型确认标记，下次需重新确认；另一模型缓存/设置/历史不受影响。
-- 采样与上下文裁剪沿用旧逻辑：屏蔽 IM_START 与 >=36802、最近 64 token 重复惩罚、temperature/top-p、EOS/IM_END 停止；超 2048 按轮次丢弃最早消息再截断；maxNew 取设置与剩余窗口较小值。设置按模型持久化，Dialog 内输入草稿在 blur/Enter 时 clamp 提交。
+- 缓存与存储键按模型隔离：`haidass-model-v1` Cache Storage 中权重键含 `weightsId`；`hd-confirm-<key>` 确认标记；`hd-settings-<key>` 生成参数。清除当前模型缓存同时删除该模型确认标记，下次需重新确认；另一模型缓存/设置/历史不受影响。
+- 采样与上下文裁剪沿用旧逻辑：屏蔽 IM_START 与 >=36802、最近 64 token 重复惩罚、temperature/top-p、EOS/IM_END 停止；超 2048 按轮次丢弃最早消息再截断；maxNew 取设置与剩余窗口较小值。设置 Dialog 内输入草稿在 blur/Enter 时 clamp 提交。
 
 
 ## Timeline
@@ -50,4 +50,16 @@ updated: "2026-12-29T11:11:57"
   kind: decision
   summary: "确定 React+shadcn+Tailwind+Zustand、WebGPU/WASM 双后端、双工打断与会话持久化"
   source: "2026-12-29 前端迁移与双工对话"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T11:32:18
+  kind: decision
+  summary: "设置入口与对话框统一命名为“设置”，描述涵盖生成参数与模型缓存管理"
+  source: "2026-12-29 设置命名调整"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T11:32:18
+  kind: decision
+  summary: "设置入口命名调整"
+  source: "2026-12-29 设置命名调整"
   affects: [frontend-webgpu-duplex]
