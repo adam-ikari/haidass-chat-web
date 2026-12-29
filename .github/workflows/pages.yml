@@ -35,8 +35,21 @@ jobs:
             ~/.cargo/git
             engine/target
           key: cargo-${{ runner.os }}-${{ hashFiles('engine/Cargo.lock', 'engine/Cargo.toml', 'engine/src/**') }}
-      # 缓存原始权重（.model-cache）与转换产物（web/model*）：脚本/引擎布局未变时跳过下载与转换。
-      # 上游模型更新需要重新生成时，修改 key 中的 v1 版本号。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build WASM engine
+        run: |
+          cargo build --release --target wasm32-unknown-unknown --manifest-path engine/Cargo.toml
+          cp engine/target/wasm32-unknown-unknown/release/haidass_engine.wasm frontend/public/haidass_engine.wasm
+      - name: Build frontend
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+      # 在 frontend 构建之后恢复模型缓存：Vite 的 emptyOutDir 会清空 web/。
       - name: Cache converted models
         id: model-cache
         uses: actions/cache@v4
@@ -46,15 +59,13 @@ jobs:
             web/model
             web/model-zh
           key: haidass-models-v1-${{ hashFiles('scripts/**', 'engine/src/**', 'engine/Cargo.toml') }}
-      - name: Build WASM engine
-        run: |
-          cargo build --release --target wasm32-unknown-unknown --manifest-path engine/Cargo.toml
-          cp engine/target/wasm32-unknown-unknown/release/haidass_engine.wasm web/
       - name: Download and convert models
         if: steps.model-cache.outputs.cache-hit != 'true'
         env:
           HF_ENDPOINT: https://huggingface.co
         run: python3 scripts/convert.py
+      - name: Ensure .nojekyll
+        run: mkdir -p web && touch web/.nojekyll
       - uses: actions/configure-pages@v5
         with:
           enablement: true

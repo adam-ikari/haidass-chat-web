@@ -13,8 +13,8 @@ MODELS = {
         "repo": "DALabCommunity/Haidass-Chat-2.0-146M",
         "dir": "model",
         "language": "en",
-        "description": "英文日常对话模型",
-        "placeholder": "用英文输入消息，Enter 发送，Shift+Enter 换行",
+        "description": "English everyday chat model",
+        "placeholder": "Message in English. Enter to send, Shift+Enter for a new line",
         "defaults": {"temperature": 0.6, "topP": 0.9, "maxNew": 256, "repPenalty": 1.05},
         "examples": [
             "My neighbor's leaf blower started at 6:45 AM on a Sunday. Truly a magical start to the weekend.",

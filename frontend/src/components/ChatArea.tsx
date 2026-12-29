@@ -1,0 +1,130 @@
+import { useEffect, useRef } from 'react'
+import { AlertCircle, Sparkles } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import { LANG } from '@/lib/config'
+import { COPY } from '@/lib/i18n'
+import type { ChatMessage } from '@/lib/inference'
+import { useChatStore } from '@/store/useChatStore'
+
+const copy = COPY[LANG]
+
+function MessageBubble({
+  message,
+  pending = false,
+}: {
+  message: ChatMessage
+  pending?: boolean
+}) {
+  const isUser = message.role === 'user'
+  return (
+    <div className={cn('flex flex-col gap-1', isUser ? 'items-end' : 'items-start')}>
+      <span className="px-1 text-xs text-muted-foreground">{isUser ? copy.you : copy.assistant}</span>
+      <div
+        className={cn(
+          'max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]',
+          isUser
+            ? 'bg-primary text-primary-foreground'
+            : 'border border-border bg-muted/60 text-foreground',
+          pending && 'text-muted-foreground',
+        )}
+      >
+        {pending && !message.content ? (
+          <span className="inline-flex items-center gap-2">
+            <Sparkles className="size-4 motion-safe:animate-pulse" aria-hidden="true" />
+            {copy.thinking}
+          </span>
+        ) : (
+          <>
+            {message.content}
+            {pending ? (
+              <span
+                className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 bg-current motion-safe:animate-pulse"
+                aria-hidden="true"
+              />
+            ) : null}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function ChatArea({ onExample }: { onExample: (text: string) => void }) {
+  const messages = useChatStore((s) => s.messages)
+  const streaming = useChatStore((s) => s.streaming)
+  const busy = useChatStore((s) => s.busy)
+  const genError = useChatStore((s) => s.genError)
+  const examples = useChatStore((s) => s.manifest?.examples ?? [])
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages, streaming, busy, genError])
+
+  const showWelcome = messages.length === 0 && !busy
+
+  return (
+    <div
+      ref={scrollRef}
+      className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6"
+      role="log"
+      aria-live="polite"
+      aria-busy={busy}
+    >
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
+        {showWelcome ? (
+          <section className="flex flex-col gap-4 py-2" aria-labelledby="welcome-title">
+            <div className="flex size-11 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+              <Sparkles className="size-5" aria-hidden="true" />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <h2 id="welcome-title" className="text-xl font-semibold tracking-tight">
+                {copy.welcomeTitle}
+              </h2>
+              <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">
+                {copy.welcomeBody}
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              {examples.map((prompt) => (
+                <Button
+                  key={prompt}
+                  type="button"
+                  variant="outline"
+                  className="h-auto min-h-11 w-full justify-start whitespace-normal px-3 py-2.5 text-left text-sm leading-snug font-normal"
+                  onClick={() => onExample(prompt)}
+                >
+                  {prompt}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">{copy.exampleHint}</p>
+          </section>
+        ) : null}
+
+        {messages.map((m) => (
+          <MessageBubble key={m.id} message={m} />
+        ))}
+
+        {busy ? (
+          <MessageBubble
+            message={{ id: 'streaming', role: 'assistant', content: streaming }}
+            pending
+          />
+        ) : null}
+
+        {genError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
+          >
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span className="[overflow-wrap:anywhere]">{genError}</span>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}

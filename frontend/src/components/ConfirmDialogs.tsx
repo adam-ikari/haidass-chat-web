@@ -1,0 +1,77 @@
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { LANG } from '@/lib/config'
+import { COPY } from '@/lib/i18n'
+import { useChatStore } from '@/store/useChatStore'
+
+const copy = COPY[LANG]
+
+export function ConfirmDialogs() {
+  const alert = useChatStore((s) => s.alert)
+  const openAlert = useChatStore((s) => s.openAlert)
+  const confirmNewChat = useChatStore((s) => s.confirmNewChat)
+  const clearCache = useChatStore((s) => s.clearCache)
+
+  return (
+    <>
+      <AlertDialog
+        open={alert === 'newChat'}
+        onOpenChange={(open) => {
+          if (!open) openAlert(null)
+        }}
+      >
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{copy.newChatTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{copy.newChatDesc}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11 sm:min-h-0" onClick={() => openAlert(null)}>
+              {copy.newChatKeep}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="min-h-11 sm:min-h-0"
+              onClick={() => void confirmNewChat()}
+            >
+              {copy.newChatConfirm}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={alert === 'clearCache'}
+        onOpenChange={(open) => {
+          if (!open) openAlert(null)
+        }}
+      >
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{copy.clearCacheTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{copy.clearCacheDesc}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11 sm:min-h-0" onClick={() => openAlert(null)}>
+              {copy.cancel}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              className="min-h-11 sm:min-h-0"
+              onClick={() => void clearCache()}
+            >
+              {copy.clearCacheConfirm}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}

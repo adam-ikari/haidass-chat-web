@@ -1,0 +1,62 @@
+import { Database, Download, ShieldCheck } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { APPROX_MODEL_MB, LANG } from '@/lib/config'
+import { COPY } from '@/lib/i18n'
+import { useChatStore } from '@/store/useChatStore'
+
+const copy = COPY[LANG]
+
+export function ModelGate() {
+  const gateCached = useChatStore((s) => s.gateCached)
+  const confirmDownload = useChatStore((s) => s.confirmDownload)
+
+  return (
+    <Card className="w-full max-w-xl shadow-sm">
+      <CardHeader>
+        <div className="mb-1 flex size-11 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+          <ShieldCheck className="size-5" aria-hidden="true" />
+        </div>
+        <CardTitle className="text-xl leading-snug">{copy.gateTitle(copy.modelLabel)}</CardTitle>
+        <CardDescription className="text-[15px]">{copy.modelDesc}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <div>
+          <Badge variant={gateCached ? 'secondary' : 'outline'} className="gap-1.5 py-1">
+            {gateCached ? (
+              <Database className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Download className="size-3.5" aria-hidden="true" />
+            )}
+            {gateCached ? copy.gateCached : copy.gateNeedsDownload(APPROX_MODEL_MB)}
+          </Badge>
+        </div>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {copy.gateBody(APPROX_MODEL_MB)}
+        </p>
+        <Button
+          type="button"
+          size="lg"
+          className="h-auto min-h-12 w-full whitespace-normal px-4 py-3 text-center text-[15px] leading-snug"
+          onClick={() => void confirmDownload()}
+        >
+          <Download className="size-4 shrink-0" aria-hidden="true" />
+          {gateCached
+            ? copy.gateConfirmCached(copy.modelLabel)
+            : copy.gateConfirmDownload(copy.modelLabel, APPROX_MODEL_MB)}
+        </Button>
+      </CardContent>
+      <CardFooter>
+        <p className="text-xs leading-relaxed text-muted-foreground">{copy.gateNote}</p>
+      </CardFooter>
+    </Card>
+  )
+}

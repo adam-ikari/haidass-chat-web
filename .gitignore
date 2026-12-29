@@ -3,3 +3,7 @@ web/model/
 web/model-zh/
 engine/target/
 __pycache__/
+
+web/
+frontend/public/model/
+frontend/public/model-zh/

@@ -2,7 +2,7 @@
 slug: stack
 title: Tech stack
 role: tech-stack choices
-updated: "2026-12-29T10:02:14"
+updated: "2026-12-29T11:12:14"
 ---
 
 # Tech stack
@@ -11,29 +11,21 @@ updated: "2026-12-29T10:02:14"
 
 | domain | candidates | decision | rationale |
 |---|---|---|---|
-| 推理运行时 | transformers.js / ONNX Runtime Web / llama.cpp wasm / 自写 Rust→WASM | 自写 Rust→wasm32（SIMD128） | Haidass 自定义算子（Canon、ngram 表、value residual、head gate、partial RoPE）均不受支持；自写约 600 行即可逐算子复刻，wasm 仅 48 KB |
-| 权重精度 | BF16 / f16 / int8 per-row / int4 | int8 对称行量化 | 296 MB → 151 MB，加载更快；对 logits 影响小（cosine 0.99999，top-5 一致）；WASM 无原生 bf16 算术 |
-| KV cache | f32 / bf16 | bf16（与官方一致） | 2048 上下文下 31 层×2×8×64×2048 约 130 MB（f32 为 260 MB） |
-| 分词器 | 移植 tokenizer.json / 现成库 | 自写 JS 字节级 BPE | 无依赖、体积小；与 HF tokenizers 12 组样例逐 token 一致 |
-| 模型加载 | fetch 整体 ArrayBuffer / 流式写入 WASM 内存 / IndexedDB | fetch 流式写入 WASM 内存 + 进度条 | 避免双份 151 MB 峰值；后续可加缓存 |
-| 模型切换 | 同页保留双模型 / 整页重载 | 整页重载（`?model=en|zh`） | WASM 内存无法缩容，重载最省内存且实现简单 |
-| 下载源 | huggingface.co / hf-mirror.com | hf-mirror.com（可用 HF_ENDPOINT 覆盖） | 直连在本机极慢（~10 KB/s）；镜像实测数 MB/s，需 User-Agent |
-| 中文支持 | 英文模型硬跑中文 / 官方 -zh checkpoint | 引入 `Haidass-Chat-2.0-146M-zh` | 两模型 config/tokenizer 完全一致，引擎零改动；官方 -zh 经中文预训练与对齐 |
-
-## 决策图
-
-```mermaid
-graph LR
-  D[浏览器本地推理] --> R1[自写 Rust WASM]
-  D --> R2[ONNX Runtime Web]
-  D --> R3[transformers.js]
-  R1 --> P[采用：整算子复刻 + int8 行量化]
-  R2 --> X1[需自定义算子/导出图]
-  R3 --> X2[不支持 Haidass 架构]
-```
+| 前端框架 | 原生 JS / React / Vue | React 19 + TypeScript + Vite 8 | 组件化、状态可测；Vite 构建到 `web/` |
+| UI 系统 | 手写 CSS / Tailwind / shadcn/ui | Tailwind CSS v4 + shadcn/ui（Radix）+ lucide-react | 开源复用、可访问性/键盘/焦点由 Radix 保障；不造第二套组件 |
+| 全局状态 | 组件 state / Redux / Zustand | Zustand 5 | 轻量全局 store；engine/tokenizer 放模块级变量，store 只存可序列化状态 |
+| 推理后端 | WebGPU WGSL / ONNX Runtime Web / transformers.js / WASM | WebGPU 优先，WASM SIMD128 回退 | 自定义 Haidass 算子无现成运行时支持；WGSL 与 Rust 引擎逐算子对齐，无额外依赖 |
+| 权重精度 | BF16 / f16 / int8 per-row / int4 | int8 对称行量化 | 296 MB→151 MB；f32 残差、bf16 KV |
+| KV cache | f32 / bf16 | bf16 packed u32 | 2048 上下文约 124 MB GPU / 约 124 MB WASM |
+| 分词器 | 移植 tokenizer.json / 现成库 | 自写 JS 字节级 BPE | 与 HF tokenizers 12 组样例一致，无额外依赖 |
+| 模型加载/缓存 | 每次下载 / Cache Storage / IndexedDB | Cache Storage（版本键）+ 流式写入 WASM/GPU | 避免 151 MB JSON/整块重复拷贝；命中零网络请求；可清除 |
+| 模型选择 | 同页双模型 / 整页重载 | 按语言选单模型，`?model=` 深链 | 只展示当前语言内容，避免无关模型干扰与双份内存 |
+| 对话模式 | 停止按钮 / 双工打断 | 双工式：生成中输入可直接发送并打断 | 参考 Skydive 式持续输入；不设停止按钮；保留部分回复 |
+| 持久化 | 无 / localStorage / IndexedDB | localStorage（确认/设置/消息） | 小体量、同步读写；消息保留最近 100 条 |
+| 下载源 | huggingface.co / hf-mirror.com | 本地默认 hf-mirror（`HF_ENDPOINT` 覆盖），CI 用 huggingface.co | 本机镜像快；CI 直连稳定 |
 
 ## Open items
 
-- 批量 prefill 优化（当前逐 token，60 token 输入约 1.4 s）。
-- WASM threads 可选加速（需 COOP/COEP）。
-- IndexedDB 权重缓存避免重复下载 151 MB。
+- 真实 GPU 性能调优（workgroup 形状、合并 prefill、融合算子）；SwiftShader 仅作兼容性验证。
+- 可选的 WASM threads（需 COOP/COEP）。
+- 更长的历史/缓存上限管理（存储配额提示）。
