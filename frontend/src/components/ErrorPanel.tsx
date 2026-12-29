@@ -2,7 +2,6 @@ import { AlertTriangle, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Card,
-  CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
@@ -16,7 +15,6 @@ const copy = COPY[LANG]
 
 export function ErrorPanel() {
   const error = useChatStore((s) => s.error)
-  const errorDetail = useChatStore((s) => s.errorDetail)
   const retryLoad = useChatStore((s) => s.retryLoad)
   const clearCacheAndRetry = useChatStore((s) => s.clearCacheAndRetry)
 
@@ -31,16 +29,6 @@ export function ErrorPanel() {
           {error || copy.errorLoadBody}
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        {errorDetail ? (
-          <details className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-            <summary className="cursor-pointer select-none font-medium">{copy.errorDetailLabel}</summary>
-            <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px]">
-              {errorDetail}
-            </pre>
-          </details>
-        ) : null}
-      </CardContent>
       <CardFooter className="flex flex-col gap-2 sm:flex-row">
         <Button
           type="button"

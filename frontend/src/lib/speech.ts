@@ -1,5 +1,5 @@
 import { LANG, MODEL_KEY } from './config'
-import { downloadSmallModel, getSmallModelStatus } from './small-model'
+import { deleteSmallModel, downloadSmallModel, getSmallModelStatus } from './small-model'
 import { SPEECH_MODEL } from './speech-spec'
 
 export { SPEECH_MODEL } from './speech-spec'
@@ -67,6 +67,10 @@ export async function installLocalSpeech(
   } finally {
     asrDownloading = false
   }
+}
+
+export async function deleteLocalSpeech(): Promise<void> {
+  await deleteSmallModel(SPEECH_MODEL)
 }
 
 interface SpeechJob {

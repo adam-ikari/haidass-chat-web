@@ -75,14 +75,14 @@ export default function App() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-9 px-3"
-                    onClick={() => openSettings(true)}
+                    className="h-11 px-3 sm:h-9"
+                    onClick={() => openSettings(true, 'update')}
                   >
                     {copy.modelUpdateAction}
                   </Button>
                   <button
                     type="button"
-                    className="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                    className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground hover:text-foreground sm:size-9"
                     aria-label={copy.close}
                     onClick={dismissModelUpdate}
                   >

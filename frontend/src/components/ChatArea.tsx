@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { AlertCircle, Brain, Sparkles } from 'lucide-react'
+import { AlertCircle, ArrowDown, Brain, Sparkles } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { LANG } from '@/lib/config'
 import { isEmojiOnly } from '@/lib/expression'
@@ -152,26 +153,63 @@ export function ChatArea() {
   const busy = useChatStore((s) => s.busy)
   const genError = useChatStore((s) => s.genError)
   const [assistantName, setAssistantName] = useState(() => loadIdentity().ai)
+  const [atBottom, setAtBottom] = useState(true)
   const scrollRef = useRef<HTMLDivElement>(null)
-
+  const stickToBottom = useRef(true)
+  const userCountRef = useRef(0)
+  const userCount = messages.reduce((count, m) => count + (m.role === 'user' ? 1 : 0), 0)
+ 
   useEffect(() => onIdentityChange(() => setAssistantName(loadIdentity().ai)), [])
-
+ 
   useEffect(() => {
     const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [messages, innerMap, pendingInner, innerActive, debugShowInner, streaming, busy, genError])
-
+    if (!el) return
+    if (userCount > userCountRef.current) stickToBottom.current = true
+    userCountRef.current = userCount
+    if (!stickToBottom.current) return
+    el.scrollTop = el.scrollHeight
+    setAtBottom(true)
+  }, [
+    messages,
+    innerMap,
+    pendingInner,
+    innerActive,
+    debugShowInner,
+    streaming,
+    busy,
+    genError,
+    userCount,
+  ])
+ 
+  const handleScroll = () => {
+    const el = scrollRef.current
+    if (!el) return
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    stickToBottom.current = near
+    setAtBottom(near)
+  }
+ 
+  const jumpToBottom = () => {
+    const el = scrollRef.current
+    if (!el) return
+    stickToBottom.current = true
+    setAtBottom(true)
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }
+ 
   const showWelcome = messages.length === 0 && !busy
-
+ 
   return (
-    <div
-      ref={scrollRef}
-      className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4 sm:px-4 sm:py-6"
-      role="log"
-      aria-live="polite"
-      aria-busy={busy}
-    >
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 sm:gap-5">
+    <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="h-full overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4 sm:px-4 sm:py-6"
+        role="log"
+        aria-live="polite"
+        aria-busy={busy}
+      >
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 sm:gap-5">
         {showWelcome ? (
           <section className="flex flex-col gap-4 py-2" aria-labelledby="welcome-title">
             <div className="flex size-10 items-center justify-center rounded-full bg-secondary text-secondary-foreground sm:size-11">
@@ -218,7 +256,21 @@ export function ChatArea() {
             <span className="[overflow-wrap:anywhere]">{genError}</span>
           </div>
         ) : null}
+        </div>
       </div>
+      {!atBottom && (messages.length > 0 || busy) ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="absolute right-3 bottom-3 h-11 gap-1.5 px-3 shadow-sm sm:right-4"
+          onClick={jumpToBottom}
+          aria-label={copy.jumpToLatest}
+        >
+          <ArrowDown className="size-3.5" aria-hidden="true" />
+          {copy.jumpToLatest}
+        </Button>
+      ) : null}
     </div>
   )
 }

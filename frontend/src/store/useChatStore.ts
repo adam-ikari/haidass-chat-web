@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import {
   LANG,
+  MODEL_KEY,
   clampSettings,
   defaultSettings,
   loadSavedMessages,
@@ -40,7 +41,7 @@ import {
 } from '@/lib/small-model'
 import { downloadVisionModel, getVisionStatus, observeImage } from '@/lib/vision'
 import { generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
-import { hasOutdatedModels } from '@/lib/model-updates'
+import { getOutdatedModelSignature } from '@/lib/model-updates'
 import { cancelFastReply, generateFastReply, generateFastTokens, warmFastModel } from '@/lib/fast-model'
 import { STORY_MODEL, generateStoryPart, isStoryModelCached } from '@/lib/story-model'
 import {
@@ -130,6 +131,32 @@ let continuousEpoch = 0
 let continuousRunning = false
 let continuousFailures = 0
 let continuousSignature = ''
+let outdatedSignature = ''
+let storyDownloadResolver: ((ok: boolean) => void) | null = null
+function askStoryDownloadConfirm(): Promise<boolean> {
+  return new Promise((resolve) => {
+    storyDownloadResolver?.(false)
+    storyDownloadResolver = resolve
+    useChatStore.setState({ alert: 'storyDownload' })
+  })
+}
+function dismissedUpdateKey(): string {
+  return `hd-model-update-dismissed-${MODEL_KEY}`
+}
+function loadDismissedUpdate(): string {
+  try {
+    return localStorage.getItem(dismissedUpdateKey()) ?? ''
+  } catch {
+    return ''
+  }
+}
+function saveDismissedUpdate(signature: string): void {
+  try {
+    localStorage.setItem(dismissedUpdateKey(), signature)
+  } catch {
+    // storage disabled
+  }
+}
 const initialContinuous = loadConversationState()
 let predictedInput = initialContinuous.prediction
 let predictedReply = initialContinuous.predictionReply
@@ -361,7 +388,7 @@ function cancelSpeech(): void {
 }
 
 export type Phase = 'gate' | 'loading' | 'ready' | 'error'
-export type AlertKind = 'newChat' | 'clearCache' | 'clearMemory' | null
+export type AlertKind = 'newChat' | 'clearCache' | 'clearMemory' | 'storyDownload' | null
 
 export interface ChatState {
   phase: Phase
@@ -377,11 +404,11 @@ export interface ChatState {
   readyStatus: string
   loadText: string
   loadPct: number
+  loadDownloading: boolean
   gateCached: boolean
   gateOutdated: boolean
   cacheState: 'cached' | 'not-cached'
   modelUpdateAvailable: boolean
-  modelUpdateDismissed: boolean
   modelUpdating: boolean
   backend: BackendKind | null
   fallbackReason: string | null
@@ -391,6 +418,7 @@ export interface ChatState {
   genError: string | null
   input: string
   settingsOpen: boolean
+  settingsTarget: 'update' | null
   infoDoc: LegalDocId | null
   alert: AlertKind
   memoryCount: number
@@ -417,7 +445,10 @@ export interface ChatState {
   retryLoad: () => Promise<void>
   clearCacheAndRetry: () => Promise<void>
   clearCache: () => Promise<void>
-  openSettings: (open: boolean) => void
+  openSettings: (open: boolean, target?: 'update') => void
+  clearSettingsTarget: () => void
+  confirmStoryDownload: () => void
+  cancelStoryDownload: () => void
   checkModelUpdates: () => Promise<void>
   dismissModelUpdate: () => void
   beginModelUpdate: () => Promise<void>
@@ -448,7 +479,7 @@ export interface ChatState {
     frequency: ProactiveFrequency
     notify: boolean
   }) => Promise<void>
-  skipOnboarding: () => void
+  skipOnboarding: (name?: string) => void
 }
  
 const initialMessages: ChatMessage[] = loadSavedMessages()
@@ -469,11 +500,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   readyStatus: '',
   loadText: copy.loadingPreparing,
   loadPct: 0,
+  loadDownloading: false,
   gateCached: false,
   gateOutdated: false,
   cacheState: 'not-cached',
   modelUpdateAvailable: false,
-  modelUpdateDismissed: false,
   modelUpdating: false,
   backend: null,
   fallbackReason: null,
@@ -483,6 +514,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   genError: null,
   input: '',
   settingsOpen: false,
+  settingsTarget: null,
   infoDoc: null,
   alert: null,
   memoryCount: 0,
@@ -536,16 +568,22 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       readyStatus: '',
       loadText: copy.loadingPreparing,
       loadPct: 0,
+      loadDownloading: false,
     })
     try {
       const rt = await loadRuntime({
         onMeta: () => set({ loadText: copy.loadingTokenizer, loadPct: 0 }),
         onWeightsStart: (fromCache, total) =>
-          set({ loadText: copy.loadingWeights(fromCache, 0, total / 1e6), loadPct: 0 }),
+          set({
+            loadText: copy.loadingWeights(fromCache, 0, total / 1e6),
+            loadPct: 0,
+            loadDownloading: !fromCache,
+          }),
         onProgress: (got, total, fromCache) =>
           set({
             loadText: copy.loadingWeights(fromCache, got / 1e6, total / 1e6),
             loadPct: Math.min(100, Math.round((got / total) * 100)),
+            loadDownloading: !fromCache,
           }),
         onEngine: () => set({ loadText: copy.loadingEngine, loadPct: 100 }),
       })
@@ -561,11 +599,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               set({
                 loadText: copy.loadingEmbed(fromCache, 0, total / 1e6),
                 loadPct: fromCache ? 100 : 0,
+                loadDownloading: !fromCache,
               }),
             onProgress: (got, total, fromCache) =>
               set({
                 loadText: copy.loadingEmbed(fromCache, got / 1e6, total / 1e6),
                 loadPct: Math.min(100, Math.round((got / total) * 100)),
+                loadDownloading: !fromCache,
               }),
           })
         } catch (err) {
@@ -609,6 +649,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         errorDetail: err instanceof Error ? err.message : String(err),
         loadText: '',
         loadPct: 0,
+        loadDownloading: false,
       })
     }
   },
@@ -640,13 +681,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   checkModelUpdates: async () => {
     if (get().modelUpdating) return
-    const outdated = await hasOutdatedModels()
-    const { modelUpdateDismissed } = get()
-    set({ modelUpdateAvailable: outdated && !modelUpdateDismissed })
+    outdatedSignature = await getOutdatedModelSignature()
+    const available = !!outdatedSignature && outdatedSignature !== loadDismissedUpdate()
+    set({ modelUpdateAvailable: available })
   },
 
   dismissModelUpdate: () => {
-    set({ modelUpdateAvailable: false, modelUpdateDismissed: true })
+    if (outdatedSignature) saveDismissedUpdate(outdatedSignature)
+    set({ modelUpdateAvailable: false })
   },
 
   beginModelUpdate: async () => {
@@ -676,18 +718,35 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     void get().checkModelUpdates()
   },
 
-  openSettings: (open) => {
+  openSettings: (open, target) => {
     if (!open) {
-      set({ settingsOpen: false })
+      set({ settingsOpen: false, settingsTarget: null })
       void get().checkModelUpdates()
       return
     }
     const permission = notificationSupport()
     set({
       settingsOpen: true,
+      settingsTarget: target ?? null,
       notifyPermission: permission,
       notifyEnabled: loadNotifyEnabled() && permission === 'granted',
     })
+  },
+
+  clearSettingsTarget: () => set({ settingsTarget: null }),
+
+  confirmStoryDownload: () => {
+    const resolve = storyDownloadResolver
+    storyDownloadResolver = null
+    set({ alert: null })
+    resolve?.(true)
+  },
+
+  cancelStoryDownload: () => {
+    const resolve = storyDownloadResolver
+    storyDownloadResolver = null
+    set({ alert: null })
+    resolve?.(false)
   },
 
   openInfo: (doc) => {
@@ -1187,8 +1246,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       if (!stopRequested && isStory && orchestration === 'story_serial' && LANG === 'zh') {
         let storyReady = await isStoryModelCached()
         if (!storyReady) {
-          const mb = `${(STORY_MODEL.totalBytes / 1e6).toFixed(0)} MB`
-          if (window.confirm(copy.storyModelDownloadConfirm(mb))) {
+          if (await askStoryDownloadConfirm()) {
             try {
               set({ status: copy.storyModelDownloading(0) })
               await downloadSmallModel(STORY_MODEL, {
@@ -1795,8 +1853,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     scheduleContinuous(1500)
   },
 
-  skipOnboarding: () => {
+  skipOnboarding: (name) => {
     markOnboardingSeen()
+    const trimmedName = (name ?? '').trim()
+    if (trimmedName) saveIdentity({ ...loadIdentity(), ai: trimmedName })
     set({ onboardOpen: false })
     scheduleProactive()
     scheduleContinuous(1500)

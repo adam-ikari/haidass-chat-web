@@ -109,6 +109,15 @@ export interface Copy {
   speechDownloading: string
   speechUnavailable: string
   speechTimeout: string
+  speechSectionTitle: string
+  speechModelDesc: (mb: string) => string
+  speechSectionHint: string
+  speechCached: string
+  speechNotCached: string
+  speechSectionDownload: (mb: string) => string
+  speechSectionDownloading: (pct: number) => string
+  speechSectionDelete: string
+  speechSectionUnsupported: string
   autoSpeak: string
   autoSpeakHint: string
   errorLoadTitle: string
@@ -129,6 +138,7 @@ export interface Copy {
   debugInnerOff: string
   innerActivityLabel: string
   cachingHint: string
+  jumpToLatest: string
   shortcutHint: string
   shortcutHintMobile: string
   legalSectionTitle: string
@@ -161,7 +171,12 @@ export interface Copy {
   visionPromptDownload: string
   visionPromptBusy: (pct: number) => string
   modelDownloadError: string
+  modelDeleteError: string
   modelStorageError: string
+  modelDeleting: string
+  modelDeleteConfirm: string
+  modelDeleteYes: string
+  modelDeleteNo: string
   modelNeedsUpdate: string
   modelUpdate: (mb: string) => string
   modelUpdateHint: string
@@ -323,7 +338,7 @@ const zh: Copy = {
   onboardNotifyLabel: '浏览器通知',
   onboardNotifyDesc: '允许后，页面在后台时对新回复或主动消息显示通知；关闭页面后不会通知。',
   onboardSave: '保存并开始聊天',
-  onboardSkip: '暂不开启',
+  onboardSkip: '稍后设置',
   onboardNameLabel: '给它起个名字',
   onboardNameHint: '可以自己写，点预设或随机选一个；之后在设置里还能改。',
   onboardNamePlaceholder: '输入名字',
@@ -341,6 +356,15 @@ const zh: Copy = {
   speechDownloading: '语音识别包正在下载，请稍后再试。',
   speechUnavailable: '这台设备暂不支持离线语音识别。',
   speechTimeout: '语音识别未启动，请检查麦克风权限或网络后重试',
+  speechSectionTitle: '语音',
+  speechModelDesc: (mb) => `语音输入使用本机下载的识别内容（约 ${mb}）。`,
+  speechSectionHint: '点击麦克风时会提示下载；下载后可随时在这里删除缓存。朗读回复只使用浏览器自带的语音。',
+  speechCached: '已缓存',
+  speechNotCached: '未缓存',
+  speechSectionDownload: (mb) => `下载（约 ${mb}）`,
+  speechSectionDownloading: (pct) => `下载中… ${pct}%`,
+  speechSectionDelete: '删除缓存',
+  speechSectionUnsupported: '当前浏览器不支持麦克风语音输入。',
   autoSpeak: '朗读回复',
   autoSpeakHint: '生成回复时逐句朗读；开始说话或发送消息会打断当前朗读与生成',
   errorLoadTitle: '加载失败',
@@ -361,6 +385,7 @@ const zh: Copy = {
   debugInnerOff: '关闭显示',
   innerActivityLabel: '内心活动 · 调试',
   cachingHint: '下载完成后会缓存在这台设备上，下次打开无需重新下载。',
+  jumpToLatest: '回到最新',
   shortcutHint: 'Enter 发送 · Shift+Enter 换行 · 生成中可继续打字，发送或说话会打断当前回复',
   shortcutHintMobile: '生成中发消息或说话会打断当前回复',
   legalSectionTitle: '隐私、声明与许可',
@@ -393,13 +418,18 @@ const zh: Copy = {
   visionPromptDownload: '下载并继续',
   visionPromptBusy: (pct) => `正在下载图片识别内容… ${pct}%`,
   modelDownloadError: '下载未完成，请检查网络后重试。',
+  modelDeleteError: '删除缓存失败，请稍后重试。',
   modelStorageError: '设备存储空间不足，无法保存下载内容，请清理空间后重试。',
+  modelDeleting: '正在删除缓存…',
+  modelDeleteConfirm: '删除后需要重新下载才能使用，确定删除缓存吗？',
+  modelDeleteYes: '删除',
+  modelDeleteNo: '保留',
   modelNeedsUpdate: '需要更新',
   modelUpdate: (mb) => `更新（约 ${mb}）`,
   modelUpdateHint: '已下载的内容有新版本，更新后会替换旧缓存。',
   modelUpdateNotice: '已下载的内容有新版本，可以更新。',
   modelUpdateAction: '去更新',
-  smallModelSectionTitle: '小型计算模型',
+  smallModelSectionTitle: '小型计算模型（可选）',
   smallModelDesc: (mb) => `用于少量计算请求，按需下载（约 ${mb}）。`,
   smallModelCached: '已缓存',
   smallModelNotCached: '未缓存',
@@ -556,7 +586,7 @@ const en: Copy = {
   onboardNotifyLabel: 'Browser notifications',
   onboardNotifyDesc: 'If allowed, shows a notification for new replies or proactive messages while the page is in the background; none after you close the page.',
   onboardSave: 'Save and start chatting',
-  onboardSkip: 'Not now',
+  onboardSkip: 'Set up later',
   onboardNameLabel: 'Give it a name',
   onboardNameHint: 'Write your own, pick a preset, or roll a random one; you can change it later in settings.',
   onboardNamePlaceholder: 'Type a name',
@@ -574,6 +604,15 @@ const en: Copy = {
   speechDownloading: 'The speech pack is downloading. Try again shortly.',
   speechUnavailable: 'Offline voice recognition is not available on this device.',
   speechTimeout: 'Voice recognition did not start. Check microphone permission or network and try again',
+  speechSectionTitle: 'Voice',
+  speechModelDesc: (mb) => `Voice input uses the recognition content downloaded on this device (~${mb}).`,
+  speechSectionHint: 'Adding a microphone prompt offers the download; you can delete the cache here at any time. Read-aloud uses the browser voice.',
+  speechCached: 'Cached',
+  speechNotCached: 'Not cached',
+  speechSectionDownload: (mb) => `Download (~${mb})`,
+  speechSectionDownloading: (pct) => `Downloading… ${pct}%`,
+  speechSectionDelete: 'Delete cache',
+  speechSectionUnsupported: 'This browser does not support microphone voice input.',
   autoSpeak: 'Read replies aloud',
   autoSpeakHint: 'Speaks replies sentence by sentence while they generate; speaking or sending interrupts reading and generation',
   errorLoadTitle: 'Failed to load',
@@ -594,6 +633,7 @@ const en: Copy = {
   debugInnerOff: 'Off',
   innerActivityLabel: 'Inner activity · debug',
   cachingHint: 'After downloading, it is cached on this device so the next visit needs no download.',
+  jumpToLatest: 'Jump to latest',
   shortcutHint: 'Enter to send · Shift+Enter newline · keep typing while it replies; sending or speaking interrupts',
   shortcutHintMobile: 'Send or speak to interrupt the current reply',
   legalSectionTitle: 'Privacy, terms & licenses',
@@ -627,13 +667,18 @@ const en: Copy = {
   visionPromptDownload: 'Download and continue',
   visionPromptBusy: (pct) => `Downloading image reading content… ${pct}%`,
   modelDownloadError: 'Download did not finish. Check your connection and try again.',
+  modelDeleteError: 'Could not delete the cache. Try again shortly.',
   modelStorageError: 'Not enough device storage to save the download. Free some space and try again.',
+  modelDeleting: 'Deleting cache…',
+  modelDeleteConfirm: 'You will need to download it again to use it. Delete the cache?',
+  modelDeleteYes: 'Delete',
+  modelDeleteNo: 'Keep',
   modelNeedsUpdate: 'Update needed',
   modelUpdate: (mb) => `Update (~${mb})`,
   modelUpdateHint: 'A newer version of the downloaded content is available; updating replaces the old cache.',
   modelUpdateNotice: 'Downloaded content has a newer version available.',
   modelUpdateAction: 'Update',
-  smallModelSectionTitle: 'Small calculation model',
+  smallModelSectionTitle: 'Small calculation model (optional)',
   smallModelDesc: (mb) => `For occasional calculation requests; downloads on demand (~${mb}).`,
   smallModelCached: 'Cached',
   smallModelNotCached: 'Not cached',

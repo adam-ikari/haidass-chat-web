@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-30T00:35:42"
+updated: "2026-12-30T07:35:20"
 ---
 
 <!-- compiled_truth -->
@@ -23,7 +23,7 @@ updated: "2026-12-30T00:35:42"
 - 模型就绪且 `!hasSeenOnboarding()` 时显示 `OnboardingDialog`。
 - 命名：输入框默认首预设名（zh 小满 / en Mia）、6 个预设按钮（zh 小满/阿澄/阿禾/初一/知夏/小野，en Mia/Noah/Ivy/Leo/Nova/Eli）、可编辑，“随机”随机选不同预设；保存写 `hd-identity-<lang>`。
 - 主动对话默认开、频率中、通知默认开（unsupported/denied 禁用并说明）；引导打开期间暂停主动调度。
-- “保存并开始聊天”：`hd-onboard-<key>=1`、保存名字与偏好、点击时请求通知权限并写 `hd-notify-<key>`；“暂不开启”写 `hd-onboard-<key>=1` 但不改名字/不请求通知，之后不再弹出。
+- “保存并开始聊天”：`hd-onboard-<key>=1`、保存名字与偏好、点击时请求通知权限并写 `hd-notify-<key>`；“稍后设置”写 `hd-onboard-<key>=1` 并**保留已输入/选中的名字**，不改主动对话/通知偏好、不请求通知，之后不再弹出。
 - 通知只在页面打开且 `document.hidden` 时本地显示。
 
 ## 真实对话、内心活动与调试开关
@@ -38,6 +38,7 @@ updated: "2026-12-30T00:35:42"
 - **调试开关**：`Settings.debugShowInner`（默认 false，持久化 `hd-settings-<key>`，设置“调试”区开关，zh “在时间线显示内心活动”，en “Show inner activity in timeline”）。打开后：ChatArea 在每条助手消息前按 `hd-inner-<key>` 映射（消息 id→内心活动，≤100 条）显示虚线“内心活动 · 调试”注记；生成时阶段1把内心活动逐 token 实时显示为独立注记，阶段2在下方再流式显示回复；关闭后隐藏所有内心注记。仍不进入聊天记录/提示词/通知/语音。
 - `dialogue.ts` 清洗：`AI_SELF_RE` 过滤 AI 自我暴露；“`REPLY_ECHO_RE`”过滤提示词回声；`INNER_LEAK_RE` 过滤内心想法/上下文泄漏；空结果不显示、无兜底模板。
 - 纯 emoji：清洗保留 emoji；不按关键词映射；助手纯 emoji 保留上下文；ChatArea 44–48px 显示。
+- UI 交互约束：聊天区只在用户位于底部时跟随新内容；用户上翻历史时不被流式输出拉回，并显示“回到最新/跳转”按钮。下载/删除缓存有独立进度条与确认，删除失败使用独立文案；模型内容更新横幅的关闭状态按过期集合签名持久化，刷新不重置；“去更新”打开设置并定位首个过期项。引导“稍后设置”保存名字。错误面板不显示技术错误详情；语音识别缓存可在设置里查看/下载/删除；故事模型下载用确认对话框而非 `window.confirm`。
 
 ## 合规
 
@@ -47,7 +48,7 @@ updated: "2026-12-30T00:35:42"
 
 ## 验证
 
-- 浏览器实测：欢迎页无示例按钮与提示；命名“小满”后消息标签显示“小满”而非“助手”；中断长回复后用户消息与部分回复“杭州历史源头可追溯到”保留，并继续处理下一条；快答“嗯，不急”命中后最终仅一条 assistant 消息且以该快答为前缀继续（无重复旧片段）；高频率下后台候选经 Jev 放行后直接发送，不再二次生成；同上下文空闲期间 `hd-convo` 指纹稳定，不每 3 秒重复推理；此前确认页/缓存/引导/调试/下载验证保持。
+- 浏览器实测：欢迎页无示例按钮与提示；命名“小满”后消息标签显示“小满”而非“助手”；中断长回复后用户消息与部分回复“杭州历史源头可追溯到”保留，并继续处理下一条；快答“嗯，不急”命中后最终仅一条 assistant 消息且以该快答为前缀继续（无重复旧片段）；高频率下后台候选经 Jev 放行后直接发送，不再二次生成；同上下文空闲期间 `hd-convo` 指纹稳定，不每 3 秒重复推理；长对话上翻后流式生成不改变滚动位置并出现“回到最新”，点击后回到底部；引导“稍后设置”保存输入名字；设置中显示“语音”“小型计算模型（可选）”等新分区；此前确认页/缓存/引导/调试/下载验证保持。
 
 
 ## Timeline
@@ -200,4 +201,16 @@ updated: "2026-12-30T00:35:42"
   kind: decision
   summary: "状态机收敛：快答作为助手回复前缀，完整回答只续写并合并为一条消息；后台持续思考直接生成候选主动话术并清洗，Jev 基于具体候选判断是否发送，通过后直接发送不二次生成；上下文签名未变时跳过重复推理，空闲 15 秒检查。浏览器验证单条消息续写、候选直发与空闲稳定。"
   source: frontend/src/store/useChatStore.ts
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T07:35:20
+  kind: decision
+  summary: "新增UI交互约束：滚动不抢位置、缓存确认删除/进度、语音设置区、更新横幅持久关闭、引导保留名字"
+  source: "2026-12-30 UI/交互评审修复"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T07:35:20
+  kind: decision
+  summary: "修复UI/交互评审项：ChatArea底部跟随与回到底部按钮；LoadingPanel仅在下载时提示缓存；ErrorPanel不再展示原始错误详情；引导稍后设置保存名字；DownloadPromptDialog焦点陷阱/初始焦点/描述关联；模型分区删除确认、删除文案、进度条、过期定位；更新横幅按过期签名持久关闭；语音分区含缓存管理与朗读开关；故事模型确认改为对话框。"
+  source: frontend/src/components
   affects: [local-chat-product-experience]

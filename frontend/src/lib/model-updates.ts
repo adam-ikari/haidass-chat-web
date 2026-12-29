@@ -4,7 +4,7 @@ import { getStoryModelStatus } from './story-model'
 import { getVisionStatus } from './vision'
 
 /** Check downloaded optional content for newer versions without blocking chat. */
-export async function hasOutdatedModels(): Promise<boolean> {
+export async function getOutdatedModelSignature(): Promise<string> {
   try {
     const statuses = await Promise.all([
       getSlowModelStatus(),
@@ -12,8 +12,11 @@ export async function hasOutdatedModels(): Promise<boolean> {
       getVisionStatus(),
       getSmallModelStatus(CALC_MODEL),
     ])
-    return statuses.some((status) => status.outdated)
+    return statuses
+      .map((status, index) => (status.outdated ? `${index}:${status.totalBytes}` : ''))
+      .filter(Boolean)
+      .join(',')
   } catch {
-    return false
+    return ''
   }
 }

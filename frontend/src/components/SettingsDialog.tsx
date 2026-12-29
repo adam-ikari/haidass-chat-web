@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Database, Download, RefreshCw, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -30,6 +30,12 @@ import {
   type SmallModelStatus,
 } from '@/lib/small-model'
 import { SLOW_MODEL, deleteSlowModel, downloadSlowModel, getSlowModelStatus } from '@/lib/slow-model'
+import {
+  SPEECH_MODEL,
+  deleteLocalSpeech,
+  installLocalSpeech,
+  isSpeechRecognitionSupported,
+} from '@/lib/speech'
 import { STORY_MODEL, deleteStoryModel, getStoryModelStatus } from '@/lib/story-model'
 import {
   VISION_MODEL,
@@ -59,6 +65,47 @@ const FREQUENCIES: { value: ProactiveFrequency; label: string }[] = [
   { value: 'medium', label: copy.freqMedium },
   { value: 'low', label: copy.freqLow },
 ]
+
+function ModelProgress({ pct, label }: { pct: number; label: string }) {
+  const width = Math.max(0, Math.min(100, pct))
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={width}
+      aria-valuetext={label}
+      className="h-2 w-full overflow-hidden rounded-full bg-secondary"
+    >
+      <div
+        className="h-full rounded-full bg-primary transition-[width] duration-150 motion-reduce:transition-none"
+        style={{ width: `${width}%` }}
+      />
+    </div>
+  )
+}
+
+function useOutdatedScroll(outdated: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  const target = useChatStore((s) => s.settingsTarget)
+  const clear = useChatStore((s) => s.clearSettingsTarget)
+  useEffect(() => {
+    if (target !== 'update' || !outdated) return
+    const first = document.querySelector('[data-outdated="true"]')
+    if (first === ref.current) {
+      ref.current?.scrollIntoView({ block: 'center' })
+      clear()
+    }
+  }, [target, outdated, clear])
+  return ref
+}
+
+function modelError(err: unknown, fallback: string): string {
+  return err instanceof DOMException && err.name === 'QuotaExceededError'
+    ? copy.modelStorageError
+    : fallback
+}
 
 
 function KnowledgeSection() {
@@ -285,9 +332,11 @@ function KnowledgeSection() {
 
 function SmallModelSection() {
   const [status, setStatus] = useState<SmallModelStatus | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const busy = busyAction !== null
 
   const refresh = useCallback(async () => {
     try {
@@ -312,7 +361,7 @@ function SmallModelSection() {
   }, [])
 
   const download = async () => {
-    setBusy(true)
+    setBusyAction('download')
     setProgress(0)
     setError(null)
     try {
@@ -324,14 +373,17 @@ function SmallModelSection() {
       })
     } catch (err) {
       console.warn('small model download failed', err)
-      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
+      setError(modelError(err, copy.modelDownloadError))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
+      setProgress(0)
     }
   }
 
   const remove = async () => {
-    setBusy(true)
+    setConfirmDelete(false)
+    setBusyAction('delete')
+    setProgress(0)
     setError(null)
     try {
       await duringModelUpdate(async () => {
@@ -340,17 +392,21 @@ function SmallModelSection() {
       })
     } catch (err) {
       console.warn('small model delete failed', err)
-      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
+      setError(modelError(err, copy.modelDeleteError))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
+      setProgress(0)
     }
   }
 
   const mb = `${(CALC_MODEL.totalBytes / 1e6).toFixed(0)} MB`
   const cached = !!status?.cached
   const outdated = !cached && !!status?.outdated
+  const scrollRef = useOutdatedScroll(outdated)
+  const busyLabel =
+    busyAction === 'download' ? copy.smallModelDownloading(progress) : copy.modelDeleting
   return (
-    <div className="flex flex-col gap-2 border-t pt-4">
+    <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
       <h3 className="text-sm font-medium">{copy.smallModelSectionTitle}</h3>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {copy.smallModelDesc(mb)}
@@ -364,9 +420,12 @@ function SmallModelSection() {
         <p className="text-xs leading-relaxed text-foreground">{copy.modelUpdateHint}</p>
       ) : null}
       {busy ? (
-        <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
-          {copy.smallModelDownloading(progress)}
-        </p>
+        <>
+          <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+            {busyLabel}
+          </p>
+          {busyAction === 'download' ? <ModelProgress pct={progress} label={busyLabel} /> : null}
+        </>
       ) : null}
       {error ? (
         <p className="text-xs text-destructive" role="alert">
@@ -374,42 +433,72 @@ function SmallModelSection() {
         </p>
       ) : null}
       <p className="text-xs leading-relaxed text-muted-foreground">{copy.smallModelHint}</p>
-      <div className="flex flex-wrap gap-2">
-        {!cached ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-11 gap-1.5 px-3 sm:h-9"
-            disabled={busy}
-            onClick={() => void download()}
-          >
-            <Download className="size-3.5" aria-hidden="true" />
-            {outdated ? copy.modelUpdate(mb) : copy.smallModelDownload(mb)}
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
-            disabled={busy}
-            onClick={() => void remove()}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" />
-            {copy.smallModelDelete}
-          </Button>
-        )}
-      </div>
+      {confirmDelete ? (
+        <div className="flex flex-col gap-2 rounded-md bg-muted/60 p-2">
+          <p className="text-xs leading-relaxed">{copy.modelDeleteConfirm}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 px-3 text-destructive hover:text-destructive sm:h-9"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              {copy.modelDeleteYes}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-11 px-3 sm:h-9"
+              disabled={busy}
+              onClick={() => setConfirmDelete(false)}
+            >
+              {copy.modelDeleteNo}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {!cached ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 gap-1.5 px-3 sm:h-9"
+              disabled={busy}
+              onClick={() => void download()}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              {outdated ? copy.modelUpdate(mb) : copy.smallModelDownload(mb)}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+              disabled={busy}
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              {copy.smallModelDelete}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
 
 function SlowModelSection() {
   const [status, setStatus] = useState<SmallModelStatus | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const busy = busyAction !== null
 
   const refresh = useCallback(async () => {
     try {
@@ -434,7 +523,7 @@ function SlowModelSection() {
   }, [])
 
   const download = async () => {
-    setBusy(true)
+    setBusyAction('download')
     setProgress(0)
     setError(null)
     try {
@@ -446,14 +535,17 @@ function SlowModelSection() {
       })
     } catch (err) {
       console.warn('slow model download failed', err)
-      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
+      setError(modelError(err, copy.modelDownloadError))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
+      setProgress(0)
     }
   }
 
   const remove = async () => {
-    setBusy(true)
+    setConfirmDelete(false)
+    setBusyAction('delete')
+    setProgress(0)
     setError(null)
     try {
       await duringModelUpdate(async () => {
@@ -462,17 +554,21 @@ function SlowModelSection() {
       })
     } catch (err) {
       console.warn('slow model delete failed', err)
-      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
+      setError(modelError(err, copy.modelDeleteError))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
+      setProgress(0)
     }
   }
 
   const mb = `${(SLOW_MODEL.totalBytes / 1e6).toFixed(0)} MB`
   const cached = !!status?.cached
   const outdated = !cached && !!status?.outdated
+  const scrollRef = useOutdatedScroll(outdated)
+  const busyLabel =
+    busyAction === 'download' ? copy.slowModelDownloading(progress) : copy.modelDeleting
   return (
-    <div className="flex flex-col gap-2 border-t pt-4">
+    <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
       <h3 className="text-sm font-medium">{copy.slowModelSectionTitle}</h3>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {copy.slowModelDesc(mb)}
@@ -486,9 +582,12 @@ function SlowModelSection() {
         <p className="text-xs leading-relaxed text-foreground">{copy.modelUpdateHint}</p>
       ) : null}
       {busy ? (
-        <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
-          {copy.slowModelDownloading(progress)}
-        </p>
+        <>
+          <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+            {busyLabel}
+          </p>
+          {busyAction === 'download' ? <ModelProgress pct={progress} label={busyLabel} /> : null}
+        </>
       ) : null}
       {error ? (
         <p className="text-xs text-destructive" role="alert">
@@ -496,42 +595,72 @@ function SlowModelSection() {
         </p>
       ) : null}
       <p className="text-xs leading-relaxed text-muted-foreground">{copy.slowModelHint}</p>
-      <div className="flex flex-wrap gap-2">
-        {!cached ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-11 gap-1.5 px-3 sm:h-9"
-            disabled={busy}
-            onClick={() => void download()}
-          >
-            <Download className="size-3.5" aria-hidden="true" />
-            {outdated ? copy.modelUpdate(mb) : copy.slowModelDownload(mb)}
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
-            disabled={busy}
-            onClick={() => void remove()}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" />
-            {copy.slowModelDelete}
-          </Button>
-        )}
-      </div>
+      {confirmDelete ? (
+        <div className="flex flex-col gap-2 rounded-md bg-muted/60 p-2">
+          <p className="text-xs leading-relaxed">{copy.modelDeleteConfirm}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 px-3 text-destructive hover:text-destructive sm:h-9"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              {copy.modelDeleteYes}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-11 px-3 sm:h-9"
+              disabled={busy}
+              onClick={() => setConfirmDelete(false)}
+            >
+              {copy.modelDeleteNo}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {!cached ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 gap-1.5 px-3 sm:h-9"
+              disabled={busy}
+              onClick={() => void download()}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              {outdated ? copy.modelUpdate(mb) : copy.slowModelDownload(mb)}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+              disabled={busy}
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              {copy.slowModelDelete}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
 
 function StoryModelSection() {
   const [status, setStatus] = useState<SmallModelStatus | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const busy = busyAction !== null
 
   const refresh = useCallback(async () => {
     try {
@@ -556,7 +685,7 @@ function StoryModelSection() {
   }, [])
 
   const download = async () => {
-    setBusy(true)
+    setBusyAction('download')
     setProgress(0)
     setError(null)
     try {
@@ -568,14 +697,17 @@ function StoryModelSection() {
       })
     } catch (err) {
       console.warn('story model download failed', err)
-      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
+      setError(modelError(err, copy.modelDownloadError))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
+      setProgress(0)
     }
   }
 
   const remove = async () => {
-    setBusy(true)
+    setConfirmDelete(false)
+    setBusyAction('delete')
+    setProgress(0)
     setError(null)
     try {
       await duringModelUpdate(async () => {
@@ -584,17 +716,21 @@ function StoryModelSection() {
       })
     } catch (err) {
       console.warn('story model delete failed', err)
-      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
+      setError(modelError(err, copy.modelDeleteError))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
+      setProgress(0)
     }
   }
 
   const mb = `${(STORY_MODEL.totalBytes / 1e6).toFixed(0)} MB`
   const cached = !!status?.cached
   const outdated = !cached && !!status?.outdated
+  const scrollRef = useOutdatedScroll(outdated)
+  const busyLabel =
+    busyAction === 'download' ? copy.storyModelDownloading(progress) : copy.modelDeleting
   return (
-    <div className="flex flex-col gap-2 border-t pt-4">
+    <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
       <h3 className="text-sm font-medium">{copy.storyModelSectionTitle}</h3>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {copy.storyModelDesc(mb)}
@@ -608,9 +744,12 @@ function StoryModelSection() {
         <p className="text-xs leading-relaxed text-foreground">{copy.modelUpdateHint}</p>
       ) : null}
       {busy ? (
-        <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
-          {copy.storyModelDownloading(progress)}
-        </p>
+        <>
+          <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+            {busyLabel}
+          </p>
+          {busyAction === 'download' ? <ModelProgress pct={progress} label={busyLabel} /> : null}
+        </>
       ) : null}
       {error ? (
         <p className="text-xs text-destructive" role="alert">
@@ -618,42 +757,72 @@ function StoryModelSection() {
         </p>
       ) : null}
       <p className="text-xs leading-relaxed text-muted-foreground">{copy.storyModelHint}</p>
-      <div className="flex flex-wrap gap-2">
-        {!cached ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-11 gap-1.5 px-3 sm:h-9"
-            disabled={busy}
-            onClick={() => void download()}
-          >
-            <Download className="size-3.5" aria-hidden="true" />
-            {outdated ? copy.modelUpdate(mb) : copy.storyModelDownload(mb)}
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
-            disabled={busy}
-            onClick={() => void remove()}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" />
-            {copy.storyModelDelete}
-          </Button>
-        )}
-      </div>
+      {confirmDelete ? (
+        <div className="flex flex-col gap-2 rounded-md bg-muted/60 p-2">
+          <p className="text-xs leading-relaxed">{copy.modelDeleteConfirm}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 px-3 text-destructive hover:text-destructive sm:h-9"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              {copy.modelDeleteYes}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-11 px-3 sm:h-9"
+              disabled={busy}
+              onClick={() => setConfirmDelete(false)}
+            >
+              {copy.modelDeleteNo}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {!cached ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 gap-1.5 px-3 sm:h-9"
+              disabled={busy}
+              onClick={() => void download()}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              {outdated ? copy.modelUpdate(mb) : copy.storyModelDownload(mb)}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+              disabled={busy}
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              {copy.storyModelDelete}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
 
 function VisionSection() {
   const [status, setStatus] = useState<VisionStatus | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const busy = busyAction !== null
 
   const refresh = useCallback(async () => {
     try {
@@ -678,7 +847,7 @@ function VisionSection() {
   }, [])
 
   const download = async () => {
-    setBusy(true)
+    setBusyAction('download')
     setProgress(0)
     setError(null)
     try {
@@ -690,14 +859,17 @@ function VisionSection() {
       })
     } catch (err) {
       console.warn('vision model download failed', err)
-      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
+      setError(modelError(err, copy.modelDownloadError))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
+      setProgress(0)
     }
   }
 
   const remove = async () => {
-    setBusy(true)
+    setConfirmDelete(false)
+    setBusyAction('delete')
+    setProgress(0)
     setError(null)
     try {
       await duringModelUpdate(async () => {
@@ -706,9 +878,10 @@ function VisionSection() {
       })
     } catch (err) {
       console.warn('vision model delete failed', err)
-      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
+      setError(modelError(err, copy.modelDeleteError))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
+      setProgress(0)
     }
   }
 
@@ -721,8 +894,11 @@ function VisionSection() {
   const cached = !!status?.cached
   const outdated = !cached && !!status?.outdated
   const enabled = !!status?.enabled
+  const scrollRef = useOutdatedScroll(outdated)
+  const busyLabel =
+    busyAction === 'download' ? copy.visionDownloading(progress) : copy.modelDeleting
   return (
-    <div className="flex flex-col gap-2 border-t pt-4">
+    <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
       <h3 className="text-sm font-medium">{copy.visionSectionTitle}</h3>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {copy.visionDesc(mb)}
@@ -736,9 +912,12 @@ function VisionSection() {
         <p className="text-xs leading-relaxed text-foreground">{copy.modelUpdateHint}</p>
       ) : null}
       {busy ? (
-        <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
-          {copy.visionDownloading(progress)}
-        </p>
+        <>
+          <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+            {busyLabel}
+          </p>
+          {busyAction === 'download' ? <ModelProgress pct={progress} label={busyLabel} /> : null}
+        </>
       ) : null}
       {error ? (
         <p className="text-xs text-destructive" role="alert">
@@ -746,45 +925,275 @@ function VisionSection() {
         </p>
       ) : null}
       <p className="text-xs leading-relaxed text-muted-foreground">{copy.visionHint}</p>
-      <div className="flex flex-wrap gap-2">
-        {!cached ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-11 gap-1.5 px-3 sm:h-9"
-            disabled={busy}
-            onClick={() => void download()}
-          >
-            <Download className="size-3.5" aria-hidden="true" />
-            {outdated ? copy.modelUpdate(mb) : copy.visionDownload(mb)}
-          </Button>
-        ) : (
-          <>
-            <Button
-              type="button"
-              variant={enabled ? 'secondary' : 'outline'}
-              size="sm"
-              className="h-11 px-3 sm:h-9"
-              disabled={busy}
-              aria-pressed={enabled}
-              onClick={() => void toggle()}
-            >
-              {enabled ? copy.visionDisable : copy.visionEnable}
-            </Button>
+      {confirmDelete ? (
+        <div className="flex flex-col gap-2 rounded-md bg-muted/60 p-2">
+          <p className="text-xs leading-relaxed">{copy.modelDeleteConfirm}</p>
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+              className="h-11 px-3 text-destructive hover:text-destructive sm:h-9"
               disabled={busy}
               onClick={() => void remove()}
             >
-              <Trash2 className="size-3.5" aria-hidden="true" />
-              {copy.visionDelete}
+              {copy.modelDeleteYes}
             </Button>
-          </>
-        )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-11 px-3 sm:h-9"
+              disabled={busy}
+              onClick={() => setConfirmDelete(false)}
+            >
+              {copy.modelDeleteNo}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {!cached ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 gap-1.5 px-3 sm:h-9"
+              disabled={busy}
+              onClick={() => void download()}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              {outdated ? copy.modelUpdate(mb) : copy.visionDownload(mb)}
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant={enabled ? 'secondary' : 'outline'}
+                size="sm"
+                className="h-11 px-3 sm:h-9"
+                disabled={busy}
+                aria-pressed={enabled}
+                onClick={() => void toggle()}
+              >
+                {enabled ? copy.visionDisable : copy.visionEnable}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+                disabled={busy}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                {copy.visionDelete}
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SpeechSection() {
+  const [unsupported] = useState(() => !isSpeechRecognitionSupported())
+  const [status, setStatus] = useState<SmallModelStatus | null>(null)
+  const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+  const autoSpeak = useChatStore((s) => s.autoSpeak)
+  const setAutoSpeak = useChatStore((s) => s.setAutoSpeak)
+  const busy = busyAction !== null
+
+  const refresh = useCallback(async () => {
+    if (unsupported) return
+    try {
+      setStatus(await getSmallModelStatus(SPEECH_MODEL))
+    } catch {
+      setStatus(null)
+    }
+  }, [unsupported])
+
+  useEffect(() => {
+    if (unsupported) return
+    let alive = true
+    getSmallModelStatus(SPEECH_MODEL)
+      .then((next) => {
+        if (alive) setStatus(next)
+      })
+      .catch(() => {
+        if (alive) setStatus(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [unsupported])
+
+  const download = async () => {
+    setBusyAction('download')
+    setProgress(0)
+    setError(null)
+    try {
+      await duringModelUpdate(async () => {
+        const installed = await installLocalSpeech((got, total) =>
+          setProgress(total ? Math.round((got / total) * 100) : 0),
+        )
+        if (!installed) throw new Error('speech model download failed')
+        await refresh()
+      })
+    } catch (err) {
+      console.warn('speech model download failed', err)
+      setError(modelError(err, copy.modelDownloadError))
+    } finally {
+      setBusyAction(null)
+      setProgress(0)
+    }
+  }
+
+  const remove = async () => {
+    setConfirmDelete(false)
+    setBusyAction('delete')
+    setProgress(0)
+    setError(null)
+    try {
+      await duringModelUpdate(async () => {
+        await deleteLocalSpeech()
+        await refresh()
+      })
+    } catch (err) {
+      console.warn('speech model delete failed', err)
+      setError(modelError(err, copy.modelDeleteError))
+    } finally {
+      setBusyAction(null)
+      setProgress(0)
+    }
+  }
+
+  const mb = `${(SPEECH_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+  const cached = !!status?.cached
+  const outdated = !unsupported && !cached && !!status?.outdated
+  const scrollRef = useOutdatedScroll(outdated)
+  const busyLabel =
+    busyAction === 'download' ? copy.speechSectionDownloading(progress) : copy.modelDeleting
+  return (
+    <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
+      <h3 className="text-sm font-medium">{copy.speechSectionTitle}</h3>
+      {unsupported ? (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {copy.speechSectionUnsupported}
+        </p>
+      ) : (
+        <>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {copy.speechModelDesc(mb)}
+          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Badge variant={cached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
+              {cached
+                ? copy.speechCached
+                : outdated
+                  ? copy.modelNeedsUpdate
+                  : copy.speechNotCached}
+            </Badge>
+          </div>
+          {outdated ? (
+            <p className="text-xs leading-relaxed text-foreground">{copy.modelUpdateHint}</p>
+          ) : null}
+          {busy ? (
+            <>
+              <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+                {busyLabel}
+              </p>
+              {busyAction === 'download' ? (
+                <ModelProgress pct={progress} label={busyLabel} />
+              ) : null}
+            </>
+          ) : null}
+          {error ? (
+            <p className="text-xs text-destructive" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {copy.speechSectionHint}
+          </p>
+          {confirmDelete ? (
+            <div className="flex flex-col gap-2 rounded-md bg-muted/60 p-2">
+              <p className="text-xs leading-relaxed">{copy.modelDeleteConfirm}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-11 px-3 text-destructive hover:text-destructive sm:h-9"
+                  disabled={busy}
+                  onClick={() => void remove()}
+                >
+                  {copy.modelDeleteYes}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-11 px-3 sm:h-9"
+                  disabled={busy}
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  {copy.modelDeleteNo}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {!cached ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-11 gap-1.5 px-3 sm:h-9"
+                  disabled={busy}
+                  onClick={() => void download()}
+                >
+                  <Download className="size-3.5" aria-hidden="true" />
+                  {outdated ? copy.modelUpdate(mb) : copy.speechSectionDownload(mb)}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+                  disabled={busy}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  {copy.speechSectionDelete}
+                </Button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      <div className="flex items-center justify-between gap-3 border-t pt-3">
+        <div className="min-w-0">
+          <p className="text-sm">{copy.autoSpeak}</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">{copy.autoSpeakHint}</p>
+        </div>
+        <Button
+          type="button"
+          role="switch"
+          aria-checked={autoSpeak}
+          aria-label={copy.autoSpeak}
+          variant={autoSpeak ? 'secondary' : 'outline'}
+          size="sm"
+          className="h-11 shrink-0 px-3 sm:h-9"
+          onClick={() => setAutoSpeak(!autoSpeak)}
+        >
+          {autoSpeak ? copy.proactiveOn : copy.proactiveOff}
+        </Button>
       </div>
     </div>
   )
@@ -967,6 +1376,7 @@ function SettingsForm() {
       </div>
 
       <KnowledgeSection />
+      <SpeechSection />
       <SmallModelSection />
       <SlowModelSection />
       {LANG === 'zh' ? <StoryModelSection /> : null}

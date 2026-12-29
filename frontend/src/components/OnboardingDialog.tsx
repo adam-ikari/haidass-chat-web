@@ -47,7 +47,7 @@ export function OnboardingDialog() {
     <Dialog
       open={onboardOpen}
       onOpenChange={(open) => {
-        if (!open) skipOnboarding()
+        if (!open) skipOnboarding(name)
       }}
     >
       <DialogContent className="max-h-[calc(100dvh-2rem)] gap-4 overflow-y-auto overscroll-contain sm:max-w-md">
@@ -88,7 +88,7 @@ export function OnboardingDialog() {
                   type="button"
                   variant={preset === name ? 'secondary' : 'outline'}
                   size="sm"
-                  className="h-9 px-2.5"
+                  className="h-11 px-2.5 sm:h-9"
                   aria-pressed={preset === name}
                   onClick={() => setName(preset)}
                 >
@@ -192,7 +192,7 @@ export function OnboardingDialog() {
             type="button"
             variant="ghost"
             className="h-11 sm:h-9"
-            onClick={() => skipOnboarding()}
+            onClick={() => skipOnboarding(name)}
           >
             {copy.onboardSkip}
           </Button>

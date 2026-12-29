@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
+import { STORY_MODEL } from '@/lib/story-model'
 import { useChatStore } from '@/store/useChatStore'
 
 const copy = COPY[LANG]
@@ -20,6 +21,9 @@ export function ConfirmDialogs() {
   const confirmNewChat = useChatStore((s) => s.confirmNewChat)
   const clearCache = useChatStore((s) => s.clearCache)
   const clearMemory = useChatStore((s) => s.clearMemory)
+  const confirmStoryDownload = useChatStore((s) => s.confirmStoryDownload)
+  const cancelStoryDownload = useChatStore((s) => s.cancelStoryDownload)
+  const storyMb = `${(STORY_MODEL.totalBytes / 1e6).toFixed(0)} MB`
 
   return (
     <>
@@ -95,6 +99,36 @@ export function ConfirmDialogs() {
               onClick={() => void clearCache()}
             >
               {copy.clearCacheConfirm}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={alert === 'storyDownload'}
+        onOpenChange={(open) => {
+          if (!open) cancelStoryDownload()
+        }}
+      >
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{copy.storyModelSectionTitle}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {copy.storyModelDownloadConfirm(storyMb)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              className="min-h-11 sm:min-h-0"
+              onClick={() => cancelStoryDownload()}
+            >
+              {copy.cancel}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="min-h-11 sm:min-h-0"
+              onClick={() => confirmStoryDownload()}
+            >
+              {copy.storyModelDownload(storyMb)}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

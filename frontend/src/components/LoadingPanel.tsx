@@ -10,6 +10,7 @@ const copy = COPY[LANG]
 export function LoadingPanel() {
   const loadText = useChatStore((s) => s.loadText)
   const loadPct = useChatStore((s) => s.loadPct)
+  const loadDownloading = useChatStore((s) => s.loadDownloading)
 
   return (
     <Card className="w-full max-w-xl shadow-sm" role="status" aria-live="polite">
@@ -18,7 +19,9 @@ export function LoadingPanel() {
           <Loader2 className="mt-0.5 size-5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="text-[15px] leading-relaxed [overflow-wrap:anywhere]">{loadText}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{copy.cachingHint}</p>
+            {loadDownloading ? (
+              <p className="mt-1 text-xs text-muted-foreground">{copy.cachingHint}</p>
+            ) : null}
           </div>
           <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{loadPct}%</span>
         </div>
