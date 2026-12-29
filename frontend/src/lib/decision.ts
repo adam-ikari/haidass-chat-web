@@ -4,7 +4,11 @@ import { DECISION_PROTOTYPE_TEXTS, DECISION_VECTORS } from './decision-vectors'
 
 export type Route = 'chat' | 'calc' | 'story' | 'code_calc'
 export type ImageAction = 'observe' | 'skip'
-export type OrchestrationMode = 'quick_only' | 'quick_then_full' | 'full_direct'
+export type OrchestrationMode =
+  | 'quick_only'
+  | 'quick_then_full'
+  | 'full_direct'
+  | 'story_serial'
 
 export interface CategoricalDecision<T extends string> {
   choice: T
@@ -182,7 +186,7 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
       orchestration: 'quick_then_full',
       orchestrationQuestion: {
         choice: 'quick_then_full',
-        scores: { quick_only: 0, quick_then_full: 1, full_direct: 0 },
+        scores: { quick_only: 0, quick_then_full: 1, full_direct: 0, story_serial: 0 },
         confidence: 1,
         margin: 0,
       },
@@ -273,6 +277,8 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
       ? orchestrationResult.choice
       : 'quick_then_full'
   if (route === 'story') {
+    orchestration = 'story_serial'
+  } else if (orchestration === 'story_serial') {
     orchestration = 'full_direct'
   } else if (
     orchestration === 'full_direct' &&

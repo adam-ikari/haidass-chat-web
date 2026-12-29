@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T16:30:40"
+updated: "2026-12-29T17:14:26"
 ---
 
 <!-- compiled_truth -->
@@ -145,4 +145,28 @@ updated: "2026-12-29T16:30:40"
   kind: decision
   summary: "去 AI 味与上下文连续性修复：buildChatSystem 移除会被小模型回声的“你是对方的朋友”，改为口语短句/只回应最后消息/记住已聊内容/客服套话清单与编造禁止；sanitizeAssistantReply 过滤元历史句子(刚才那版/没看到之前/记混等)与客服套话；Jev answer 原型补充这些失败样例并触发重写；空候选也重写。不引入固定回答表，仍由模型生成。"
   source: README.md
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T16:45:45
+  kind: note
+  summary: "设置里的可选下载说明只写用户收益、下载大小和可删除缓存，不提模型名、专家模型、路由、计算/故事/看图如何分配等技术细节。"
+  source: frontend/src/lib/i18n.ts
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T16:51:02
+  kind: note
+  summary: "交互原则：对话是全双工，不是一问一答。用户可在生成/朗读/故事分段流式回复期间继续输入或说话；新输入触发打断并立即排队处理，Jev 对最新用户话语重新路由，后台专家任务可被新回合取代。故事可分段多次流式输出，每段之间也可被用户插入打断。"
+  source: frontend/src/store/useChatStore.ts
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T17:14:26
+  kind: decision
+  summary: "语音输入改为本地 Whisper-Tiny q8 ONNX 流式识别（Transformers.js WASM，约 43.6MB，按需确认下载并缓存）；不再依赖浏览器 SpeechRecognition API；16k 采集、AEC、RMS VAD、900ms interim、750ms 静音提交；朗读时过滤回声并支持真实语音打断；提示容量由模型文件汇总动态计算。"
+  source: "2026-12-29 本地语音模型"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T17:14:26
+  kind: decision
+  summary: "新增可选慢速聊天模型 Qwen2.5-0.5B-Instruct q4f16（约 490MB，WebGPU 优先/WASM 回退，仅非故事场景，带记忆与知识 grounding）；故事采用独立 TinyStoriesAdv_92M 中文小模型（本地 int8 ONNX 约 96MB，按需确认并缓存），Jev 新增 story_serial 编排，分 3 段流式多条消息并可打断；英文暂回退基础引擎。"
+  source: "2026-12-29 模型分工与故事专家"
   affects: [frontend-webgpu-duplex]

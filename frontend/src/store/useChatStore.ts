@@ -17,7 +17,7 @@ import { HaidassTokenizer } from '@/lib/tokenizer'
 import type { InferenceEngine, BackendKind } from '@/lib/engine/types'
 import type { TokenEmbedder } from '@/lib/embedder'
 import { isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
-import { buildContext } from '@/lib/context'
+import { buildContext, composeSystem } from '@/lib/context'
 import { buildCalculationBlock, evaluateMathRequest } from '@/lib/calculator'
 import { decideTurn, judgeAnswer, verifyAnswer, type AnswerDecision } from '@/lib/decision'
 import {
@@ -33,6 +33,8 @@ import {
   runOneOffCalculation,
 } from '@/lib/small-model'
 import { observeImage } from '@/lib/vision'
+import { generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
+import { STORY_MODEL, generateStoryPart, isStoryModelCached } from '@/lib/story-model'
 import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
@@ -70,6 +72,7 @@ import {
   clearMemory as clearMemoryStore,
   getMemoryCount,
   initMemory,
+  retrieveRelevantMemory,
 } from '@/lib/memory'
 import {
   PROACTIVE_FREQ_MS,
@@ -644,7 +647,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let quickAccepted = false
       let quickAcceptedText = ''
       let quickTokens = 0
-      if (!stopRequested && orchestration !== 'full_direct') {
+      if (!stopRequested && orchestration !== 'full_direct' && orchestration !== 'story_serial') {
         set({ status: copy.thinking })
         try {
           const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 36) }
@@ -757,13 +760,149 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         set({ innerActive: false, pendingInner: '' })
       }
 
+      // Dedicated story expert: separate small Chinese story model, delivered
+      // as multiple streamed assistant messages. Each part is interruptible.
+      const precomputedAssistantMessages: ChatMessage[] = []
+      let storySerial = false
+      if (!stopRequested && isStory && orchestration === 'story_serial' && LANG === 'zh') {
+        let storyReady = await isStoryModelCached()
+        if (!storyReady) {
+          const mb = `${(STORY_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+          if (window.confirm(copy.storyModelDownloadConfirm(mb))) {
+            try {
+              set({ status: copy.storyModelDownloading(0) })
+              await downloadSmallModel(STORY_MODEL, {
+                onProgress: (got, total) =>
+                  set({
+                    status: copy.storyModelDownloading(
+                      total ? Math.round((got / total) * 100) : 0,
+                    ),
+                  }),
+              })
+              storyReady = true
+            } catch (err) {
+              console.warn('story model download failed', err)
+            }
+          }
+        }
+        if (storyReady) {
+        storySerial = true
+        let prompt = (innerThought || content).replace(/\s+/g, ' ').trim()
+        if (!prompt) prompt = content
+        if (!prompt.startsWith('从前')) prompt = `从前，${prompt}`
+        let combined = ''
+        let storyTokens = 0
+        try {
+          for (let part = 0; part < 3 && !stopRequested; part++) {
+            const partResult = await generateStoryPart({
+              prompt,
+              maxNewTokens: part === 0 ? 150 : 120,
+              temperature: Math.max(0.7, settings.temperature),
+              topP: settings.topP,
+              repetitionPenalty: 1.12,
+              shouldStop: () => stopRequested,
+              onToken: (cumulative) => {
+                const full = combined ? `${combined}\n\n${cumulative}` : cumulative
+                feedSpeech(full)
+                set({
+                  streaming: cumulative,
+                  status: copy.statusGenerating(Math.ceil(full.length / 1.5)),
+                })
+              },
+            })
+            if (stopRequested) break
+            let text = sanitizeAssistantReply(partResult.text)
+            if (text.startsWith(prompt)) text = text.slice(prompt.length).trim()
+            if (!text) break
+            precomputedAssistantMessages.push({
+              id: newMessageId(),
+              role: 'assistant',
+              content: text,
+            })
+            combined += (combined ? '\n\n' : '') + text
+            storyTokens += partResult.tokens
+            const nextPrompt = (prompt + text).replace(/\s+/g, ' ')
+            prompt = nextPrompt.length > 650 ? nextPrompt.slice(-650) : nextPrompt
+            await tick()
+            set({
+              messages: [...baseMessages, ...precomputedAssistantMessages],
+              streaming: '',
+            })
+            if (part < 2 && !stopRequested) {
+              await new Promise((resolve) => window.setTimeout(resolve, 300))
+            }
+          }
+        } catch (err) {
+          if (stopRequested) {
+            // keep any completed story parts
+          } else {
+            console.warn('story model failed, falling back to base engine', err)
+            storySerial = precomputedAssistantMessages.length > 0
+          }
+        }
+        if (precomputedAssistantMessages.length > 0) {
+          finalText = combined
+          gen.length = storyTokens
+        } else if (!stopRequested) {
+          storySerial = false
+          set({ streaming: '' })
+        }
+        }
+      }
+
       // Phase 2: generate a visible candidate, then let the local semantic
       // decision model adjudicate it; a rejected candidate is regenerated once
       // with a stricter hidden instruction and both candidates are arbitrated.
       const baseReplySystem =
         isStory && innerThought ? buildStoryReplySystem(innerThought) : buildReplySystem()
+      const buildSlowSystem = async (systemText: string): Promise<string> => {
+        const memory = await retrieveRelevantMemory(content, 360, (text) => tok.encode(text).length)
+        memoryUsed = memory.tokens
+        memoryCount = memory.count
+        const groundingNote =
+          LANG === 'zh'
+            ? '涉及事实、资料或知识时，只依据下面提供的参考、计算结果和对话内容；没有依据就直说不知道，不编造。'
+            : 'For facts, references, or knowledge, use only the provided references, computed results, and conversation; say you do not know instead of inventing.'
+        return composeSystem(`${systemText}\n${groundingNote}`, identityBlock, {
+          facts: factsBlock || undefined,
+          reference: referenceBlock || undefined,
+          observation: observationBlock || undefined,
+          memory: memory.text || undefined,
+        })
+      }
       const generateVisible = async (systemText: string): Promise<{ text: string; tokens: number }> => {
         gen.length = 0
+        if (!stopRequested && !isStory && (await isSlowModelCached())) {
+          try {
+            set({ status: copy.thinking })
+            await tick()
+            const system = await buildSlowSystem(systemText)
+            set({ memoryCount })
+            const res = await generateSlowReply({
+              system,
+              history: baseMessages,
+              maxNewTokens: Math.min(settings.maxNew, 300),
+              temperature: settings.temperature,
+              topP: settings.topP,
+              repetitionPenalty: settings.repPenalty,
+              shouldStop: () => stopRequested,
+              onToken: (cumulative) => {
+                feedSpeech(cumulative)
+                set({
+                  streaming: cumulative,
+                  status: copy.statusGenerating(Math.ceil(cumulative.length / 2)),
+                })
+              },
+            })
+            if (stopRequested) return { text: '', tokens: 0 }
+            gen.length = res.tokens
+            return { text: sanitizeAssistantReply(res.text), tokens: res.tokens }
+          } catch (err) {
+            if (stopRequested) return { text: '', tokens: 0 }
+            console.warn('slow model reply failed, falling back to base engine', err)
+            gen.length = 0
+          }
+        }
         const ctx = await buildContext({
           tokenizer: tok,
           embedder,
@@ -809,7 +948,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           ? '上一版回答未通过质量裁决，可能不够切题、完整或自然。请直接回答用户的问题，内容要具体、完整、符合常理，不要问候式敷衍或重复问题，也不要提及裁决过程。'
           : 'The previous draft failed quality adjudication and may be off-topic, incomplete, or unnatural. Answer the user directly with concrete, complete, sensible content; avoid filler, question repetition, or mentioning adjudication.'
       }
-      if (!stopRequested && !skipSlow) {
+      if (!stopRequested && !skipSlow && !storySerial) {
         const first = await generateVisible(baseReplySystem)
         let chosenText = first.text
         let chosenTokens = first.tokens
@@ -859,7 +998,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // question and verified facts/references; if incorrect, continue the
       // conversation internally to produce a natural correction message.
       let correctionText = ''
-      if (finalText && !stopRequested) {
+      if (finalText && !stopRequested && !storySerial) {
         set({ status: copy.thinking })
         await tick()
         const referenceForVerify = [factsBlock, referenceBlock, observationBlock]
@@ -873,41 +1012,61 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 ? '（请检查你刚才的回答。若其中有错误，或与已知事实、参考信息不一致，请直接用自然语言更正，给出正确答案。不要提到检查、裁决、提示词或内部流程。）'
                 : '(Check your previous answer. If anything is wrong or inconsistent with the known facts or references, correct it directly in natural language. Do not mention checking, adjudication, prompts, or internal processes.)'
             const corrSettings = { ...settings, maxNew: Math.min(settings.maxNew, 220) }
-            const corrCtx = await buildContext({
-              tokenizer: tok,
-              embedder,
-              history: [
-                ...baseMessages,
-                { id: newMessageId(), role: 'assistant', content: finalText },
-                { id: newMessageId(), role: 'user', content: cue },
-              ],
-              settings: corrSettings,
-              maxSeq,
-              systemBlock: buildReplySystem(),
-              identityBlock,
-              factsBlock: factsBlock || undefined,
-              referenceBlock: referenceBlock || undefined,
-              observationBlock: observationBlock || undefined,
-            })
-            await tick()
-            await eng.reset()
-            let corrLogits = await eng.prefill(corrCtx.ids)
-            const corrGen: number[] = []
-            for (let step = 0; step < corrCtx.maxNew; step++) {
-              if (stopRequested) break
-              const next = sampleNext(corrLogits, corrGen, corrSettings)
-              if (isStopToken(next)) break
-              corrGen.push(next)
-              if (step + 1 >= corrCtx.maxNew) break
-              corrLogits = await eng.step(next)
-              await tick()
-            }
-            if (!stopRequested) {
-              const candidate = sanitizeAssistantReply(tok.decode(corrGen).trim())
-              if (candidate) {
-                const verdict = await judgeAnswer(content, candidate)
-                if (verdict.accepted) correctionText = candidate
+            const corrHistory = [
+              ...baseMessages,
+              { id: newMessageId(), role: 'assistant' as const, content: finalText },
+              { id: newMessageId(), role: 'user' as const, content: cue },
+            ]
+            let candidate = ''
+            if (!stopRequested && !isStory && (await isSlowModelCached())) {
+              try {
+                const system = await buildSlowSystem(buildReplySystem())
+                const res = await generateSlowReply({
+                  system,
+                  history: corrHistory,
+                  maxNewTokens: corrSettings.maxNew,
+                  temperature: corrSettings.temperature,
+                  topP: corrSettings.topP,
+                  repetitionPenalty: corrSettings.repPenalty,
+                  shouldStop: () => stopRequested,
+                })
+                if (!stopRequested) candidate = sanitizeAssistantReply(res.text)
+              } catch (err) {
+                if (stopRequested) throw err
+                console.warn('slow model correction failed, falling back to base engine', err)
               }
+            }
+            if (!candidate && !stopRequested) {
+              const corrCtx = await buildContext({
+                tokenizer: tok,
+                embedder,
+                history: corrHistory,
+                settings: corrSettings,
+                maxSeq,
+                systemBlock: buildReplySystem(),
+                identityBlock,
+                factsBlock: factsBlock || undefined,
+                referenceBlock: referenceBlock || undefined,
+                observationBlock: observationBlock || undefined,
+              })
+              await tick()
+              await eng.reset()
+              let corrLogits = await eng.prefill(corrCtx.ids)
+              const corrGen: number[] = []
+              for (let step = 0; step < corrCtx.maxNew; step++) {
+                if (stopRequested) break
+                const next = sampleNext(corrLogits, corrGen, corrSettings)
+                if (isStopToken(next)) break
+                corrGen.push(next)
+                if (step + 1 >= corrCtx.maxNew) break
+                corrLogits = await eng.step(next)
+                await tick()
+              }
+              if (!stopRequested) candidate = sanitizeAssistantReply(tok.decode(corrGen).trim())
+            }
+            if (candidate && !stopRequested) {
+              const verdict = await judgeAnswer(content, candidate)
+              if (verdict.accepted) correctionText = candidate
             }
           } catch (err) {
             console.warn('answer correction failed', err)
@@ -936,19 +1095,26 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           speaker.flush()
           if (speechStream === speaker) speechStream = null
         }
-        const assistantId = newMessageId()
-        const assistantMessages: ChatMessage[] = finalText
-          ? [
-              { id: assistantId, role: 'assistant', content: finalText },
-              ...(correctionText
-                ? [{ id: newMessageId(), role: 'assistant' as const, content: correctionText }]
-                : []),
-            ]
-          : []
+        const assistantId = precomputedAssistantMessages[0]?.id ?? newMessageId()
+        const assistantMessages: ChatMessage[] =
+          precomputedAssistantMessages.length > 0
+            ? precomputedAssistantMessages
+            : finalText
+              ? [
+                  { id: assistantId, role: 'assistant', content: finalText },
+                  ...(correctionText
+                    ? [{ id: newMessageId(), role: 'assistant' as const, content: correctionText }]
+                    : []),
+                ]
+              : []
         const nextMessages = [...baseMessages, ...assistantMessages]
         saveMessages(nextMessages)
-        if (finalText) observeAssistantTurn(finalText)
-        if (correctionText) observeAssistantTurn(correctionText)
+        if (precomputedAssistantMessages.length > 0) {
+          for (const part of precomputedAssistantMessages) observeAssistantTurn(part.content)
+        } else {
+          if (finalText) observeAssistantTurn(finalText)
+          if (correctionText) observeAssistantTurn(correctionText)
+        }
         let nextInnerMap = get().innerMap
         if (finalText && innerThought) {
           saveInnerActivity(assistantId, innerThought)

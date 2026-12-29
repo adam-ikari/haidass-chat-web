@@ -12,8 +12,10 @@ export interface SmallModelSpec {
   repo: string
   displayName: string
   license: string
-  task: 'text-generation'
-  dtype: 'q8'
+  task: 'text-generation' | 'automatic-speech-recognition'
+  /** Same-origin directory (relative to the app root) for locally hosted assets. */
+  localBase?: string
+  dtype: 'q8' | 'q4f16'
   files: SmallModelFile[]
   totalBytes: number
   maxNewTokens: number
@@ -54,6 +56,10 @@ export const CALC_MODEL: SmallModelSpec = {
 }
 
 export function remoteModelUrl(spec: SmallModelSpec, filePath: string): string {
+  if (spec.localBase) {
+    const base = typeof window !== 'undefined' ? window.location.href : 'http://localhost/'
+    return new URL(`${spec.localBase}${filePath}`, base).href
+  }
   return `${MODEL_HOST}${spec.repo}/resolve/main/${filePath}`
 }
 

@@ -100,7 +100,7 @@ export interface Copy {
   starting: string
   micUnsupported: string
   speechError: string
-  speechDownloadConfirm: string
+  speechDownloadConfirm: (mb: string) => string
   speechDownloading: string
   speechUnavailable: string
   speechTimeout: string
@@ -160,6 +160,23 @@ export interface Copy {
   smallModelDelete: string
   smallModelDownloading: (pct: number) => string
   smallModelHint: string
+  slowModelSectionTitle: string
+  slowModelDesc: (mb: string) => string
+  slowModelCached: string
+  slowModelNotCached: string
+  slowModelDownload: (mb: string) => string
+  slowModelDelete: string
+  slowModelDownloading: (pct: number) => string
+  slowModelHint: string
+  storyModelSectionTitle: string
+  storyModelDesc: (mb: string) => string
+  storyModelCached: string
+  storyModelNotCached: string
+  storyModelDownload: (mb: string) => string
+  storyModelDelete: string
+  storyModelDownloading: (pct: number) => string
+  storyModelHint: string
+  storyModelDownloadConfirm: (mb: string) => string
   knowledgeSectionTitle: string
   knowledgeHint: string
   knowledgeMeta: (version: string, size: string) => string
@@ -299,7 +316,7 @@ const zh: Copy = {
   starting: '正在启动语音识别…',
   micUnsupported: '当前浏览器不支持语音识别',
   speechError: '语音识别不可用或未授权麦克风',
-  speechDownloadConfirm: '首次使用语音输入需要下载本机语音识别包，会消耗网络流量。现在下载吗？',
+  speechDownloadConfirm: (mb) => `首次使用语音输入需要下载约 ${mb} 的本机语音识别包，会消耗网络流量。现在下载吗？`,
   speechDownloading: '语音识别包正在下载，请稍后再试。',
   speechUnavailable: '这台设备暂不支持离线语音识别。',
   speechTimeout: '语音识别未启动，请检查麦克风权限或网络后重试',
@@ -359,6 +376,23 @@ const zh: Copy = {
   smallModelDelete: '删除缓存',
   smallModelDownloading: (pct) => `下载中… ${pct}%`,
   smallModelHint: '普通聊天不会用到它；第一次使用会先请你确认下载，之后可随时在设置里删除缓存。',
+  slowModelSectionTitle: '更完整的回复（可选）',
+  slowModelDesc: (mb) => `想让回复更完整一些，可以下载这个可选内容（约 ${mb}，会消耗网络流量）。`,
+  slowModelCached: '已缓存',
+  slowModelNotCached: '未缓存',
+  slowModelDownload: (mb) => `下载（约 ${mb}）`,
+  slowModelDelete: '删除缓存',
+  slowModelDownloading: (pct) => `下载中… ${pct}%`,
+  slowModelHint: '下载后回复会更完整；不想用时随时可以删除缓存。',
+  storyModelSectionTitle: '故事润色（可选）',
+  storyModelDesc: (mb) => `想让故事更生动一些，可以下载这个可选内容（约 ${mb}，会消耗网络流量）。`,
+  storyModelCached: '已缓存',
+  storyModelNotCached: '未缓存',
+  storyModelDownload: (mb) => `下载（约 ${mb}）`,
+  storyModelDelete: '删除缓存',
+  storyModelDownloading: (pct) => `下载中… ${pct}%`,
+  storyModelHint: '下载后故事会更连贯，并会分段慢慢讲出来；不想用时随时可以删除缓存。',
+  storyModelDownloadConfirm: (mb) => `想听更生动的故事，需要下载约 ${mb} 的故事内容，会消耗网络流量。现在下载吗？`,
   knowledgeSectionTitle: '本地知识库',
   knowledgeHint: '知识包下载后保存在本机，相关提问时会参考它回答。',
   knowledgeMeta: (version, size) => `版本 ${version} · ${size}`,
@@ -499,7 +533,7 @@ const en: Copy = {
   starting: 'Starting voice recognition…',
   micUnsupported: 'Voice recognition is not supported in this browser',
   speechError: 'Voice recognition unavailable or microphone permission denied',
-  speechDownloadConfirm: 'Voice input needs a one-time download of the on-device speech pack, which uses network data. Download now?',
+  speechDownloadConfirm: (mb) => `Voice input needs a one-time download of the on-device speech pack (~${mb}, uses network data). Download now?`,
   speechDownloading: 'The speech pack is downloading. Try again shortly.',
   speechUnavailable: 'Offline voice recognition is not available on this device.',
   speechTimeout: 'Voice recognition did not start. Check microphone permission or network and try again',
@@ -559,6 +593,23 @@ const en: Copy = {
   smallModelDelete: 'Delete cache',
   smallModelDownloading: (pct) => `Downloading… ${pct}%`,
   smallModelHint: 'Normal chat does not use it. The first use asks you to confirm the download; you can delete the cache in Settings at any time.',
+  slowModelSectionTitle: 'Fuller replies (optional)',
+  slowModelDesc: (mb) => `To make replies fuller, you can download this optional content (~${mb}, uses network data).`,
+  slowModelCached: 'Cached',
+  slowModelNotCached: 'Not cached',
+  slowModelDownload: (mb) => `Download (~${mb})`,
+  slowModelDelete: 'Delete cache',
+  slowModelDownloading: (pct) => `Downloading… ${pct}%`,
+  slowModelHint: 'Once downloaded, replies will be fuller. Delete the cache whenever you like.',
+  storyModelSectionTitle: 'Storytelling (optional)',
+  storyModelDesc: (mb) => `To make stories more vivid, you can download this optional content (~${mb}, uses network data).`,
+  storyModelCached: 'Cached',
+  storyModelNotCached: 'Not cached',
+  storyModelDownload: (mb) => `Download (~${mb})`,
+  storyModelDelete: 'Delete cache',
+  storyModelDownloading: (pct) => `Downloading… ${pct}%`,
+  storyModelHint: 'Once downloaded, stories flow more naturally and are told in short parts. Delete the cache whenever you like.',
+  storyModelDownloadConfirm: (mb) => `For more vivid stories, a story pack of about ${mb} needs to be downloaded and uses network data. Download now?`,
   knowledgeSectionTitle: 'Local knowledge packs',
   knowledgeHint: 'Downloaded packs stay on this device and are used as references for relevant questions.',
   knowledgeMeta: (version, size) => `Version ${version} · ${size}`,

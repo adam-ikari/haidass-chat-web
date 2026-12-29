@@ -11,6 +11,9 @@ import {
   isSpeechSynthesisSupported,
   getLocalSpeechState,
   installLocalSpeech,
+  SPEECH_MODEL,
+  getSpokenEchoSource,
+  isAssistantSpeaking,
   startRecognition,
   type RecognitionController,
   type RecognitionPhase,
@@ -118,6 +121,32 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
     [],
   )
 
+  const lastEchoAtRef = useRef(0)
+  const echoSource = () => {
+    const parts = [
+      getSpokenEchoSource(),
+      useChatStore.getState().streaming,
+      [...useChatStore.getState().messages].reverse().find((m) => m.role === 'assistant')?.content ?? '',
+    ]
+    return parts.join(' ').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  }
+
+  const isLikelyEcho = (transcript: string): boolean => {
+    if (!isAssistantSpeaking() && !getSpokenEchoSource()) return false
+    const source = echoSource()
+    const text = transcript.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+    if (!source || !text) return false
+    if (source.includes(text)) return true
+    if (text.length < 3) return false
+    let hits = 0
+    let total = 0
+    for (let i = 0; i < text.length - 1; i++) {
+      total++
+      if (source.includes(text.slice(i, i + 2))) hits++
+    }
+    return total > 0 && hits / total >= 0.65
+  }
+
   useEffect(() => {
     if (!pendingAttachments.length) return
     let alive = true
@@ -158,7 +187,8 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
       return
     }
     if (speechState === 'downloadable') {
-      if (!window.confirm(copy.speechDownloadConfirm)) return
+      const speechMb = `${(SPEECH_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+      if (!window.confirm(copy.speechDownloadConfirm(speechMb))) return
       const installed = await installLocalSpeech()
       if (!installed) {
         setVoiceError(copy.speechUnavailable)
@@ -168,12 +198,20 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
     baseRef.current = useChatStore.getState().input.trim()
     const controller = startRecognition({
       onInterim: (transcript) => {
+        if (isLikelyEcho(transcript)) {
+          lastEchoAtRef.current = performance.now()
+          return
+        }
         useChatStore.getState().bargeIn()
         const base = baseRef.current
         const sep = base && LANG === 'en' ? ' ' : ''
         setInput(base ? `${base}${sep}${transcript}` : transcript)
       },
       onFinal: (transcript) => {
+        if (isLikelyEcho(transcript)) {
+          lastEchoAtRef.current = performance.now()
+          return
+        }
         useChatStore.getState().bargeIn()
         const base = baseRef.current
         const sep = base && LANG === 'en' ? ' ' : ''

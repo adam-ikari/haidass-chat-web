@@ -29,6 +29,8 @@ import {
   getSmallModelStatus,
   type SmallModelStatus,
 } from '@/lib/small-model'
+import { SLOW_MODEL, deleteSlowModel, getSlowModelStatus } from '@/lib/slow-model'
+import { STORY_MODEL, deleteStoryModel, getStoryModelStatus } from '@/lib/story-model'
 import {
   VISION_MODEL,
   deleteVisionModel,
@@ -385,6 +387,234 @@ function SmallModelSection() {
   )
 }
 
+function SlowModelSection() {
+  const [status, setStatus] = useState<SmallModelStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await getSlowModelStatus())
+    } catch {
+      setStatus(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    getSlowModelStatus()
+      .then((next) => {
+        if (alive) setStatus(next)
+      })
+      .catch(() => {
+        if (alive) setStatus(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const download = async () => {
+    setBusy(true)
+    setProgress(0)
+    setError(null)
+    try {
+      await downloadSmallModel(SLOW_MODEL, {
+        onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+      })
+      await refresh()
+    } catch (err) {
+      console.warn('slow model download failed', err)
+      setError(copy.modelDownloadError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteSlowModel()
+      await refresh()
+    } catch (err) {
+      console.warn('slow model delete failed', err)
+      setError(copy.modelDownloadError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const mb = `${(SLOW_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+  const cached = !!status?.cached
+  return (
+    <div className="flex flex-col gap-2 border-t pt-4">
+      <h3 className="text-sm font-medium">{copy.slowModelSectionTitle}</h3>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {copy.slowModelDesc(mb)}
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Badge variant={cached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
+          {cached ? copy.slowModelCached : copy.slowModelNotCached}
+        </Badge>
+      </div>
+      {busy ? (
+        <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+          {copy.slowModelDownloading(progress)}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <p className="text-xs leading-relaxed text-muted-foreground">{copy.slowModelHint}</p>
+      <div className="flex flex-wrap gap-2">
+        {!cached ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 gap-1.5 px-3 sm:h-9"
+            disabled={busy}
+            onClick={() => void download()}
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            {copy.slowModelDownload(mb)}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+            disabled={busy}
+            onClick={() => void remove()}
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            {copy.slowModelDelete}
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function StoryModelSection() {
+  const [status, setStatus] = useState<SmallModelStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await getStoryModelStatus())
+    } catch {
+      setStatus(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    getStoryModelStatus()
+      .then((next) => {
+        if (alive) setStatus(next)
+      })
+      .catch(() => {
+        if (alive) setStatus(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const download = async () => {
+    setBusy(true)
+    setProgress(0)
+    setError(null)
+    try {
+      await downloadSmallModel(STORY_MODEL, {
+        onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+      })
+      await refresh()
+    } catch (err) {
+      console.warn('story model download failed', err)
+      setError(copy.modelDownloadError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteStoryModel()
+      await refresh()
+    } catch (err) {
+      console.warn('story model delete failed', err)
+      setError(copy.modelDownloadError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const mb = `${(STORY_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+  const cached = !!status?.cached
+  return (
+    <div className="flex flex-col gap-2 border-t pt-4">
+      <h3 className="text-sm font-medium">{copy.storyModelSectionTitle}</h3>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {copy.storyModelDesc(mb)}
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Badge variant={cached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
+          {cached ? copy.storyModelCached : copy.storyModelNotCached}
+        </Badge>
+      </div>
+      {busy ? (
+        <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+          {copy.storyModelDownloading(progress)}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <p className="text-xs leading-relaxed text-muted-foreground">{copy.storyModelHint}</p>
+      <div className="flex flex-wrap gap-2">
+        {!cached ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 gap-1.5 px-3 sm:h-9"
+            disabled={busy}
+            onClick={() => void download()}
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            {copy.storyModelDownload(mb)}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+            disabled={busy}
+            onClick={() => void remove()}
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            {copy.storyModelDelete}
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function VisionSection() {
   const [status, setStatus] = useState<VisionStatus | null>(null)
   const [busy, setBusy] = useState(false)
@@ -696,6 +926,8 @@ function SettingsForm() {
 
       <KnowledgeSection />
       <SmallModelSection />
+      <SlowModelSection />
+      {LANG === 'zh' ? <StoryModelSection /> : null}
       <VisionSection />
 
       <div className="flex flex-col gap-2 border-t pt-4">

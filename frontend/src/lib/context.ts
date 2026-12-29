@@ -36,7 +36,7 @@ function systemTemplate(text: string): string {
   return `<|im_start|>system\n${text}<|im_end|>\n`
 }
 
-function composeSystem(
+export function composeSystem(
   systemBlock: string,
   identityBlock: string,
   blocks: { facts?: string; reference?: string; observation?: string; memory?: string },

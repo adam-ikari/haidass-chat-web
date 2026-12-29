@@ -70,6 +70,22 @@ jobs:
         run: |
           python3 scripts/convert.py
           python3 scripts/convert_embed.py
+      - name: Cache story model
+        id: story-cache
+        uses: actions/cache@v4
+        with:
+          path: web/model-story
+          key: haidass-story-v1-${{ hashFiles('scripts/convert_story.py') }}
+      - name: Install story conversion deps
+        if: steps.story-cache.outputs.cache-hit != 'true'
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.0
+          pip install transformers==4.46.3 tokenizers==0.20.3 optimum==1.23.0 onnx==1.23.2 onnxruntime==1.23.2 onnxscript==0.7.2
+      - name: Convert story model
+        if: steps.story-cache.outputs.cache-hit != 'true'
+        env:
+          HF_ENDPOINT: https://huggingface.co
+        run: python3 scripts/convert_story.py
       - name: Ensure .nojekyll
         run: mkdir -p web && touch web/.nojekyll
       - uses: actions/configure-pages@v5
