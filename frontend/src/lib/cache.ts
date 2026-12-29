@@ -1,4 +1,4 @@
-import { CACHE_NAME, EMBED_BASE, MODEL_BASE } from './config'
+import { CACHE_NAME, EMBED_BASE, MODEL_BASE, type Manifest } from './config'
 
 let cachePromise: Promise<Cache | null> | null = null
 
@@ -38,19 +38,58 @@ export async function openModelCache(): Promise<Cache | null> {
   return cachePromise
 }
 
-export async function isModelCached(): Promise<boolean> {
+export type ModelCacheState = 'cached' | 'outdated' | 'not-cached'
+
+async function fetchJsonForCheck<T>(path: string): Promise<T | null> {
+  const url = new URL(path, window.location.href).href
+  try {
+    const res = await fetch(url, { cache: 'no-store' })
+    if (res.ok) return (await res.json()) as T
+  } catch {
+    // fall back to cached metadata when offline
+  }
   const cache = await openModelCache()
-  if (!cache) return false
+  if (cache) {
+    try {
+      const hit = await cache.match(url)
+      if (hit) return (await hit.json()) as T
+    } catch {
+      // ignore corrupt cache metadata
+    }
+  }
+  return null
+}
+
+/** Check whether current model content is cached, outdated, or never downloaded. */
+export async function getModelCacheState(): Promise<ModelCacheState> {
+  const cache = await openModelCache()
+  if (!cache) return 'not-cached'
   try {
     const base = weightsBaseUrl()
     const embed = new URL('onnx/model_quantized.onnx', embedBaseUrl()).href
     const keys = await cache.keys()
-    return (
-      keys.some((req) => req.url === base || req.url.startsWith(`${base}?`)) &&
-      keys.some((req) => req.url === embed)
+    const weightKeys = keys.filter((req) => req.url === base || req.url.startsWith(`${base}?`))
+    const hasEmbed = keys.some((req) => req.url === embed)
+    if (!weightKeys.length && !hasEmbed) return 'not-cached'
+    if (!weightKeys.length || !hasEmbed) return 'outdated'
+    const manifest = await fetchJsonForCheck<Manifest>(`${MODEL_BASE}manifest.json`)
+    if (manifest?.weightsId) {
+      const expected = `${base}?v=${manifest.weightsId}`
+      if (!weightKeys.some((req) => req.url === expected)) return 'outdated'
+    }
+    const embedManifest = await fetchJsonForCheck<{ files?: { path: string }[] }>(
+      `${EMBED_BASE}manifest.json`,
     )
+    if (embedManifest?.files?.length) {
+      const cached = new Set(keys.map((req) => req.url))
+      const missing = embedManifest.files.some(
+        (file) => !cached.has(new URL(`${EMBED_BASE}${file.path}`, window.location.href).href),
+      )
+      if (missing) return 'outdated'
+    }
+    return 'cached'
   } catch {
-    return false
+    return 'not-cached'
   }
 }
 

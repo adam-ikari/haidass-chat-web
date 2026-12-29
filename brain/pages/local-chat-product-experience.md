@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T23:34:53"
+updated: "2026-12-29T23:39:58"
 ---
 
 <!-- compiled_truth -->
@@ -140,5 +140,11 @@ updated: "2026-12-29T23:34:53"
 - time: 2026-12-29T23:34:53
   kind: decision
   summary: "下载/更新期间静默暂停对话，不显示“对话已暂停”或“正在更新内容”文案，仅通过禁用发送与暂停后台活动体现，符合最小惊讶原则；语音/图片下载确认说明也去掉暂停提示，仅显示内容用途、体积与流量提示。"
+  source: "chat+code"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T23:39:58
+  kind: decision
+  summary: "不做后台自动更新：启动时只检查已缓存的主模型权重版本与 embedding 文件是否完整，若过期则停在更新门槛页，由用户点击更新后才下载，不在后台静默下载新版本；可选模型更新也仅在用户主动点击/确认下载时发生。"
   source: "chat+code"
   affects: [local-chat-product-experience]

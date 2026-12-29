@@ -23,9 +23,12 @@ export interface Copy {
   gateTitle: (label: string) => string
   gateBody: (mb: number) => string
   gateCachedBody: string
+  gateOutdatedBody: (mb: number) => string
   gateCached: string
   gateNeedsDownload: (mb: number) => string
+  gateNeedsUpdate: (mb: number) => string
   gateConfirmDownload: (label: string, mb: number) => string
+  gateConfirmUpdate: (label: string, mb: number) => string
   gateConfirmCached: (label: string) => string
   gateNote: string
   modelLabel: string
@@ -249,9 +252,13 @@ const zh: Copy = {
   gateBody: (mb) =>
     `需要下载约 ${mb} MB 的内容并缓存到这台设备，之后打开就不用再下载。下载会使用网络流量，移动网络下可能产生费用。下载期间请保持页面打开。`,
   gateCachedBody: '内容已缓存在这台设备上，打开即可聊天，不需要再下载。',
+  gateOutdatedBody: (mb) =>
+    `这台设备上已下载的内容需要更新，不会在后台自动下载。更新需要重新下载约 ${mb} MB，完成后即可继续使用。`,
   gateCached: '已缓存，可以直接开始',
   gateNeedsDownload: (mb) => `需要下载约 ${mb} MB`,
+  gateNeedsUpdate: (mb) => `需要更新，重新下载约 ${mb} MB`,
   gateConfirmDownload: (_label, mb) => `下载并开始聊天（约 ${mb} MB）`,
+  gateConfirmUpdate: (_label, mb) => `更新并开始聊天（约 ${mb} MB）`,
   gateConfirmCached: (_label) => '开始聊天',
   gateNote: '下载完成后会缓存在这台设备上；聊天记录和记忆会另行保存在本机。',
   modelLabel: '中文聊天',
@@ -479,9 +486,13 @@ const en: Copy = {
   gateBody: (mb) =>
     `This downloads about ${mb} MB once and caches it on this device, so future visits do not download again. Downloading uses network data and may cost money on mobile data. Keep this page open while it downloads.`,
   gateCachedBody: 'The content is cached on this device. Open it and chat without downloading again.',
+  gateOutdatedBody: (mb) =>
+    `Downloaded content on this device needs an update and will not update in the background. Updating downloads about ${mb} MB again, then you can continue.`,
   gateCached: 'Cached, ready to start',
   gateNeedsDownload: (mb) => `About ${mb} MB to download`,
+  gateNeedsUpdate: (mb) => `Update needed; about ${mb} MB to download again`,
   gateConfirmDownload: (_label, mb) => `Download and start chatting (about ${mb} MB)`,
+  gateConfirmUpdate: (_label, mb) => `Update and start chatting (about ${mb} MB)`,
   gateConfirmCached: (_label) => 'Start chatting',
   gateNote: 'Once downloaded, it is cached on this device. Chat history and memory are saved separately.',
   modelLabel: 'English chat',

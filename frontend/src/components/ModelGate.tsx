@@ -17,6 +17,7 @@ const copy = COPY[LANG]
 
 export function ModelGate() {
   const gateCached = useChatStore((s) => s.gateCached)
+  const gateOutdated = useChatStore((s) => s.gateOutdated)
   const confirmDownload = useChatStore((s) => s.confirmDownload)
   const openInfo = useChatStore((s) => s.openInfo)
 
@@ -37,11 +38,19 @@ export function ModelGate() {
             ) : (
               <Download className="size-3.5" aria-hidden="true" />
             )}
-            {gateCached ? copy.gateCached : copy.gateNeedsDownload(APPROX_MODEL_MB)}
+            {gateCached
+              ? copy.gateCached
+              : gateOutdated
+                ? copy.gateNeedsUpdate(APPROX_MODEL_MB)
+                : copy.gateNeedsDownload(APPROX_MODEL_MB)}
           </Badge>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          {gateCached ? copy.gateCachedBody : copy.gateBody(APPROX_MODEL_MB)}
+          {gateCached
+            ? copy.gateCachedBody
+            : gateOutdated
+              ? copy.gateOutdatedBody(APPROX_MODEL_MB)
+              : copy.gateBody(APPROX_MODEL_MB)}
         </p>
         <Button
           type="button"
@@ -52,7 +61,9 @@ export function ModelGate() {
           <Download className="size-4 shrink-0" aria-hidden="true" />
           {gateCached
             ? copy.gateConfirmCached(copy.modelLabel)
-            : copy.gateConfirmDownload(copy.modelLabel, APPROX_MODEL_MB)}
+            : gateOutdated
+              ? copy.gateConfirmUpdate(copy.modelLabel, APPROX_MODEL_MB)
+              : copy.gateConfirmDownload(copy.modelLabel, APPROX_MODEL_MB)}
         </Button>
       </CardContent>
       <CardFooter className="flex-col items-start gap-2">

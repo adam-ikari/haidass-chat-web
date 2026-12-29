@@ -11,7 +11,7 @@ import {
   type Settings,
 } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
-import { deleteModelWeightsFromCache, isModelCached } from '@/lib/cache'
+import { deleteModelWeightsFromCache, getModelCacheState } from '@/lib/cache'
 import { loadRuntime } from '@/lib/loader'
 import { HaidassTokenizer } from '@/lib/tokenizer'
 import type { InferenceEngine, BackendKind } from '@/lib/engine/types'
@@ -352,6 +352,7 @@ export interface ChatState {
   loadText: string
   loadPct: number
   gateCached: boolean
+  gateOutdated: boolean
   cacheState: 'cached' | 'not-cached'
   modelUpdateAvailable: boolean
   modelUpdateDismissed: boolean
@@ -443,6 +444,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   loadText: copy.loadingPreparing,
   loadPct: 0,
   gateCached: false,
+  gateOutdated: false,
   cacheState: 'not-cached',
   modelUpdateAvailable: false,
   modelUpdateDismissed: false,
@@ -478,9 +480,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   init: () => {
     if (initPromise) return initPromise
     initPromise = (async () => {
-      const cached = await isModelCached()
-      set({ gateCached: cached, cacheState: cached ? 'cached' : 'not-cached' })
-      if (cached) await get().loadModel()
+      const state = await getModelCacheState()
+      set({
+        gateCached: state === 'cached',
+        gateOutdated: state === 'outdated',
+        cacheState: state === 'cached' ? 'cached' : 'not-cached',
+      })
+      if (state === 'cached') await get().loadModel()
       else set({ phase: 'gate' })
     })()
     return initPromise
@@ -555,6 +561,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         weightSource: rt.weightSource,
         cacheState: cached ? 'cached' : 'not-cached',
         gateCached: cached,
+        gateOutdated: false,
         readyStatus,
         status: readyStatus,
         loadPct: 100,
@@ -598,6 +605,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     set({
       alert: null,
       gateCached: false,
+      gateOutdated: false,
       cacheState: 'not-cached',
       status: copy.cacheCleared,
       readyStatus: copy.cacheCleared,
