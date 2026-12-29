@@ -15,6 +15,12 @@ const REPLY_ECHO_RE =
 const INNER_LEAK_RE =
   /(内心(?:的)?想法|心里(?:的)?想法|刚才(?:的)?想法|内心活动|内心独白|思考过程|推理过程|系统提示|提示词|上下文|对话历史|故事大纲|大纲|outline|你刚才那句[“"][^”"]*[“"]|private thought|inner thought|thinking process|chain of thought|system prompt|conversation history)/i
 
+const META_HISTORY_RE =
+  /(刚才那版|上一版|上一轮回答|初步回答|草稿|内部流程|没看到之前|没看到前面|看不到之前|无法看到之前|没看到(?:你的)?对话|记混了|记错了|没发出来|补一下刚才|内心想法|裁决过程|previous draft|last draft|draft reply|preliminary reply|internal process|adjudicat|cannot see (?:the )?(?:previous|earlier|your) (?:conversation|message|messages)|did you misremember|misremembered|repeat it so I can|send it again)/i
+
+const AI_TONE_RE =
+  /(希望[^。！？\n]{0,14}帮助|还有什么(?:可以|需要)?(?:帮|帮助)|很高兴(?:为您|为你)?(?:服务|解答)|如果您还有|随时(?:为|向)我提问|有什么我可以帮|让我来(?:帮你|为你)|当然可以[，！!]|以下(?:是|为)我|let me know if you (?:need|have)|hope (?:this|that) helps|i(?:'m| am) here to help|feel free to ask|happy to help|certainly[!,])/i
+
 function stripStageDirections(text: string): string {
   return text
     .replace(/<\|[^>]*\|>/g, '')
@@ -82,7 +88,9 @@ export function sanitizeAssistantReply(text: string): string {
         s.length > 0 &&
         !AI_SELF_RE.test(s) &&
         !REPLY_ECHO_RE.test(s) &&
-        !INNER_LEAK_RE.test(s),
+        !INNER_LEAK_RE.test(s) &&
+        !META_HISTORY_RE.test(s) &&
+        !AI_TONE_RE.test(s),
     )
   return joinSentences(kept)
 }

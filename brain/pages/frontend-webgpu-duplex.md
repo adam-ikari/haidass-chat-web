@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T16:20:09"
+updated: "2026-12-29T16:30:40"
 ---
 
 <!-- compiled_truth -->
@@ -140,3 +140,9 @@ updated: "2026-12-29T16:20:09"
   summary: "Jev 动态编排与裁决：decision.ts 新增 orchestration(quick_only|quick_then_full|full_direct)、answer(accept|revise|leak)、verify(correct|incorrect) 三组原型向量；快回答先生成≤36token候选并经 answer 裁决，通过才显示；quick_only 通过即结束，quick_then_full 后台并行跑计算/Lua沙箱/知识检索/图片观察，再生成完整回答替换并经 answer 裁决与一次重写；保存前 verify 判断正确性，错误时内部追加一轮对话生成修正消息。数值事实用确定性数字一致性兜底。"
   source: README.md
   affects: [local-chat-product-experience]
+
+- time: 2026-12-29T16:30:40
+  kind: decision
+  summary: "去 AI 味与上下文连续性修复：buildChatSystem 移除会被小模型回声的“你是对方的朋友”，改为口语短句/只回应最后消息/记住已聊内容/客服套话清单与编造禁止；sanitizeAssistantReply 过滤元历史句子(刚才那版/没看到之前/记混等)与客服套话；Jev answer 原型补充这些失败样例并触发重写；空候选也重写。不引入固定回答表，仍由模型生成。"
+  source: README.md
+  affects: [frontend-webgpu-duplex]

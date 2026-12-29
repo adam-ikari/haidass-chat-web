@@ -246,15 +246,15 @@ export function observeInnerThought(text: string): void {
 /** Shared conversational style for the local model; no canned replies. */
 export function buildChatSystem(): string {
   return LANG === 'zh'
-    ? '你是对方的朋友，用自然口语聊天。接住对方说的细节，说说你的感受或联想，再多聊几句。'
-    : 'You are their friend; chat in natural spoken language. Pick up the details they mention, share your reaction or thoughts, and keep talking for a few more sentences.'
+    ? '像平时聊天那样自然接话，句子短一点、具体一点，直接回应对方最后一条消息。记得刚聊过的内容，不说客服套话，不列清单、不总结，也不编造对方没说过的话。'
+    : 'Reply like everyday conversation: shorter, concrete sentences that respond directly to the last message. Keep track of what was just said, skip customer-service clichés, lists, and summaries, and never invent things they did not say.'
 }
 
 /** Private inner-activity instruction: the model thinks before replying. */
 export function buildInnerSystem(): string {
   return LANG === 'zh'
-    ? '你是对方的朋友。先在心里用第一人称冒出一两句真实反应和想法，想想对方这句话让你在意什么、想追问什么；只写内心想法，不对对方说话。'
-    : 'You are their friend. First let one or two real reactions or thoughts arise in first person about what the other person said and what you want to ask; write only your private thoughts, not a reply.'
+    ? '先在心里用第一人称冒出一两句真实反应和想法，想想对方这句话让你在意什么、想追问什么；只写内心想法，不对对方说话。'
+    : 'First let one or two real reactions or thoughts arise in first person about what the other person said and what you want to ask; write only your private thoughts, not a reply.'
 }
 
 /**

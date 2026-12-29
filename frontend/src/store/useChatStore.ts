@@ -813,8 +813,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         const first = await generateVisible(baseReplySystem)
         let chosenText = first.text
         let chosenTokens = first.tokens
-        if (first.text && !stopRequested) {
-          const firstVerdict = await judgeAnswer(content, first.text)
+        if (!stopRequested) {
+          const firstVerdict: AnswerDecision = first.text
+            ? await judgeAnswer(content, first.text)
+            : {
+                choice: 'revise',
+                scores: { accept: 0, revise: 1, leak: 0 },
+                raw: { accept: 0, revise: 1, leak: 0 },
+                confidence: 1,
+                margin: 1,
+                accepted: false,
+                reason: 'revise',
+                source: 'semantic-decision-model',
+              }
           if (!firstVerdict.accepted && !stopRequested) {
             set({ status: copy.thinking })
             await tick()
@@ -833,7 +844,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             if (useSecond) {
               chosenText = second.text
               chosenTokens = second.tokens
-            } else {
+            } else if (first.text) {
               chosenText = first.text
               chosenTokens = first.tokens
               set({ streaming: first.text })
