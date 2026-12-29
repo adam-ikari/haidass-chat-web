@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T19:12:52"
+updated: "2026-12-29T19:17:11"
 ---
 
 <!-- compiled_truth -->
@@ -187,4 +187,10 @@ updated: "2026-12-29T19:12:52"
   kind: decision
   summary: "快模型定位为独立极小模型常驻 Worker，首 token 目标 <300ms，首句 12-24 token 立即流式展示；Jev 路由/质量裁决不阻塞首答，完整/慢速模型后台继续；当前主模型 quick 路径实测会阻塞主线程且首个可见回复超过 20s，不符合快模型要求，需独立 fast worker（候选复用已缓存的 SmolLM2-135M 权重或更小模型）。"
   source: "2026-12-29 实时首答架构"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T19:17:11
+  kind: decision
+  summary: "大文件下载流式 cache.put 在部分浏览器（如 Safari）可能失败；downloadSmallModel 增加第二次缓冲下载回退（读完全部字节后写入 Cache Storage），保留流式优先与重试/清理，兼顾内存与兼容性。"
+  source: "2026-12-29 下载兼容回退"
   affects: [frontend-webgpu-duplex]

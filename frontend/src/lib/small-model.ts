@@ -129,38 +129,77 @@ export async function downloadSmallModel(
       const alt = `https://huggingface.co/${spec.repo}/resolve/main/${file.path}`
       if (alt !== url) candidates.push(alt)
     }
-    for (let attempt = 0; attempt < 2 && !finished; attempt++) {
-      let res: Response | null = null
-      let fetchError: unknown = null
+    const fetchFile = async (reload: boolean): Promise<Response> => {
+      let lastError: unknown = null
       for (const candidate of candidates) {
         try {
-          const r = await fetch(candidate, attempt === 0 ? undefined : { cache: 'reload' })
-          if (!r.ok) throw new Error(`${file.path}: HTTP ${r.status}`)
-          res = r
-          break
+          const response = await fetch(
+            candidate,
+            reload ? { cache: 'reload' } : undefined,
+          )
+          if (!response.ok) throw new Error(`${file.path}: HTTP ${response.status}`)
+          return response
         } catch (err) {
-          fetchError = err
+          lastError = err
         }
       }
+      throw lastError ?? new Error(`${file.path}: download failed`)
+    }
+    for (let attempt = 0; attempt < 2 && !finished; attempt++) {
       try {
-        if (!res) throw fetchError ?? new Error(`${file.path}: download failed`)
-        if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
-        const [streamA, streamB] = res.body.tee()
-        const copy = new Response(streamB, { status: res.status, headers: res.headers })
-        const putPromise = cache.put(url, copy)
-        const reader = streamA.getReader()
-        let fileGot = 0
-        for (;;) {
-          const { done: streamDone, value } = await reader.read()
-          if (streamDone) break
-          fileGot += value.byteLength
-          callbacks?.onProgress?.(done + fileGot, total)
+        const res = await fetchFile(attempt > 0)
+        if (attempt === 0) {
+          // Streaming into Cache Storage is memory-light; supported by modern browsers.
+          if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
+          const [streamA, streamB] = res.body.tee()
+          const copy = new Response(streamB, { status: res.status, headers: res.headers })
+          const putPromise = cache.put(url, copy)
+          const reader = streamA.getReader()
+          let fileGot = 0
+          for (;;) {
+            const { done: streamDone, value } = await reader.read()
+            if (streamDone) break
+            fileGot += value.byteLength
+            callbacks?.onProgress?.(done + fileGot, total)
+          }
+          await putPromise
+          if (file.bytes && fileGot !== file.bytes) {
+            throw new Error(`${file.path}: size mismatch (${fileGot} != ${file.bytes})`)
+          }
+          done += fileGot
+        } else {
+          // Fallback for browsers that reject streamed cache entries: read fully
+          // then store a materialized response.
+          if (!res.body) {
+            const buf = new Uint8Array(await res.arrayBuffer())
+            if (file.bytes && buf.byteLength !== file.bytes) {
+              throw new Error(`${file.path}: size mismatch (${buf.byteLength} != ${file.bytes})`)
+            }
+            const headers = new Headers(res.headers)
+            headers.set('content-length', String(buf.byteLength))
+            await cache.put(url, new Response(buf, { status: 200, headers }))
+            done += buf.byteLength
+          } else {
+            const reader = res.body.getReader()
+            const chunks: Uint8Array[] = []
+            let fileGot = 0
+            for (;;) {
+              const { done: streamDone, value } = await reader.read()
+              if (streamDone) break
+              chunks.push(value)
+              fileGot += value.byteLength
+              callbacks?.onProgress?.(done + fileGot, total)
+            }
+            if (file.bytes && fileGot !== file.bytes) {
+              throw new Error(`${file.path}: size mismatch (${fileGot} != ${file.bytes})`)
+            }
+            const headers = new Headers(res.headers)
+            headers.set('content-length', String(fileGot))
+            const blob = new Blob(chunks as unknown as BlobPart[], { type: headers.get('content-type') || 'application/octet-stream' })
+            await cache.put(url, new Response(blob, { status: 200, headers }))
+            done += fileGot
+          }
         }
-        await putPromise
-        if (file.bytes && fileGot !== file.bytes) {
-          throw new Error(`${file.path}: size mismatch (${fileGot} != ${file.bytes})`)
-        }
-        done += fileGot
         callbacks?.onProgress?.(done, total)
         finished = true
       } catch (err) {
