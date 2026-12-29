@@ -380,7 +380,7 @@ export interface ChatState {
   calcPromptBusy: boolean
   calcPromptPct: number
   calcPromptError: string | null
-  visionPrompt: string | null
+  visionPrompt: boolean
   visionPromptBusy: boolean
   visionPromptPct: number
   visionPromptError: string | null
@@ -472,7 +472,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   calcPromptBusy: false,
   calcPromptPct: 0,
   calcPromptError: null,
-  visionPrompt: null,
+  visionPrompt: false,
   visionPromptBusy: false,
   visionPromptPct: 0,
   visionPromptError: null,
@@ -728,6 +728,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       pendingAttachments: [...get().pendingAttachments, ...added].slice(0, MAX_ATTACHMENTS),
       attachmentError: error,
     })
+    if (added.length > 0 && !get().visionPrompt && !get().modelUpdating) {
+      const vision = await getVisionStatus().catch(() => null)
+      if (vision && !vision.cached && get().phase === 'ready' && !get().modelUpdating) {
+        await get().beginModelUpdate()
+        set({
+          visionPrompt: true,
+          visionPromptBusy: false,
+          visionPromptPct: 0,
+          visionPromptError: null,
+        })
+      }
+    }
   },
 
   removeAttachment: async (id) => {
@@ -767,16 +779,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   confirmVisionModelDownload: async () => {
-    const text = get().visionPrompt
-    if (!text || get().visionPromptBusy) return
+    if (!get().visionPrompt || get().visionPromptBusy) return
     set({ visionPromptBusy: true, visionPromptPct: 0, visionPromptError: null })
     try {
       await downloadVisionModel((got, total) =>
         set({ visionPromptPct: total ? Math.round((got / total) * 100) : 0 }),
       )
-      set({ visionPrompt: null, visionPromptBusy: false, visionPromptPct: 0 })
+      set({ visionPrompt: false, visionPromptBusy: false, visionPromptPct: 0 })
       get().endModelUpdate()
-      void get().send(text)
     } catch (err) {
       console.warn('vision model download failed', err)
       set({ visionPromptBusy: false, visionPromptError: copy.modelDownloadError })
@@ -785,7 +795,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   cancelVisionPrompt: () => {
     if (get().visionPromptBusy) return
-    set({ visionPrompt: null, visionPromptError: null })
+    set({ visionPrompt: false, visionPromptError: null })
     get().endModelUpdate()
   },
 
@@ -806,19 +816,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       stopRequested = true
       cancelFastReply()
       return
-    }
-    if (pending.length > 0) {
-      const vision = await getVisionStatus()
-      if (!vision.cached) {
-        await get().beginModelUpdate()
-        set({
-          visionPrompt: content,
-          visionPromptBusy: false,
-          visionPromptPct: 0,
-          visionPromptError: null,
-        })
-        return
-      }
     }
     const tok = tokenizer
     const eng = engine

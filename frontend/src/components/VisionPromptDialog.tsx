@@ -7,7 +7,7 @@ import { useChatStore } from '@/store/useChatStore'
 const copy = COPY[LANG]
 
 export function VisionPromptDialog() {
-  const text = useChatStore((s) => s.visionPrompt)
+  const open = useChatStore((s) => s.visionPrompt)
   const busy = useChatStore((s) => s.visionPromptBusy)
   const pct = useChatStore((s) => s.visionPromptPct)
   const error = useChatStore((s) => s.visionPromptError)
@@ -17,7 +17,7 @@ export function VisionPromptDialog() {
 
   return (
     <DownloadPromptDialog
-      open={!!text}
+      open={open}
       titleId="vision-prompt-title"
       title={copy.visionPromptTitle}
       desc={copy.visionPromptDesc(mb)}

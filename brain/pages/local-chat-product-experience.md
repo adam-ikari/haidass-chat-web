@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T23:39:58"
+updated: "2026-12-29T23:54:54"
 ---
 
 <!-- compiled_truth -->
@@ -146,5 +146,11 @@ updated: "2026-12-29T23:39:58"
 - time: 2026-12-29T23:39:58
   kind: decision
   summary: "不做后台自动更新：启动时只检查已缓存的主模型权重版本与 embedding 文件是否完整，若过期则停在更新门槛页，由用户点击更新后才下载，不在后台静默下载新版本；可选模型更新也仅在用户主动点击/确认下载时发生。"
+  source: "chat+code"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T23:54:54
+  kind: decision
+  summary: "图片识别模型下载提示改到添加图片时触发（不再在发送时触发），下载确认后不自动发送、保留附件；取消后附件保留并可照常发送。语音识别仍在点击麦克风开启语音输入时提示下载。"
   source: "chat+code"
   affects: [local-chat-product-experience]

@@ -80,6 +80,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
   const input = useChatStore((s) => s.input)
   const busy = useChatStore((s) => s.busy)
   const modelUpdating = useChatStore((s) => s.modelUpdating)
+  const visionPrompt = useChatStore((s) => s.visionPrompt)
   const status = useChatStore((s) => s.status)
   const autoSpeak = useChatStore((s) => s.autoSpeak)
   const setInput = useChatStore((s) => s.setInput)
@@ -167,7 +168,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
     return () => {
       alive = false
     }
-  }, [pendingAttachments.length])
+  }, [pendingAttachments.length, visionPrompt])
 
   const submit = () => {
     if (!canSend) return
