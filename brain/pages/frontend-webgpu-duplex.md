@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T20:23:01"
+updated: "2026-12-29T22:30:19"
 ---
 
 <!-- compiled_truth -->
@@ -217,4 +217,10 @@ updated: "2026-12-29T20:23:01"
   kind: decision
   summary: "全量推理异步化：慢模型/向量嵌入/语音识别/图像观察/计算模型分别迁入独立 Worker，主动消息与纠错走 fast Worker；主包不再加载 Transformers.js，主线程只保留调度、缓存、Lua 沙箱与失败回退"
   source: "slow-worker.ts, slow-runtime.ts, embed-worker.ts, speech-worker.ts, vision-worker.ts, calc-worker.ts, useChatStore.ts"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T22:30:19
+  kind: evidence
+  summary: "GitHub Pages 对 JSON 响应 gzip 压缩，Content-Length 为压缩后长度；下载校验误按解压前长度拒绝同源故事模型。改为忽略压缩响应头长度、缓存写入剥离 content-encoding 并写入解压后字节数"
+  source: "frontend/src/lib/small-model.ts, frontend/src/lib/vision.ts"
   affects: [frontend-webgpu-duplex]

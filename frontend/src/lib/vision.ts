@@ -80,7 +80,7 @@ function visionCandidates(path: string): string[] {
 
 async function responseMatchesFile(hit: Response, expectedBytes: number): Promise<boolean> {
   const len = hit.headers.get('content-length')
-  if (len) return Number(len) === expectedBytes
+  if (len && !hit.headers.get('content-encoding')) return Number(len) === expectedBytes
   if (expectedBytes > 16 * 1024 * 1024) return true
   try {
     return (await hit.clone().arrayBuffer()).byteLength === expectedBytes
@@ -96,7 +96,7 @@ async function fetchVisionFile(path: string, bytes: number, reload: boolean): Pr
       const response = await fetch(candidate, reload ? { cache: 'reload' } : undefined)
       if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`)
       const len = response.headers.get('content-length')
-      if (len && Number(len) !== bytes) {
+      if (len && !response.headers.get('content-encoding') && Number(len) !== bytes) {
         await response.body?.cancel().catch(() => {})
         throw new Error(`${path}: size header mismatch (${len} != ${bytes})`)
       }
@@ -176,7 +176,12 @@ export async function downloadVisionModel(
         if (attempt === 0) {
           if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
           const [streamA, streamB] = res.body.tee()
-          const copy = new Response(streamB, { status: res.status, headers: res.headers })
+          const headers = new Headers(res.headers)
+          if (headers.has('content-encoding')) {
+            headers.delete('content-encoding')
+            headers.set('content-length', String(file.bytes))
+          }
+          const copy = new Response(streamB, { status: res.status, headers })
           const putPromise = cache.put(url, copy)
           const reader = streamA.getReader()
           let got = 0
@@ -212,6 +217,7 @@ export async function downloadVisionModel(
             throw new Error(`${file.path}: size mismatch (${got} != ${file.bytes})`)
           }
           const headers = new Headers(res.headers)
+          headers.delete('content-encoding')
           headers.set('content-length', String(got))
           const blob = new Blob(chunks as unknown as BlobPart[], {
             type: headers.get('content-type') || 'application/octet-stream',

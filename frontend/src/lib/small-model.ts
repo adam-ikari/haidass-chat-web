@@ -103,7 +103,7 @@ async function findCachedResponse(cache: Cache, url: string): Promise<Response |
 
 async function cachedResponseMatches(hit: Response, expectedBytes: number): Promise<boolean> {
   const len = hit.headers.get('content-length')
-  if (len) return Number(len) === expectedBytes
+  if (len && !hit.headers.get('content-encoding')) return Number(len) === expectedBytes
   if (expectedBytes > 16 * 1024 * 1024) return true
   try {
     return (await hit.clone().arrayBuffer()).byteLength === expectedBytes
@@ -201,7 +201,7 @@ async function fetchValidatedFile(
       const response = await fetch(candidate, reload ? { cache: 'reload' } : undefined)
       if (!response.ok) throw new Error(`${file.path}: HTTP ${response.status}`)
       const len = response.headers.get('content-length')
-      if (len && Number(len) !== file.bytes) {
+      if (len && !response.headers.get('content-encoding') && Number(len) !== file.bytes) {
         await response.body?.cancel().catch(() => {})
         throw new Error(`${file.path}: size header mismatch (${len} != ${file.bytes})`)
       }
@@ -312,7 +312,13 @@ export async function downloadSmallModel(
           // Streaming into Cache Storage is memory-light; supported by modern browsers.
           if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
           const [streamA, streamB] = res.body.tee()
-          const copy = new Response(streamB, { status: res.status, headers: res.headers })
+          const headers = new Headers(res.headers)
+          if (headers.has('content-encoding')) {
+            // Fetch decodes the stream; keep cache metadata consistent with the decoded bytes.
+            headers.delete('content-encoding')
+            headers.set('content-length', String(file.bytes))
+          }
+          const copy = new Response(streamB, { status: res.status, headers })
           const putPromise = cache.put(url, copy)
           const reader = streamA.getReader()
           let fileGot = 0
@@ -350,6 +356,7 @@ export async function downloadSmallModel(
             throw new Error(`${file.path}: size mismatch (${fileGot} != ${file.bytes})`)
           }
           const headers = new Headers(res.headers)
+          headers.delete('content-encoding')
           headers.set('content-length', String(fileGot))
           const blob = new Blob(chunks as unknown as BlobPart[], {
             type: headers.get('content-type') || 'application/octet-stream',
