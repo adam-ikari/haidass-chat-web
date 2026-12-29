@@ -13,6 +13,7 @@ const MODEL_META = {
   zh: { name: 'Haidass-Chat-2.0-146M-zh', label: '中文模型', desc: '中文日常对话' },
   en: { name: 'Haidass-Chat-2.0-146M', label: '英文模型', desc: '英文日常对话' },
 };
+const CACHE_NAME = 'haidass-model-v1';
 
 const els = {
   loadState: document.getElementById('loadState'),
@@ -27,6 +28,7 @@ const els = {
   status: document.getElementById('status'),
   linkEn: document.getElementById('linkEn'),
   linkZh: document.getElementById('linkZh'),
+  clearCache: document.getElementById('clearCache'),
 };
 
 let wasm = null;
@@ -347,6 +349,77 @@ async function send(text) {
   }
 }
 
+async function loadWeights(wptr, wlen) {
+  const url = new URL(`${MODEL_BASE}weights.bin`, location.href).href;
+  const cacheKey = manifest.weightsId ? `${url}?v=${manifest.weightsId}` : url;
+  let cache = null;
+  try {
+    if ('caches' in window && window.isSecureContext) cache = await caches.open(CACHE_NAME);
+  } catch {}
+  let res = null;
+  if (cache) {
+    try {
+      res = await cache.match(cacheKey);
+    } catch {}
+  }
+  const fromCache = !!res;
+  if (!res) {
+    res = await fetch(url);
+    if (!res.ok) throw new Error(`model/weights.bin HTTP ${res.status}`);
+  }
+  if (!res.body) throw new Error('浏览器不支持流式读取');
+  setLoad(
+    fromCache
+      ? '从浏览器缓存加载权重…'
+      : `首次下载权重（约 ${(wlen / 1e6).toFixed(0)} MB，下载后缓存到浏览器）…`,
+    0,
+  );
+  let stream = res.body;
+  let storePromise = null;
+  if (!fromCache && cache) {
+    try {
+      const [a, b] = res.body.tee();
+      stream = a;
+      storePromise = cache.put(
+        new Request(cacheKey),
+        new Response(b, { headers: { 'Content-Type': 'application/octet-stream' } }),
+      ).then(async () => {
+        for (const req of await cache.keys()) {
+          if (req.url.startsWith(url) && req.url !== cacheKey) await cache.delete(req);
+        }
+        navigator.storage?.persist?.().catch(() => {});
+      }).catch((e) => {
+        console.warn('权重缓存失败', e);
+      });
+    } catch (e) {
+      console.warn('权重缓存不可用', e);
+    }
+  }
+  const reader = stream.getReader();
+  let got = 0;
+  let shown = -1;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (got + value.length > wlen) throw new Error('weights.bin 大小超过 manifest 声明');
+    new Uint8Array(mem.buffer, wptr + got, value.length).set(value);
+    got += value.length;
+    const pct = Math.floor((got / wlen) * 200) / 2;
+    if (pct !== shown) {
+      shown = pct;
+      setLoad(
+        `${fromCache ? '缓存加载' : '下载权重'} ${(got / 1048576).toFixed(1)} / ${(wlen / 1048576).toFixed(1)} MB`,
+        pct,
+      );
+      await tick();
+    }
+  }
+  if (got !== wlen) throw new Error(`weights.bin 不完整 (${got}/${wlen})`);
+  if (storePromise) await storePromise;
+  const storeFailed = !fromCache && (!cache || !(await cache.match(cacheKey).catch(() => null)));
+  return { source: fromCache ? 'cache' : 'network', storeFailed };
+}
+
 async function boot() {
   try {
     setLoad('加载分词器与引擎…', 0);
@@ -365,27 +438,7 @@ async function boot() {
     const wlen = manifest.weightsBytes;
     const wptr = wasm.haidass_alloc(wlen);
     if (!wptr) throw new Error('WASM 内存分配失败');
-
-    const res = await fetch(`${MODEL_BASE}weights.bin`);
-    if (!res.ok) throw new Error(`model/weights.bin HTTP ${res.status}`);
-    if (!res.body) throw new Error('浏览器不支持流式读取');
-    const reader = res.body.getReader();
-    let got = 0;
-    let shown = -1;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (got + value.length > wlen) throw new Error('weights.bin 大小超过 manifest 声明');
-      new Uint8Array(mem.buffer, wptr + got, value.length).set(value);
-      got += value.length;
-      const pct = Math.floor((got / wlen) * 200) / 2;
-      if (pct !== shown) {
-        shown = pct;
-        setLoad(`加载权重 ${(got / 1048576).toFixed(1)} / ${(wlen / 1048576).toFixed(1)} MB`, pct);
-        await tick();
-      }
-    }
-    if (got !== wlen) throw new Error(`weights.bin 不完整 (${got}/${wlen})`);
+    const { source: weightSource, storeFailed } = await loadWeights(wptr, wlen);
 
     setLoad('初始化推理引擎…', 100);
     await tick();
@@ -397,7 +450,11 @@ async function boot() {
     els.loadState.hidden = true;
     els.input.disabled = false;
     els.send.disabled = false;
-    els.status.textContent = `${manifest.name} 就绪 · ${manifest.quantization} · 上下文 ${manifest.maxSeq} tokens`;
+    const cacheNote = weightSource === 'cache'
+      ? '已从浏览器缓存加载'
+      : storeFailed ? '缓存不可用，下次将重新下载' : '已缓存到浏览器';
+    els.status.textContent =
+      `${manifest.name} 就绪 · ${manifest.quantization} · 上下文 ${manifest.maxSeq} tokens · ${cacheNote}`;
     showWelcome();
     els.input.focus();
   } catch (err) {
@@ -426,6 +483,15 @@ els.input.addEventListener('input', autosize);
 els.stop.addEventListener('click', () => {
   stopRequested = true;
   els.stop.disabled = true;
+});
+els.clearCache?.addEventListener('click', async () => {
+  try {
+    if ('caches' in window) await caches.delete(CACHE_NAME);
+    els.clearCache.textContent = '已清除模型缓存';
+  } catch {
+    els.clearCache.textContent = '清除失败';
+  }
+  setTimeout(() => { els.clearCache.textContent = '清除模型缓存'; }, 1600);
 });
 
 if (!MODEL_KEY || !isConfirmed(MODEL_KEY)) {

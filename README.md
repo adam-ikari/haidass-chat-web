@@ -67,6 +67,7 @@ web/
 - **精度校验**：与 numpy fp32 参考实现对比，英文提示词下 top-5 logits 完全一致，cosine 0.99999（int8 权重导致的 logits 平均偏差约 0.02）。
 - **性能**：单线程 WASM SIMD128，测试机（Node 24 / Chromium）：prefill 约 23 ms/token，解码 35–47 tok/s；KV cache 与 `q/k/v` 中间量使用 bf16 / f32，上下文 2048 tokens。
 - **前端**：模型按需下载，确认后才开始拉取（每次只加载一个模型，切换为 `?model=` 整页重载以释放旧实例内存）；确认后记住选择并在下次同模型访问时自动加载；按 manifest 应用对应默认采样参数（官方 demo 默认值）与示例；支持流式输出、停止生成、多轮上下文裁剪、Enter 发送 / Shift+Enter 换行、深浅色主题与移动端布局。
+- **浏览器缓存**：模型权重下载时通过 `Cache Storage`（缓存名 `haidass-model-v1`）边下载边写入，键为 `weights.bin?v=<weightsId>`（`manifest.json` 中 `weightsId` 为权重文件 SHA-256 前 16 位，由 `scripts/convert.py` 生成）。再次访问或刷新同一模型直接从浏览器缓存读取（不再发起网络请求，实测本地约 0.9 s 就绪）；模型更新导致 `weightsId` 变化时自动切换新键并清理旧版本缓存；状态栏会标注“已缓存到浏览器 / 已从浏览器缓存加载”。设置面板提供“清除模型缓存”按钮。缓存不可用或配额不足时自动退化为直接流式加载。
 - **采样**：与官方 demo `_sample_next_token` 一致（屏蔽 `36800` 与 `>=36802`，最后 64 个生成 token 的重复惩罚，temperature / top-p，停止于 `0` 或 `36801`）。
 - **浏览器要求**：支持 WebAssembly SIMD（Chrome 91+ / Firefox 89+ / Safari 16.4+）；需通过 HTTP 服务访问。
 

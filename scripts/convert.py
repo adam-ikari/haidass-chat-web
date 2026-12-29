@@ -7,6 +7,7 @@ engine/src/lib.rs `Weights::parse`.
 Usage: python3 scripts/convert.py [--model en|zh|all]
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -120,6 +121,10 @@ def convert(key: str, cache: Path, out_root: Path):
             wr.qmat(sd[f"{p}.mlp.down_proj.weight"])
         size = wr.pos
     shutil.copyfile(cache / "tokenizer.json", out_dir / "tokenizer.json")
+    digest = hashlib.sha256()
+    with open(out, "rb") as f:
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
     manifest = {
         "key": key,
         "name": spec["repo"].split("/")[-1],
@@ -132,6 +137,7 @@ def convert(key: str, cache: Path, out_root: Path):
         "quantization": "int8 per-row symmetric",
         "layoutVersion": VERSION,
         "weightsBytes": size,
+        "weightsId": digest.hexdigest()[:16],
         "maxSeq": 2048,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
