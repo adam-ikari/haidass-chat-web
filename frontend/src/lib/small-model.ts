@@ -15,6 +15,8 @@ export interface SmallModelSpec {
   task: 'text-generation' | 'automatic-speech-recognition'
   /** Same-origin directory (relative to the app root) for locally hosted assets. */
   localBase?: string
+  /** Optional mirror root serving the same relative file paths (e.g. a mainland CDN). */
+  downloadBase?: string
   dtype: 'q8' | 'q4f16'
   files: SmallModelFile[]
   totalBytes: number
@@ -124,10 +126,14 @@ export async function downloadSmallModel(
     const url = remoteModelUrl(spec, file.path)
     let finished = false
     let lastError: unknown = null
-    const candidates = [url]
+    const candidates: string[] = []
+    if (spec.downloadBase) {
+      candidates.push(new URL(file.path, spec.downloadBase).href)
+    }
+    if (!candidates.includes(url)) candidates.push(url)
     if (!spec.localBase) {
       const alt = `https://huggingface.co/${spec.repo}/resolve/main/${file.path}`
-      if (alt !== url) candidates.push(alt)
+      if (!candidates.includes(alt)) candidates.push(alt)
     }
     const fetchFile = async (reload: boolean): Promise<Response> => {
       let lastError: unknown = null

@@ -26,6 +26,7 @@ const SLOW_MODEL_FILES = [
 export const SLOW_MODEL: SmallModelSpec = {
   id: 'qwen2.5-0.5b-instruct-onnx-q4f16',
   repo: 'onnx-community/Qwen2.5-0.5B-Instruct',
+  downloadBase: 'https://www.modelscope.cn/models/onnx-community/Qwen2.5-0.5B-Instruct/resolve/master/',
   displayName: 'Qwen2.5-0.5B-Instruct',
   license: 'Apache-2.0',
   task: 'text-generation',

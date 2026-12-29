@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T19:17:11"
+updated: "2026-12-29T19:22:56"
 ---
 
 <!-- compiled_truth -->
@@ -193,4 +193,10 @@ updated: "2026-12-29T19:17:11"
   kind: decision
   summary: "大文件下载流式 cache.put 在部分浏览器（如 Safari）可能失败；downloadSmallModel 增加第二次缓冲下载回退（读完全部字节后写入 Cache Storage），保留流式优先与重试/清理，兼顾内存与兼容性。"
   source: "2026-12-29 下载兼容回退"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T19:22:56
+  kind: decision
+  summary: "慢速模型主下载源改为 ModelScope 国内 CDN（https://www.modelscope.cn/models/onnx-community/Qwen2.5-0.5B-Instruct/resolve/master/，重定向到 cdn-lfs-cn-1.modelscope.cn，CORS Allow-Origin * 且支持 Range），缓存键仍为 hf-mirror resolve/main；回退 hf-mirror 与 huggingface.co。"
+  source: "2026-12-29 大陆下载与跨域修复"
   affects: [frontend-webgpu-duplex]
