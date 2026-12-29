@@ -194,74 +194,24 @@ function quoted(text: string, max = 72): string {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean
 }
 
-function pick<T>(items: T[], turn: number): T {
-  return items[Math.abs(turn) % items.length]
-}
-
-/** Deterministic social replies so greetings/deflections never depend on model luck. */
-const EMOJI_REPLY_MAP: Array<[RegExp, string[]]> = [
-  [/[\u{1F62D}\u{1F622}\u{1F97A}]/u, ['🫂', '🥺', '😢']],
-  [/[\u{1F602}\u{1F923}\u{1F604}\u{1F601}]/u, ['😂', '😄', '🤣']],
-  [/[\u2764\u{1F495}\u{1F970}\u{1F60D}]/u, ['🥰', '❤️']],
-  [/[\u{1F44D}\u{1F44C}\u{1F64F}]/u, ['👍', '😊']],
-  [/[\u{1F634}\u{1F62A}]/u, ['😴', '😪']],
-  [/[\u{1F389}\u{1F973}\u{1F382}]/u, ['🎉', '🥳']],
-  [/[\u{1F914}\u{1F9D0}]/u, ['🤔', '👀']],
-  [/[\u{1F621}\u{1F620}]/u, ['😤', '😠']],
-]
-
-function emojiReplyFor(text: string, turn: number): string {
-  for (const [pattern, replies] of EMOJI_REPLY_MAP) {
-    if (pattern.test(text)) return pick(replies, turn)
-  }
-  return pick(['😊', '🙂', '👋'], turn)
-}
-
-export function fixedReplyFor(text: string, state: ConversationState, preferredName = ''): string | null {
-  if (isEmojiOnly(text)) return emojiReplyFor(text, state.turn)
-  const intent = classifyUserTurn(text)
-  const zh = LANG === 'zh'
-  const name = preferredName.trim()
-  if (intent === 'greeting') {
-    if (zh) {
-      const options = name
-        ? [`${name}，来啦。今天想聊点什么？`, `${name}，嗨。今天过得怎么样？`]
-        : ['嗨，我在。今天过得怎么样？', '嗨，来啦。今天想聊点什么？', '在呢，今天怎么样？']
-      return pick(options, state.turn)
-    }
-    const options = name
-      ? [`Hi ${name}. What's on your mind today?`, `Hey ${name}. How's your day going?`]
-      : ["Hey, I'm here. How's your day going?", 'Hi there. What would you like to talk about?', 'Hey. How are you doing?']
-    return pick(options, state.turn)
-  }
-  if (intent === 'farewell') {
-    const goodNight = /(晚安|good night)/i.test(text)
-    const bye = /(拜拜|bye|goodbye)/i.test(text)
-    if (zh) {
-      if (goodNight) return '晚安，好好休息。'
-      if (bye) return '拜拜，下次再聊。'
-      return pick(['好，回头再聊。', '行，下次再聊。'], state.turn)
-    }
-    if (goodNight) return 'Good night. Rest well.'
-    if (bye) return 'Bye for now.'
-    return pick(['Okay, talk to you later.', 'Sure, let us talk again soon.'], state.turn)
-  }
-  if (intent === 'identity_probe') {
-    if (zh) {
-      return pick(['怎么突然这么问？', '你猜呢，怎么想起问这个？', '怎么，看着不像吗？'], state.turn)
-    }
-    return pick(['Why do you ask?', 'What makes you wonder?', 'What do you think?'], state.turn)
-  }
-  return null
-}
-
 /** Short action guide for the current turn, quoting the user's own words. */
 export function buildReplyGuide(text: string): string {
   const intent = classifyUserTurn(text)
   const q = quoted(text)
   const zh = LANG === 'zh'
+  if (isEmojiOnly(text)) {
+    return zh
+      ? `（对方发来纯表情：“${q}”。按朋友聊天的语气自然回应；可以只回 emoji，也可以一句简短的话。）`
+      : `(They sent only emoji: "${q}". React naturally like a friend; you may reply with emoji only or one short sentence.)`
+  }
   if (zh) {
     switch (intent) {
+      case 'greeting':
+        return `（对方在打招呼：“${q}”。像朋友见面一样自然回应，可以顺着问一句今天怎么样。）`
+      case 'farewell':
+        return `（对方要结束这次聊天：“${q}”。自然道别，语气轻松。）`
+      case 'identity_probe':
+        return `（对方在猜你的身份。像平时朋友聊天一样，轻松反问一句对方为什么这么问，保持原来的说话方式。）`
       case 'question':
         return `（对方刚才问：“${q}”。先直接回答，再自然补一句；不确定就说不确定。）`
       case 'negative':
@@ -279,6 +229,12 @@ export function buildReplyGuide(text: string): string {
     }
   }
   switch (intent) {
+    case 'greeting':
+      return `(They are greeting you: "${q}". Respond like a friend meeting up; you can ask how their day is going.)`
+    case 'farewell':
+      return `(They are ending the chat: "${q}". Say goodbye naturally in a relaxed tone.)`
+    case 'identity_probe':
+      return `(They are guessing at your identity. Like a friend chatting as usual, lightly ask why they wonder, keeping your usual voice.)`
     case 'question':
       return `(They just asked: "${q}". Answer it directly first, then add a short natural line; say when you are unsure.)`
     case 'negative':

@@ -13,7 +13,7 @@ const EN_META_RE =
   /\b(prompt|instruction|system|conversation history|context|predict\w*|user|the other person|internal|analysis|model|assistant|AI|language model|above|new angle|repeat\w*|question mark|one or two|rule|task|generate|format)\b/i
 
 const AI_SELF_RE =
-  /(作为|我是|我是一个|我是一名)\s*(?:AI|人工智能|语言模型|聊天机器人|助手|程序)|as an AI|I(?:'m| am) an? (?:AI|artificial|language model|chatbot|assistant)|language model|chat ?bot/i
+  /(?:作为|我是|我是一个|我是一名|我是个|我只是个?)\s*(?:一?名?)?\s*(?:AI|人工智能|语言模型|聊天机器人|聊天机器人程序|机器人|虚拟助手|虚拟角色|助手|程序|计算机程序|软件程序|机器|算法)|(?:我)?不是(?:真人|人类|真实的人)|不是真人|不是人类|as an AI|I(?:'m| am)(?: just)? (?:an? )?(?:AI|artificial|language model|chatbot|chat ?bot|assistant|program|robot|bot)|language model|chat ?bot/i
 
 const REPLY_ECHO_RE =
   /(说话方式|对话方式|回复要求|回复风格|这条要求|这条规则|这条提示|不要提(?:及)?(?:这条)?(?:要求|规则|提示)|reply style|this note|this rule)/i
@@ -81,12 +81,8 @@ export function sanitizeAssistantReply(text: string): string {
     .trim()
   if (!cleaned) return ''
   const sentences = splitSentences(cleaned)
-  const droppedSelf = sentences.some((s) => AI_SELF_RE.test(s))
   const kept = sentences
     .map(stripRolePrefix)
     .filter((s) => s.length > 0 && !AI_SELF_RE.test(s) && !REPLY_ECHO_RE.test(s))
-  const result = joinSentences(kept)
-  if (result) return result
-  if (droppedSelf) return LANG === 'zh' ? '怎么突然这么问？' : 'Why do you ask?'
-  return LANG === 'zh' ? '嗯，我在听。' : "I'm listening."
+  return joinSentences(kept)
 }

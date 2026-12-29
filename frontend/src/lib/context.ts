@@ -1,6 +1,5 @@
 import { LANG, type Settings } from './config'
 import type { TokenEmbedder } from './embedder'
-import { isEmojiOnly } from './expression'
 import type { ChatMessage } from './inference'
 import { addMessagesToMemory, getMemoryCount, retrieveRelevantMemory } from './memory'
 import type { HaidassTokenizer } from './tokenizer'
@@ -103,7 +102,7 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
   const { tokenizer: tok, history: rawHistory, settings, maxSeq } = input
   const identityBlock = input.identityBlock ?? ''
   const replyGuide = input.replyGuide ?? ''
-  const history = rawHistory.filter((m) => !(m.role === 'assistant' && isEmojiOnly(m.content)))
+  const history = rawHistory
   if (!history.length) {
     return {
       ids: [],

@@ -26,10 +26,8 @@ import {
   sanitizeAssistantReply,
   sanitizeProactiveReply,
 } from '@/lib/dialogue'
-import { decorateReply, stickerPromptHint, wantsSticker } from '@/lib/expression'
 import {
   buildReplyGuide,
-  fixedReplyFor,
   observeAssistantTurn,
   observeUserTurn,
   resetConversationState,
@@ -39,7 +37,6 @@ import type { LegalDocId } from '@/lib/legal'
 import { clearMemory as clearMemoryStore, initMemory } from '@/lib/memory'
 import {
   PROACTIVE_FREQ_MS,
-  ensureQuestion,
   isDuplicateThought,
   loadNotifyEnabled,
   loadProactiveEnabled,
@@ -415,37 +412,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     })
 
     try {
-      const turnState = observeUserTurn(content)
+      observeUserTurn(content)
       const identity = loadIdentity()
-      const fixedReply = fixedReplyFor(content, turnState, identity.user)
-      if (fixedReply) {
-        const decorated = decorateReply(content, fixedReply)
-        const assistantMessages: ChatMessage[] = [
-          { id: newMessageId(), role: 'assistant', content: decorated.text },
-        ]
-        if (decorated.sticker) {
-          assistantMessages.push({
-            id: newMessageId(),
-            role: 'assistant',
-            content: decorated.sticker,
-          })
-        }
-        const nextMessages = [...baseMessages, ...assistantMessages]
-        saveMessages(nextMessages)
-        observeAssistantTurn(decorated.text)
-        set({
-          messages: nextMessages,
-          streaming: '',
-          status: copy.statusDone(0, 0.1),
-        })
-        return
-      }
-      const identityBlock = [
-        buildIdentityBlock(identity),
-        wantsSticker(content) ? stickerPromptHint() : '',
-      ]
-        .filter(Boolean)
-        .join('')
+      const identityBlock = buildIdentityBlock(identity)
       const ctx = await buildContext({
         tokenizer: tok,
         embedder,
@@ -499,21 +468,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           speaker.flush()
           if (speechStream === speaker) speechStream = null
         }
-        const decorated = finalText ? decorateReply(content, finalText) : null
-        const assistantMessages: ChatMessage[] = []
-        if (decorated) {
-          assistantMessages.push({ id: newMessageId(), role: 'assistant', content: decorated.text })
-          if (decorated.sticker) {
-            assistantMessages.push({
-              id: newMessageId(),
-              role: 'assistant',
-              content: decorated.sticker,
-            })
-          }
-        }
+        const assistantMessages: ChatMessage[] = finalText
+          ? [{ id: newMessageId(), role: 'assistant', content: finalText }]
+          : []
         const nextMessages = [...baseMessages, ...assistantMessages]
         saveMessages(nextMessages)
-        if (decorated) observeAssistantTurn(decorated.text)
+        if (finalText) observeAssistantTurn(finalText)
         const secs = (performance.now() - tGen) / 1000
         const memoryNote =
           ctx.memoryUsed > 0 ? ` · ${copy.memoryUsedNote(ctx.memoryUsed)}` : ''
@@ -523,11 +483,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           memoryCount: ctx.memoryCount,
           status: stopped ? '' : copy.statusDone(gen.length, secs) + memoryNote,
         })
-        const notifyBody = decorated
-          ? decorated.sticker
-            ? `${decorated.text} ${decorated.sticker}`
-            : decorated.text
-          : ''
+        const notifyBody = finalText
         if (!stopped && notifyBody && get().notifyEnabled && document.hidden) {
           void showBrowserNotification(copy.notifyTitle, notifyBody)
         }
@@ -725,10 +681,9 @@ async function runProactive(): Promise<void> {
       useChatStore.setState({ streaming: '', status: '' })
     } else {
       if (finalText) {
-        const decorated = decorateReply('', ensureQuestion(finalText), true)
         const currentMessages = useChatStore.getState().messages
         const duplicate = isDuplicateThought(
-          decorated.text,
+          finalText,
           currentMessages.slice(-8).map((m) => m.content),
         )
         if (duplicate) {
@@ -737,18 +692,11 @@ async function runProactive(): Promise<void> {
           useChatStore.setState({ streaming: '', status: '' })
         } else {
           const assistantMessages: ChatMessage[] = [
-            { id: newMessageId(), role: 'assistant', content: decorated.text },
+            { id: newMessageId(), role: 'assistant', content: finalText },
           ]
-          if (decorated.sticker) {
-            assistantMessages.push({
-              id: newMessageId(),
-              role: 'assistant',
-              content: decorated.sticker,
-            })
-          }
           const nextMessages = [...currentMessages, ...assistantMessages]
           saveMessages(nextMessages)
-          observeAssistantTurn(decorated.text, true)
+          observeAssistantTurn(finalText, true)
           const secs = (performance.now() - tGen) / 1000
           const memoryNote =
             ctx.memoryUsed > 0 ? ` · ${copy.memoryUsedNote(ctx.memoryUsed)}` : ''
@@ -763,13 +711,11 @@ async function runProactive(): Promise<void> {
           if (useChatStore.getState().autoSpeak) {
             const speaker = createSpeechStream()
             speechStream = speaker
-            speaker.push(decorated.text)
+            speaker.push(finalText)
             speaker.flush()
             if (speechStream === speaker) speechStream = null
           }
-          const notifyBody = decorated.sticker
-            ? `${decorated.text} ${decorated.sticker}`
-            : decorated.text
+          const notifyBody = finalText
           if (useChatStore.getState().notifyEnabled && document.hidden) {
             void showBrowserNotification(copy.notifyTitle, notifyBody)
           }

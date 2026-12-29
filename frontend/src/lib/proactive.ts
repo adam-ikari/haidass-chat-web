@@ -114,15 +114,3 @@ export function isDuplicateThought(text: string, previous: string[]): boolean {
   if (current.length < 4) return false
   return previous.some((item) => normalize(item) === current)
 }
-
-/** Guarantee a proactive turn actually asks the other person something. */
-export function ensureQuestion(text: string): string {
-  const t = text.trim()
-  if (/[?？]/.test(t)) return t
-  const zh = ['你今天过得怎么样？', '你那边现在怎么样？', '最近有什么新鲜事吗？', '今天还顺利吗？']
-  const en = ['How has your day been?', 'What is going on with you right now?', 'Anything new lately?', 'How is your day going?']
-  const options = LANG === 'zh' ? zh : en
-  const seed = [...t].reduce((sum, ch) => sum + ch.charCodeAt(0), 0)
-  const fallback = options[seed % options.length]
-  return `${t}${t ? ' ' : ''}${fallback}`
-}
