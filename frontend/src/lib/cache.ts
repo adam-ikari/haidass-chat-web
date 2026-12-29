@@ -10,11 +10,15 @@ export function embedBaseUrl(): string {
   return new URL(EMBED_BASE, window.location.href).href
 }
 
+export function embedMetaUrl(): string {
+  return new URL(`${EMBED_BASE}__embed_meta__`, window.location.href).href
+}
+
 /** Fetch immutable model metadata, preferring the network and falling back to cache offline. */
-export async function fetchModelJson<T>(url: string): Promise<T> {
+export async function fetchModelJson<T>(url: string, cacheMode?: RequestCache): Promise<T> {
   const cache = await openModelCache()
   try {
-    const res = await fetch(url)
+    const res = await fetch(url, cacheMode ? { cache: cacheMode } : undefined)
     if (res.ok) {
       const copy = res.clone()
       if (cache) await cache.put(new Request(url), copy).catch(() => {})
@@ -77,15 +81,23 @@ export async function getModelCacheState(): Promise<ModelCacheState> {
       const expected = `${base}?v=${manifest.weightsId}`
       if (!weightKeys.some((req) => req.url === expected)) return 'outdated'
     }
-    const embedManifest = await fetchJsonForCheck<{ files?: { path: string }[] }>(
-      `${EMBED_BASE}manifest.json`,
-    )
+    const embedManifest = await fetchJsonForCheck<{
+      sourceId?: string
+      files?: { path: string }[]
+    }>(`${EMBED_BASE}manifest.json`)
     if (embedManifest?.files?.length) {
       const cached = new Set(keys.map((req) => req.url))
       const missing = embedManifest.files.some(
         (file) => !cached.has(new URL(`${EMBED_BASE}${file.path}`, window.location.href).href),
       )
       if (missing) return 'outdated'
+      if (embedManifest.sourceId) {
+        const metaHit = await cache.match(embedMetaUrl()).catch(() => undefined)
+        const meta = metaHit?.ok
+          ? ((await metaHit.json().catch(() => null)) as { sourceId?: string } | null)
+          : null
+        if (meta?.sourceId !== embedManifest.sourceId) return 'outdated'
+      }
     }
     return 'cached'
   } catch {

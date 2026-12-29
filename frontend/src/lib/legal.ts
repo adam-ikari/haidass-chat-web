@@ -159,7 +159,7 @@ const zh: Record<LegalDocId, LegalDoc> = {
         heading: '本地模型',
         bullets: [
           'Haidass Chat 2.0 146M 中文/英文对话模型（DALabCommunity/Haidass-Chat-2.0-146M、Haidass-Chat-2.0-146M-zh）：Apache License 2.0。',
-          'BAAI bge-small-zh-v1.5、bge-small-en-v1.5 记忆检索模型：MIT License。',
+          'BAAI bge-base-zh-v1.5、bge-base-en-v1.5 记忆与语义路由模型：MIT License。',
           'SmolLM2-135M-Instruct（HuggingFaceTB/SmolLM2-135M-Instruct，int8 ONNX，小型计算模型）：Apache License 2.0。',
           'SmolVLM-256M-Instruct（HuggingFaceTB/SmolVLM-256M-Instruct，可选视觉模型）：Apache License 2.0。',
           '模型文件由对应公开仓库转换为浏览器格式后提供；模型输出不代表开发者或原模型作者的观点。',
@@ -328,7 +328,7 @@ const en: Record<LegalDocId, LegalDoc> = {
         heading: 'Local models',
         bullets: [
           'Haidass Chat 2.0 146M Chinese/English chat models (DALabCommunity/Haidass-Chat-2.0-146M and Haidass-Chat-2.0-146M-zh): Apache License 2.0.',
-          'BAAI bge-small-zh-v1.5 and bge-small-en-v1.5 memory retrieval models: MIT License.',
+          'BAAI bge-base-zh-v1.5 and bge-base-en-v1.5 memory and semantic routing models: MIT License.',
           'SmolLM2-135M-Instruct (HuggingFaceTB/SmolLM2-135M-Instruct, int8 ONNX, small calculation model): Apache License 2.0.',
           'SmolVLM-256M-Instruct (HuggingFaceTB/SmolVLM-256M-Instruct, optional vision model): Apache License 2.0.',
           'Model files are converted for browser use from their public repositories. Model outputs do not represent the views of the developers or model authors.',

@@ -21,7 +21,7 @@ export const MODEL_KEY: ModelKey = detectModelKey()
 export const LANG: Lang = MODEL_KEY
 export const MODEL_BASE = MODEL_KEY === 'zh' ? 'model-zh/' : 'model/'
 export const EMBED_BASE = MODEL_KEY === 'zh' ? 'model-embed-zh/' : 'model-embed-en/'
-export const EMBED_APPROX_MB = MODEL_KEY === 'zh' ? 24 : 34
+export const EMBED_APPROX_MB = MODEL_KEY === 'zh' ? 103 : 111
 export const APPROX_MODEL_MB = 151 + EMBED_APPROX_MB
 
 export interface Manifest {

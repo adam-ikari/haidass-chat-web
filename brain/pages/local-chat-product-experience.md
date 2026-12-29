@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-30T07:35:20"
+updated: "2026-12-30T07:59:18"
 ---
 
 <!-- compiled_truth -->
@@ -13,7 +13,7 @@ updated: "2026-12-30T07:35:20"
 
 - 中文 **闲聊**、英文 **Small Talk**；语言只影响界面文案与模型回复语言倾向，输入任何语言都可以。
 - 界面隐藏技术参数与内部名词；下载/容量显示 MB；聊天/记忆/设置叫“保存”，下载内容叫“缓存”。
-- 下载需用户点击：未缓存确认页无勾选框，按钮“下载并开始聊天（约 175 MB）”，提示流量/移动费用；`hd-confirm` 不触发下载；完整缓存直接进入对话且 0 权重/embed 下载。
+- 下载需用户点击：未缓存确认页无勾选框，按钮“下载并开始聊天（约 254 MB）”，提示流量/移动费用；`hd-confirm` 不触发下载；完整缓存直接进入对话且 0 权重/embed 下载（设置缓存说明按配置动态计算 254/262 MB）。
 - 输入框 placeholder 为“说点什么…” / “Say something…”。
 - 开始聊天欢迎页不再显示示例话题按钮或“点击示例”提示；只保留简短隐私说明。
 - 已设置 AI 名称后，消息列表与生成中气泡的助手标签显示该名称（`onIdentityChange` 同步），仅未命名时回退“助手/Assistant”。
@@ -213,4 +213,16 @@ updated: "2026-12-30T07:35:20"
   kind: decision
   summary: "修复UI/交互评审项：ChatArea底部跟随与回到底部按钮；LoadingPanel仅在下载时提示缓存；ErrorPanel不再展示原始错误详情；引导稍后设置保存名字；DownloadPromptDialog焦点陷阱/初始焦点/描述关联；模型分区删除确认、删除文案、进度条、过期定位；更新横幅按过期签名持久关闭；语音分区含缓存管理与朗读开关；故事模型确认改为对话框。"
   source: frontend/src/components
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T07:59:18
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: "2026-12-30 BGE base 升级"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T07:59:18
+  kind: decision
+  summary: "同步模型大小与缓存说明按配置动态计算（中文 254 MB / 英文 262 MB）"
+  source: "2026-12-30 BGE base 升级"
   affects: [local-chat-product-experience]

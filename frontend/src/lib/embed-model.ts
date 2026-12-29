@@ -1,7 +1,7 @@
 import { Embeddings } from '@langchain/core/embeddings'
 import { z } from 'zod'
 import { EMBED_BASE } from './config'
-import { fetchModelJson, openModelCache } from './cache'
+import { embedBaseUrl, embedMetaUrl, fetchModelJson, openModelCache } from './cache'
 
 export interface EmbedManifest {
   version: number
@@ -97,7 +97,7 @@ function fileUrl(path: string): string {
 }
 
 export async function fetchEmbedManifest(): Promise<EmbedManifest> {
-  const json = await fetchModelJson<unknown>(`${EMBED_BASE}manifest.json`)
+  const json = await fetchModelJson<unknown>(`${EMBED_BASE}manifest.json`, 'no-store')
   return EmbedManifestSchema.parse(json) as EmbedManifest
 }
 
@@ -133,9 +133,23 @@ export async function loadMemoryEmbedder(
   const urls = manifest.files.map((f) => fileUrl(f.path))
   let missing: number[] = []
   if (cache) {
-    for (let i = 0; i < urls.length; i++) {
-      const hit = await cache.match(urls[i]).catch(() => undefined)
-      if (!hit) missing.push(i)
+    let stale = true
+    const metaHit = await cache.match(embedMetaUrl()).catch(() => undefined)
+    if (metaHit?.ok) {
+      const meta = (await metaHit.json().catch(() => null)) as { sourceId?: string } | null
+      stale = meta?.sourceId !== manifest.sourceId
+    }
+    if (stale) {
+      const base = embedBaseUrl()
+      for (const req of await cache.keys().catch(() => [] as Request[])) {
+        if (req.url.startsWith(base)) await cache.delete(req).catch(() => false)
+      }
+      missing = urls.map((_, i) => i)
+    } else {
+      for (let i = 0; i < urls.length; i++) {
+        const hit = await cache.match(urls[i]).catch(() => undefined)
+        if (!hit) missing.push(i)
+      }
     }
   } else {
     missing = urls.map((_, i) => i)
@@ -150,7 +164,7 @@ export async function loadMemoryEmbedder(
     let done = 0
     for (const i of missing) {
       const file = manifest.files[i]
-      const res = await fetch(urls[i])
+      const res = await fetch(urls[i], { cache: 'reload' })
       if (!res.ok) throw new Error(`${file.path}: HTTP ${res.status}`)
       if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
       const [streamA, streamB] = res.body.tee()
@@ -180,6 +194,16 @@ export async function loadMemoryEmbedder(
     void navigator.storage?.persist?.().catch(() => {})
   }
 
+  if (cache) {
+    await cache
+      .put(
+        embedMetaUrl(),
+        new Response(JSON.stringify({ sourceId: manifest.sourceId, dim: manifest.dim }), {
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .catch(() => {})
+  }
   return {
     id: manifest.sourceId,
     dim: manifest.dim,

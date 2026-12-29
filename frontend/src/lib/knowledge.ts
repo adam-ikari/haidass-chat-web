@@ -332,6 +332,60 @@ export async function hasEnabledKnowledgePacks(): Promise<boolean> {
   }
 }
 
+/**
+ * Re-embed installed packs whose vectors came from an older embedding model.
+ * Pack text is already stored locally, so no download is needed.
+ */
+export async function refreshKnowledgeEmbeddings(): Promise<void> {
+  const active = getActiveEmbeddings()
+  if (!active) return
+  let packs: InstalledKnowledgePack[]
+  let entries: StoredEntry[]
+  try {
+    ;[packs, entries] = await Promise.all([getAllPacks(), getAllEntries()])
+  } catch {
+    return
+  }
+  const stale = packs.filter((pack) => pack.embedderId !== active.id || pack.dim !== active.dim)
+  if (!stale.length) return
+  const updates: { pack: InstalledKnowledgePack; entries: StoredEntry[]; vectors: number[][] }[] = []
+  for (const pack of stale) {
+    const own = entries.filter((entry) => entry.packId === pack.id)
+    if (!own.length) {
+      updates.push({ pack, entries: own, vectors: [] })
+      continue
+    }
+    try {
+      const vectors = await active.embeddings.embedDocuments(
+        own.map((entry) => `${entry.title}\n${entry.text}`),
+      )
+      if (vectors.length !== own.length) continue
+      updates.push({ pack, entries: own, vectors })
+    } catch {
+      // Leave this pack untouched; a later load retries the migration.
+    }
+  }
+  if (!updates.length) return
+  const db = await openDb()
+  const tx = db.transaction([PACK_STORE, ENTRY_STORE], 'readwrite')
+  const packStore = tx.objectStore(PACK_STORE)
+  const entryStore = tx.objectStore(ENTRY_STORE)
+  for (const update of updates) {
+    packStore.put({ ...update.pack, embedderId: active.id, dim: active.dim })
+    update.entries.forEach((entry, index) => {
+      const vector = normalize(update.vectors[index] ?? [])
+      entryStore.put({
+        ...entry,
+        embedderId: active.id,
+        dim: active.dim,
+        vec: new Float32Array(vector),
+      } satisfies StoredEntry)
+    })
+  }
+  await txDone(tx)
+  db.close()
+}
+
 export async function retrieveKnowledge(query: string, topK = 3): Promise<KnowledgeHit[]> {
   const active = getActiveEmbeddings()
   if (!active || !query.trim()) return []

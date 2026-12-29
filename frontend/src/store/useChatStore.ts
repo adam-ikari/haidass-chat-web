@@ -30,6 +30,7 @@ import {
 import {
   buildKnowledgeBlock,
   hasEnabledKnowledgePacks,
+  refreshKnowledgeEmbeddings,
   retrieveKnowledge,
 } from '@/lib/knowledge'
 import {
@@ -614,6 +615,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         memoryCount = await initMemory(rt.tokenizer, rt.embedder, memoryEmbedder)
       } catch (err) {
         console.warn('memory store init failed', err)
+      }
+      try {
+        await refreshKnowledgeEmbeddings()
+      } catch (err) {
+        console.warn('knowledge embedding migration failed', err)
       }
       const settings = clampSettings(loadSavedSettings() ?? {}, defaultSettings(rt.manifest))
       const readyStatus = copy.statusReady

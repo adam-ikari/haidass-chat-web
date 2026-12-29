@@ -19,10 +19,10 @@ from haidass_common import ROOT, CACHE
 
 EMBED_MODELS = {
     "zh": {
-        "repo": "Xenova/bge-small-zh-v1.5",
+        "repo": "Xenova/bge-base-zh-v1.5",
         "dir": "model-embed-zh",
-        "sourceId": "bge-small-zh-v1.5",
-        "dim": 512,
+        "sourceId": "bge-base-zh-v1.5",
+        "dim": 768,
         "queryPrefix": "为这个句子生成表示以用于检索相关文章：",
         "files": [
             "config.json",
@@ -33,10 +33,10 @@ EMBED_MODELS = {
         ],
     },
     "en": {
-        "repo": "Xenova/bge-small-en-v1.5",
+        "repo": "Xenova/bge-base-en-v1.5",
         "dir": "model-embed-en",
-        "sourceId": "bge-small-en-v1.5",
-        "dim": 384,
+        "sourceId": "bge-base-en-v1.5",
+        "dim": 768,
         "queryPrefix": "Represent this sentence for searching relevant passages: ",
         "files": [
             "config.json",

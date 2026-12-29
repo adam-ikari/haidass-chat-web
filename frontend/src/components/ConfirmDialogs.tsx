@@ -11,6 +11,7 @@ import {
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
 import { STORY_MODEL } from '@/lib/story-model'
+import { APPROX_MODEL_MB } from '@/lib/config'
 import { useChatStore } from '@/store/useChatStore'
 
 const copy = COPY[LANG]
@@ -87,7 +88,7 @@ export function ConfirmDialogs() {
         <AlertDialogContent className="sm:max-w-md">
           <AlertDialogHeader>
             <AlertDialogTitle>{copy.clearCacheTitle}</AlertDialogTitle>
-            <AlertDialogDescription>{copy.clearCacheDesc}</AlertDialogDescription>
+            <AlertDialogDescription>{copy.clearCacheDesc(APPROX_MODEL_MB)}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="min-h-11 sm:min-h-0" onClick={() => openAlert(null)}>

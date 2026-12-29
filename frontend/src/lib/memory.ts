@@ -76,23 +76,28 @@ function base64ToVector(encoded: string): number[] | null {
   }
 }
 
-function loadStored(id: string, dim: number): StoredMemoryItem[] {
+function loadStored(): {
+  embedder: string
+  dim: number
+  items: StoredMemoryItem[]
+} | null {
   let raw: string | null = null
   try {
     raw = localStorage.getItem(memoryStorageKey())
   } catch {
-    return []
+    return null
   }
-  if (!raw) return []
+  if (!raw) return null
   try {
     const parsed = StoredMemorySchema.safeParse(JSON.parse(raw))
-    if (!parsed.success || parsed.data.embedder !== id || parsed.data.dim !== dim) return []
-    return parsed.data.items
-      .filter((item) => base64ToVector(item.vec)?.length === dim)
-      .sort((a, b) => a.ts - b.ts)
-      .slice(-MAX_ITEMS)
+    if (!parsed.success) return null
+    return {
+      embedder: parsed.data.embedder,
+      dim: parsed.data.dim,
+      items: parsed.data.items.sort((a, b) => a.ts - b.ts).slice(-MAX_ITEMS),
+    }
   } catch {
-    return []
+    return null
   }
 }
 
@@ -137,24 +142,50 @@ export async function initMemory(
     embedderDim = tokenEmbedder.dim
   }
   vectorStore = new MemoryVectorStore(embeddings)
-
-  const stored = loadStored(embedderId, embedderDim)
-  if (stored.length) {
+ 
+  const stored = loadStored()
+  if (stored?.items.length) {
     const vectors: number[][] = []
     const docs: Document[] = []
-    for (const item of stored) {
-      const vector = base64ToVector(item.vec)
-      if (!vector || vector.length !== embedderDim) continue
-      vectors.push(vector)
-      docs.push(
-        new Document({
-          pageContent: item.content,
-          metadata: { role: item.role, ts: item.ts },
-          id: item.id,
-        }),
+    let migrated = false
+    const sameEmbedder = stored.embedder === embedderId && stored.dim === embedderDim
+    if (sameEmbedder) {
+      for (const item of stored.items) {
+        const vector = base64ToVector(item.vec)
+        if (!vector || vector.length !== embedderDim) continue
+        vectors.push(vector)
+        docs.push(
+          new Document({
+            pageContent: item.content,
+            metadata: { role: item.role, ts: item.ts },
+            id: item.id,
+          }),
+        )
+      }
+    } else if (memoryEmbedder) {
+      // The embedding model changed: re-embed saved text so existing memories
+      // remain usable instead of silently disappearing after an upgrade.
+      const fresh = await memoryEmbedder.embeddings.embedDocuments(
+        stored.items.map((item) => item.content),
       )
+      stored.items.forEach((item, index) => {
+        const vector = fresh[index]
+        if (!Array.isArray(vector) || vector.length !== embedderDim) return
+        vectors.push(vector)
+        docs.push(
+          new Document({
+            pageContent: item.content,
+            metadata: { role: item.role, ts: item.ts },
+            id: item.id,
+          }),
+        )
+      })
+      migrated = vectors.length > 0
     }
-    if (vectors.length) await vectorStore.addVectors(vectors, docs)
+    if (vectors.length) {
+      await vectorStore.addVectors(vectors, docs)
+      if (migrated) persistMemory()
+    }
   }
   return vectorStore.memoryVectors.length
 }

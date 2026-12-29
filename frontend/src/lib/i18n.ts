@@ -16,7 +16,7 @@ export interface Copy {
   cacheNone: string
   clearCache: string
   clearCacheTitle: string
-  clearCacheDesc: string
+  clearCacheDesc: (mb: number) => string
   cancel: string
   clearCacheConfirm: string
   cacheCleared: string
@@ -258,7 +258,7 @@ const zh: Copy = {
   cacheNone: '未缓存',
   clearCache: '清除缓存',
   clearCacheTitle: '清除已下载的缓存？',
-  clearCacheDesc: '清除后需要重新下载（约 175 MB）才能继续使用。聊天记录、已记住的对话和设置会保留。',
+  clearCacheDesc: (mb) => `清除后需要重新下载（约 ${mb} MB）才能继续使用。聊天记录、已记住的对话和设置会保留。`,
   cancel: '取消',
   clearCacheConfirm: '清除缓存',
   cacheCleared: '已清除缓存，下次使用需要重新下载。',
@@ -505,8 +505,8 @@ const en: Copy = {
   cacheNone: 'Not cached',
   clearCache: 'Clear cache',
   clearCacheTitle: 'Clear the downloaded cache?',
-  clearCacheDesc:
-    'After clearing, the content (about 185 MB) must be downloaded again before chatting. Chat history, remembered conversations and settings are kept.',
+  clearCacheDesc: (mb) =>
+    `After clearing, the content (about ${mb} MB) must be downloaded again before chatting. Chat history, remembered conversations and settings are kept.`,
   cancel: 'Cancel',
   clearCacheConfirm: 'Clear cache',
   cacheCleared: 'Cache cleared. You will need to download again next time.',

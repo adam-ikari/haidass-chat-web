@@ -4,18 +4,18 @@
 
 - 英文对话模型：`DALabCommunity/Haidass-Chat-2.0-146M`
 - 中文对话模型：`DALabCommunity/Haidass-Chat-2.0-146M-zh`
-- 记忆检索模型：`Xenova/bge-small-zh-v1.5`（512 维）/ `Xenova/bge-small-en-v1.5`（384 维）
+- 记忆与路由模型：`Xenova/bge-base-zh-v1.5`（768 维）/ `Xenova/bge-base-en-v1.5`（768 维）
 - 可选的按需模型（首次使用前确认，不会自动下载；推理全部本地）：
   - 小型计算模型：`HuggingFaceTB/SmolLM2-135M-Instruct`（int8 ONNX，约 139 MB，权重 137 MB，小于主模型 151 MB），按 few-shot 生成短 Lua 代码，在本地 Lua 5.4 WASM 沙箱（wasmoon，约 423 KB）中运行一次；生成代码失败或结果不可用时回退本地求值器
   - 可选视觉模型：`HuggingFaceTB/SmolVLM-256M-Instruct`（q4f16 ONNX，约 194 MB），只输出图片观察或 OCR 文本
-  - 路由决策不新增下载：复用已打包 BGE，离线生成的原型向量约 141 KB
+  - Jev 语义路由不新增下载：复用本地 BGE base，离线生成的原型向量约 556 KB
 
 界面中文名为 **闲聊**，英文名为 **Small Talk**。隐私政策见 [PRIVACY.md](PRIVACY.md)，使用声明见 [TERMS.md](TERMS.md)，许可证说明见 [LICENSES.md](LICENSES.md)，应用代码采用 [MIT License](LICENSE)。
 
 ## 功能
 
 - **本地对话**：主模型约 151 MB（按行 int8 量化；31 层、宽度 512、8 头、QK-Norm、部分 RoPE、3 抽头 Canon 卷积、Layer-0 value residual、每头 sigmoid 门控、SwiGLU、第 2 层 bigram/trigram 查表记忆、tied lm_head）。WebGPU 可用时走 WGSL 管线，否则自动回退 Rust→WebAssembly SIMD。界面不显示后端/参数等技术信息。
-- **用户点击后下载与缓存**：未缓存时打开先停在确认页，点击“下载并开始聊天”后才发起模型请求并流式下载、显示 MB 进度；说明中写明约多少 MB、会使用网络流量、移动网络下可能产生费用。不设勾选框，也不因旧确认记录或缓存被清空而自动开始下载。已有完整缓存时打开直接进入对话，无需再点确认；若缓存被清空则重新回到确认页。中文约 175 MB（151 + 24），英文约 185 MB（151 + 34）。下载内容缓存在 Cache Storage `haidass-model-v1`，离线可对话；清除缓存后需重新点击下载，聊天记录、记忆和设置保留。
+- **用户点击后下载与缓存**：未缓存时打开先停在确认页，点击“下载并开始聊天”后才发起模型请求并流式下载、显示 MB 进度；说明中写明约多少 MB、会使用网络流量、移动网络下可能产生费用。不设勾选框，也不因旧确认记录或缓存被清空而自动开始下载。已有完整缓存时打开直接进入对话，无需再点确认；若缓存被清空则重新回到确认页。中文约 254 MB（151 + 103），英文约 262 MB（151 + 111）。下载内容缓存在 Cache Storage `haidass-model-v1`，离线可对话；清除缓存后需重新点击下载，聊天记录、记忆和设置保留。
 - **语言模型隔离**：默认按浏览器语言选择（`zh*` → 中文，否则英文），可用 `?model=en|zh` 覆盖；只下载/使用当前语言模型。
 - **对话**：模型按 token 流式生成，界面逐字渲染（先显示“正在思考…”，随后流式输出正文）；生成期间可以正常打字而不打断回复，按 Enter 发送才会打断当前回复并排队新消息（保留已生成部分）；Enter 发送、Shift+Enter 换行；按模型保存最近 100 条消息到 `hd-messages-<key>`；新对话需二次确认并同时清空记忆与对话状态。语言只决定界面文案与模型回复语言倾向，输入任何语言都可以。
 - **首次使用引导**：模型就绪后首次弹出引导，可以给 AI 起名字（预设名字点选，或点“随机”随机选一个，也能自己写），默认打开主动对话（中频率）和浏览器通知，可逐项关闭或改频率；点击“保存并开始聊天”后保存名字、偏好并在该点击中请求通知权限；“暂不开启”保持关闭；两种选择都记 `hd-onboard-<key>`，之后不再弹出，设置里随时可改。
@@ -59,7 +59,7 @@ cd ..
 
 # 3. 下载并转换对话模型（默认从 hf-mirror.com 下载到 web/model 与 web/model-zh）
 python3 scripts/convert.py
-# 4. 下载并准备本地 BGE 记忆模型（约 24 MB / 34 MB）
+# 4. 下载并准备本地 BGE 记忆/路由模型（约 103 MB / 111 MB）
 python3 scripts/convert_embed.py
 #    可选：python3 scripts/convert.py --model en
 #    或指定源：HF_ENDPOINT=https://huggingface.co python3 scripts/convert_embed.py
@@ -132,7 +132,7 @@ PRIVACY.md / TERMS.md / LICENSES.md / LICENSE
 - `cd frontend && npx tsc -b`、`npm run lint`（仅既有 shadcn fast-refresh 警告）、`npx vite build --emptyOutDir false` 通过。
 - agent-browser 无头 Chromium 已验证：
   - 品牌与文案：中文标题/页头“闲聊”、英文“Small Talk”；设置内无温度/Top-P/最大长度/重复惩罚/后端字样；下载确认、缓存、加载进度显示 MB；聊天/记忆用“保存”、下载内容用“缓存”。
-  - 下载同意：未缓存时确认页无勾选框，按钮“下载并开始聊天（约 175 MB）”，正文写明会使用网络流量、移动网络可能产生费用；点击前 0 个模型请求；模拟写入旧 `hd-confirm-zh=1` 并清空 Cache Storage 后刷新仍停在确认页、无自动下载；下载完成后刷新直接进入对话（不出现确认页、0 个权重/embed 下载）。
+  - 下载同意：未缓存时确认页无勾选框，按钮“下载并开始聊天（约 254 MB）”，正文写明会使用网络流量、移动网络可能产生费用；点击前 0 个模型请求；模拟写入旧 `hd-confirm-zh=1` 并清空 Cache Storage 后刷新仍停在确认页、无自动下载；下载完成后刷新直接进入对话（不出现确认页、0 个权重/embed 下载）。
   - 隐私/声明/许可：确认页与设置均可打开隐私政策、使用声明、许可证说明；内容含 GDPR、CCPA/CPRA、LGPD、PIPL 及模型/组件许可；设置内打开隐私后按 Escape 返回设置。
   - 身份：设置“它的身份/怎么称呼你”后，回复使用设定身份和称呼（如“小满/小明”）；持久化到 `hd-identity-zh` / `hd-user-zh`。
   - 真实对话模拟（无映射/无预设模板）：采用模型原生 system 提示与两阶段生成；实测“今天骑车一路绿灯…”先生成私密 `innerThought`，界面先显示“正在思考…”，随后流式渲染多句回复；流式过程中 DOM 文本长度从“那”逐步增长到 48 字，最终保存完整回复且 `innerThoughts` 计数为 1。
