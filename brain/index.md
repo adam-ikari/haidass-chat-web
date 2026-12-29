@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-29T08:00:54.147Z._
+_Auto-generated. Last updated 2026-12-29T08:20:09.909Z._
 
 - [frontend-webgpu-duplex](pages/frontend-webgpu-duplex.md) — category: decision | tags: [react, webgpu, zustand, duplex, persistence] | ## 前端架构与界面
 - [github-pages-deploy](pages/github-pages-deploy.md) — category: decision | tags: [deploy, github-pages, ci] | ## 部署方式

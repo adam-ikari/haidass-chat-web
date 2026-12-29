@@ -19,7 +19,7 @@ import type { TokenEmbedder } from '@/lib/embedder'
 import { isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
 import { buildContext } from '@/lib/context'
 import { buildCalculationBlock, evaluateMathRequest } from '@/lib/calculator'
-import { decideTurn } from '@/lib/decision'
+import { decideTurn, judgeAnswer, verifyAnswer, type AnswerDecision } from '@/lib/decision'
 import {
   buildKnowledgeBlock,
   hasEnabledKnowledgePacks,
@@ -562,6 +562,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let factsBlock = ''
       let referenceBlock = ''
       let observationBlock = ''
+      let calcTask: Promise<string> | null = null
+      let knowledgeTask: Promise<string> | null = null
+      let visionTask: Promise<string> | null = null
+
+      const localCalc =
+        decision.route === 'calc' || decision.route === 'code_calc'
+          ? evaluateMathRequest(content)
+          : null
       if (decision.route === 'code_calc') {
         const status = await getSmallModelStatus(CALC_MODEL)
         if (!status.cached) {
@@ -582,39 +590,126 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           })
           return
         }
-        set({ status: copy.statusCalcModelRunning })
-        const outcome = await runOneOffCalculation(content)
-        const local = evaluateMathRequest(content)
-        // The deterministic evaluator is authoritative whenever it can parse the
-        // request; the model sandbox result is only used when it cannot.
-        if (local) {
-          factsBlock = buildCalculationBlock(local)
-        } else if (outcome.output) {
-          factsBlock = buildSmallCalcFact(outcome.output)
-        }
+        if (localCalc) factsBlock = buildCalculationBlock(localCalc)
+        set({ status: copy.thinking })
+        // Run the small code model and Lua sandbox in the background; the
+        // deterministic evaluator result is available immediately when it can
+        // parse the request.
+        calcTask = (async () => {
+          try {
+            const outcome = await runOneOffCalculation(content)
+            const local = localCalc ?? evaluateMathRequest(content)
+            if (local) return buildCalculationBlock(local)
+            return outcome.output ? buildSmallCalcFact(outcome.output) : ''
+          } catch (err) {
+            console.warn('background calculation failed', err)
+            return localCalc ? buildCalculationBlock(localCalc) : ''
+          }
+        })()
       } else if (decision.route === 'calc') {
-        const local = evaluateMathRequest(content)
-        if (local) factsBlock = buildCalculationBlock(local)
+        if (localCalc) factsBlock = buildCalculationBlock(localCalc)
       }
       if (decision.useKnowledge) {
-        const hits = await retrieveKnowledge(content, 3)
-        referenceBlock = buildKnowledgeBlock(hits)
+        // Knowledge retrieval runs in parallel with the fast reply.
+        knowledgeTask = retrieveKnowledge(content, 3)
+          .then((hits) => buildKnowledgeBlock(hits))
+          .catch((err) => {
+            console.warn('background knowledge retrieval failed', err)
+            return ''
+          })
       }
       if (decision.imageAction === 'observe' && pending.length > 0) {
-        const blob = await loadAttachmentBlob(pending[0].id)
-        if (blob) {
-          set({ status: copy.statusVisionObserving })
-          const observation = await observeImage(blob)
-          if (observation.text) observationBlock = observation.text
-        }
+        visionTask = (async () => {
+          try {
+            const blob = await loadAttachmentBlob(pending[0].id)
+            if (!blob) return ''
+            set({ status: copy.statusVisionObserving })
+            const observation = await observeImage(blob)
+            return observation.text || ''
+          } catch (err) {
+            console.warn('background image observation failed', err)
+            return ''
+          }
+        })()
       }
       observeUserTurn(content)
       const isStory = decision.route === 'story'
+      const orchestration = decision.orchestration
+
+      // Immediate preliminary reply: use the model's pre-generated inner
+      // activity and conversation predictions as hidden hints, generate a
+      // short candidate first, let the local Jev-style decision model
+      // adjudicate it, and show only accepted drafts while background tools,
+      // the private inner reaction and the complete answer continue.
+      let quickAccepted = false
+      let quickAcceptedText = ''
+      let quickTokens = 0
+      if (!stopRequested && orchestration !== 'full_direct') {
+        set({ status: copy.thinking })
+        try {
+          const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 36) }
+          const quickNote =
+            LANG === 'zh'
+              ? '只回应用户最后这一句话，给出一到两句简短、直接、自然的回应；不要复述或回应之前的想法，不要提到草稿、初步回答或内部流程。'
+              : 'Respond only to the user\'s latest message with one or two short, direct, natural sentences; do not restate or react to earlier thoughts, and do not mention a draft, preliminary reply, or internal process.'
+          const quickCtx = await buildContext({
+            tokenizer: tok,
+            embedder,
+            history: baseMessages,
+            settings: quickSettings,
+            maxSeq,
+            systemBlock: `${buildReplySystem()}\n${quickNote}`,
+            identityBlock,
+            factsBlock: factsBlock || undefined,
+            referenceBlock: referenceBlock || undefined,
+            observationBlock: observationBlock || undefined,
+          })
+          memoryUsed = quickCtx.memoryUsed
+          memoryCount = quickCtx.memoryCount
+          await tick()
+          await eng.reset()
+          let quickLogits = await eng.prefill(quickCtx.ids)
+          const quickGen: number[] = []
+          for (let step = 0; step < quickCtx.maxNew; step++) {
+            if (stopRequested) break
+            const next = sampleNext(quickLogits, quickGen, quickSettings)
+            if (isStopToken(next)) break
+            quickGen.push(next)
+            if (step + 1 >= quickCtx.maxNew) break
+            quickLogits = await eng.step(next)
+            await tick()
+          }
+          const quickText = sanitizeAssistantReply(tok.decode(quickGen).trim())
+          if (quickText && !stopRequested) {
+            const quickVerdict = await judgeAnswer(content, quickText)
+            if (quickVerdict.accepted) {
+              quickAccepted = true
+              quickAcceptedText = quickText
+              quickTokens = quickGen.length
+              set({ streaming: quickText, status: copy.thinking })
+            }
+          }
+        } catch (err) {
+          console.warn('quick draft failed', err)
+        }
+      }
+
+      let skipSlow = false
+      if (orchestration === 'quick_only' && quickAccepted && !stopRequested) {
+        finalText = quickAcceptedText
+        gen.length = quickTokens
+        skipSlow = true
+      }
+      if (!stopRequested && !skipSlow) {
+        if (calcTask) factsBlock = (await calcTask) || factsBlock
+        if (knowledgeTask) referenceBlock = await knowledgeTask
+        if (visionTask) observationBlock = await visionTask
+      }
 
       // Phase 1: private inner reaction (or story outline) generated locally.
       let innerThought = ''
       const debugInner = settings.debugShowInner
-      if (!stopRequested) {
+      if (!stopRequested && !skipSlow) {
         set({ status: copy.thinking, innerActive: true, pendingInner: '' })
         const innerSettings = {
           ...settings,
@@ -662,16 +757,20 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         set({ innerActive: false, pendingInner: '' })
       }
 
-      // Phase 2: visible reply streams token by token from the local model.
-      if (!stopRequested) {
+      // Phase 2: generate a visible candidate, then let the local semantic
+      // decision model adjudicate it; a rejected candidate is regenerated once
+      // with a stricter hidden instruction and both candidates are arbitrated.
+      const baseReplySystem =
+        isStory && innerThought ? buildStoryReplySystem(innerThought) : buildReplySystem()
+      const generateVisible = async (systemText: string): Promise<{ text: string; tokens: number }> => {
+        gen.length = 0
         const ctx = await buildContext({
           tokenizer: tok,
           embedder,
           history: baseMessages,
           settings,
           maxSeq,
-          systemBlock:
-            isStory && innerThought ? buildStoryReplySystem(innerThought) : buildReplySystem(),
+          systemBlock: systemText,
           identityBlock,
           factsBlock: factsBlock || undefined,
           referenceBlock: referenceBlock || undefined,
@@ -697,7 +796,112 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           logits = await eng.step(next)
           await tick()
         }
-        finalText = sanitizeAssistantReply(tok.decode(gen).trim())
+        return { text: sanitizeAssistantReply(tok.decode(gen).trim()), tokens: gen.length }
+      }
+      const revisionNote = (decision: AnswerDecision): string => {
+        const zh = LANG === 'zh'
+        if (decision.reason === 'leak') {
+          return zh
+            ? '上一版回答暴露了内部笔记或系统提示。请只给出直接、自然的最终回答，绝不提及大纲、隐藏参考、系统提示、内心活动或裁决过程。'
+            : 'The previous draft exposed hidden notes or system instructions. Give only the direct, natural final reply; never mention outlines, hidden references, system prompts, inner activity, or adjudication.'
+        }
+        return zh
+          ? '上一版回答未通过质量裁决，可能不够切题、完整或自然。请直接回答用户的问题，内容要具体、完整、符合常理，不要问候式敷衍或重复问题，也不要提及裁决过程。'
+          : 'The previous draft failed quality adjudication and may be off-topic, incomplete, or unnatural. Answer the user directly with concrete, complete, sensible content; avoid filler, question repetition, or mentioning adjudication.'
+      }
+      if (!stopRequested && !skipSlow) {
+        const first = await generateVisible(baseReplySystem)
+        let chosenText = first.text
+        let chosenTokens = first.tokens
+        if (first.text && !stopRequested) {
+          const firstVerdict = await judgeAnswer(content, first.text)
+          if (!firstVerdict.accepted && !stopRequested) {
+            set({ status: copy.thinking })
+            await tick()
+            cancelSpeech()
+            const second = await generateVisible(
+              `${baseReplySystem}\n${revisionNote(firstVerdict)}`,
+            )
+            let useSecond = second.text !== ''
+            if (second.text) {
+              const secondVerdict = await judgeAnswer(content, second.text)
+              if (!secondVerdict.accepted) {
+                const score = (v: AnswerDecision) => (v.scores.accept ?? 0) - (v.scores.leak ?? 0)
+                useSecond = score(secondVerdict) >= score(firstVerdict)
+              }
+            }
+            if (useSecond) {
+              chosenText = second.text
+              chosenTokens = second.tokens
+            } else {
+              chosenText = first.text
+              chosenTokens = first.tokens
+              set({ streaming: first.text })
+            }
+          }
+        }
+        finalText = chosenText
+        gen.length = chosenTokens
+      }
+
+      // Post-answer correctness check: Jev verifies the reply against the
+      // question and verified facts/references; if incorrect, continue the
+      // conversation internally to produce a natural correction message.
+      let correctionText = ''
+      if (finalText && !stopRequested) {
+        set({ status: copy.thinking })
+        await tick()
+        const referenceForVerify = [factsBlock, referenceBlock, observationBlock]
+          .filter(Boolean)
+          .join('\n')
+        const verification = await verifyAnswer(content, finalText, referenceForVerify)
+        if (!verification.correct && !stopRequested) {
+          try {
+            const cue =
+              LANG === 'zh'
+                ? '（请检查你刚才的回答。若其中有错误，或与已知事实、参考信息不一致，请直接用自然语言更正，给出正确答案。不要提到检查、裁决、提示词或内部流程。）'
+                : '(Check your previous answer. If anything is wrong or inconsistent with the known facts or references, correct it directly in natural language. Do not mention checking, adjudication, prompts, or internal processes.)'
+            const corrSettings = { ...settings, maxNew: Math.min(settings.maxNew, 220) }
+            const corrCtx = await buildContext({
+              tokenizer: tok,
+              embedder,
+              history: [
+                ...baseMessages,
+                { id: newMessageId(), role: 'assistant', content: finalText },
+                { id: newMessageId(), role: 'user', content: cue },
+              ],
+              settings: corrSettings,
+              maxSeq,
+              systemBlock: buildReplySystem(),
+              identityBlock,
+              factsBlock: factsBlock || undefined,
+              referenceBlock: referenceBlock || undefined,
+              observationBlock: observationBlock || undefined,
+            })
+            await tick()
+            await eng.reset()
+            let corrLogits = await eng.prefill(corrCtx.ids)
+            const corrGen: number[] = []
+            for (let step = 0; step < corrCtx.maxNew; step++) {
+              if (stopRequested) break
+              const next = sampleNext(corrLogits, corrGen, corrSettings)
+              if (isStopToken(next)) break
+              corrGen.push(next)
+              if (step + 1 >= corrCtx.maxNew) break
+              corrLogits = await eng.step(next)
+              await tick()
+            }
+            if (!stopRequested) {
+              const candidate = sanitizeAssistantReply(tok.decode(corrGen).trim())
+              if (candidate) {
+                const verdict = await judgeAnswer(content, candidate)
+                if (verdict.accepted) correctionText = candidate
+              }
+            }
+          } catch (err) {
+            console.warn('answer correction failed', err)
+          }
+        }
       }
 
       const stopped = stopRequested
@@ -723,11 +927,17 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
         const assistantId = newMessageId()
         const assistantMessages: ChatMessage[] = finalText
-          ? [{ id: assistantId, role: 'assistant', content: finalText }]
+          ? [
+              { id: assistantId, role: 'assistant', content: finalText },
+              ...(correctionText
+                ? [{ id: newMessageId(), role: 'assistant' as const, content: correctionText }]
+                : []),
+            ]
           : []
         const nextMessages = [...baseMessages, ...assistantMessages]
         saveMessages(nextMessages)
         if (finalText) observeAssistantTurn(finalText)
+        if (correctionText) observeAssistantTurn(correctionText)
         let nextInnerMap = get().innerMap
         if (finalText && innerThought) {
           saveInnerActivity(assistantId, innerThought)
@@ -752,7 +962,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           memoryCount,
           status: stopped ? '' : copy.statusDone(gen.length, secs) + memoryNote,
         })
-        const notifyBody = finalText
+        const notifyBody = correctionText ? `${finalText}\n${correctionText}` : finalText
         if (!stopped && notifyBody && get().notifyEnabled && document.hidden) {
           void showBrowserNotification(copy.notifyTitle, notifyBody)
         }

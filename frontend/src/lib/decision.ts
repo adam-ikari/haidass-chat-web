@@ -4,6 +4,7 @@ import { DECISION_PROTOTYPE_TEXTS, DECISION_VECTORS } from './decision-vectors'
 
 export type Route = 'chat' | 'calc' | 'story' | 'code_calc'
 export type ImageAction = 'observe' | 'skip'
+export type OrchestrationMode = 'quick_only' | 'quick_then_full' | 'full_direct'
 
 export interface CategoricalDecision<T extends string> {
   choice: T
@@ -19,6 +20,8 @@ export interface TurnDecision {
   knowledgeQuestion: CategoricalDecision<'use' | 'skip'>
   imageAction: ImageAction
   imageQuestion: CategoricalDecision<ImageAction>
+  orchestration: OrchestrationMode
+  orchestrationQuestion: CategoricalDecision<OrchestrationMode>
   complexity: number
   complexityScores: Record<number, number>
   arbitrated: boolean
@@ -176,6 +179,13 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
         confidence: 1,
         margin: 0,
       },
+      orchestration: 'quick_then_full',
+      orchestrationQuestion: {
+        choice: 'quick_then_full',
+        scores: { quick_only: 0, quick_then_full: 1, full_direct: 0 },
+        confidence: 1,
+        margin: 0,
+      },
       complexity: 1,
       complexityScores: { 1: 1, 2: 0, 3: 0, 4: 0, 5: 0 },
       arbitrated: false,
@@ -188,7 +198,7 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
   const [rawQuery] = await embeddings.embedDocuments([text])
   const queryVec = normalize(rawQuery ?? [])
 
-  const [routeResult, knowledgeResult, imageResult] = await Promise.all([
+  const [routeResult, knowledgeResult, imageResult, orchestrationResult] = await Promise.all([
     askCategorical<Route>(embeddings, embedderId, 'route', queryVec),
     askCategorical<'use' | 'skip'>(embeddings, embedderId, 'knowledge', queryVec),
     state.hasImage
@@ -200,6 +210,7 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
           margin: 0,
           raw: { observe: 0, skip: 1 },
         }),
+    askCategorical<OrchestrationMode>(embeddings, embedderId, 'orchestration', queryVec),
   ])
 
   const complexityGroups = await getPrototypeGroups(embeddings, embedderId, 'complexity')
@@ -248,6 +259,30 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
       ? 'observe'
       : 'skip'
 
+  // Dynamic orchestration: decide how much model work this turn needs. Low
+  // confidence falls back to a fast draft followed by the complete reply; a
+  // story needs its private outline phase first, so it always takes the full
+  // path directly.
+  const orchestrationRanked = Object.entries(orchestrationResult.raw).sort(
+    (a, b) => b[1] - a[1],
+  )
+  const orchestrationMargin =
+    (orchestrationRanked[0]?.[1] ?? 0) - (orchestrationRanked[1]?.[1] ?? 0)
+  let orchestration: OrchestrationMode =
+    orchestrationResult.confidence >= 0.55 && orchestrationMargin >= 0.02
+      ? orchestrationResult.choice
+      : 'quick_then_full'
+  if (route === 'story') {
+    orchestration = 'full_direct'
+  } else if (
+    orchestration === 'full_direct' &&
+    (route === 'calc' || route === 'code_calc' || useKnowledge || imageAction === 'observe')
+  ) {
+    // Calculation, knowledge retrieval and image observation run in the
+    // background while a fast answer is shown first.
+    orchestration = 'quick_then_full'
+  }
+
   return {
     route,
     routeQuestion: {
@@ -270,9 +305,173 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
       confidence: imageResult.confidence,
       margin: imageResult.margin,
     },
+    orchestration,
+    orchestrationQuestion: {
+      choice: orchestration,
+      scores: orchestrationResult.scores as Record<OrchestrationMode, number>,
+      confidence: orchestrationResult.confidence,
+      margin: orchestrationMargin,
+    },
     complexity,
     complexityScores: complexityProbs as Record<number, number>,
     arbitrated,
     source: 'semantic-decision-model',
+  }
+}
+
+export type AnswerVerdict = 'accept' | 'revise' | 'leak'
+
+export interface AnswerDecision {
+  choice: AnswerVerdict
+  scores: Record<AnswerVerdict, number>
+  raw: Record<AnswerVerdict, number>
+  confidence: number
+  margin: number
+  accepted: boolean
+  reason: 'accepted' | 'revise' | 'leak' | 'uncertain' | 'unavailable'
+  source: 'semantic-decision-model' | 'unavailable'
+}
+
+/**
+ * Jev-style post-generation adjudication of a candidate reply.
+ *
+ * The same local semantic decision model evaluates the (user request, candidate
+ * reply) pair for adequacy/coherence and for exposure of hidden notes, outlines
+ * or system prompts. It returns a structured verdict with scores/confidence;
+ * the caller regenerates once when the verdict rejects the candidate. No regex
+ * or keyword matching is used here (the existing deterministic sanitizer stays
+ * as a separate safety net).
+ */
+export async function judgeAnswer(userText: string, replyText: string): Promise<AnswerDecision> {
+  const fallback = (reason: AnswerDecision['reason']): AnswerDecision => ({
+    choice: 'accept',
+    scores: { accept: 1, revise: 0, leak: 0 },
+    raw: { accept: 1, revise: 0, leak: 0 },
+    confidence: 1,
+    margin: 0,
+    accepted: reason === 'accepted' || reason === 'unavailable',
+    reason,
+    source: reason === 'unavailable' ? 'unavailable' : 'semantic-decision-model',
+  })
+  const active = getActiveEmbeddings()
+  if (!active || !userText.trim() || !replyText.trim()) return fallback('unavailable')
+  try {
+    const embeddings = active.embeddings
+    const embedderId = active.id
+    const isEn = embedderId.includes('-en-')
+    const pair = isEn
+      ? `User question: ${userText.trim()}\nCandidate answer: ${replyText.trim().slice(0, 900)}`
+      : `用户问题：${userText.trim()}\n候选回答：${replyText.trim().slice(0, 900)}`
+    const [rawQuery] = await embeddings.embedDocuments([pair])
+    const queryVec = normalize(rawQuery ?? [])
+    const result = await askCategorical<AnswerVerdict>(embeddings, embedderId, 'answer', queryVec)
+    const leakRaw = result.raw.leak ?? 0
+    const acceptRaw = result.raw.accept ?? 0
+    const reviseRaw = result.raw.revise ?? 0
+    const leak = leakRaw >= 0.78 && leakRaw - Math.max(acceptRaw, reviseRaw) >= 0.02
+    const accepted =
+      !leak && result.choice === 'accept' && result.confidence >= 0.5 && result.margin >= 0.012
+    const reason: AnswerDecision['reason'] = leak
+      ? 'leak'
+      : accepted
+        ? 'accepted'
+        : result.choice === 'revise'
+          ? 'revise'
+          : 'uncertain'
+    return {
+      choice: leak ? 'leak' : result.choice,
+      scores: result.scores as Record<AnswerVerdict, number>,
+      raw: result.raw as Record<AnswerVerdict, number>,
+      confidence: result.confidence,
+      margin: result.margin,
+      accepted,
+      reason,
+      source: 'semantic-decision-model',
+    }
+  } catch (err) {
+    console.warn('answer adjudication unavailable', err)
+    return fallback('unavailable')
+  }
+}
+
+export interface AnswerVerification {
+  correct: boolean
+  choice: 'correct' | 'incorrect'
+  scores: Record<'correct' | 'incorrect', number>
+  raw: Record<'correct' | 'incorrect', number>
+  confidence: number
+  margin: number
+  reason: 'correct' | 'incorrect' | 'uncertain' | 'unavailable'
+  source: 'semantic-decision-model' | 'unavailable'
+}
+
+/**
+ * Jev-style post-answer correctness check against the user question, the
+ * hidden verified facts/knowledge/observation, and the model's own reply.
+ * Only a confident "incorrect" verdict requests a follow-up correction turn;
+ * uncertain cases keep the answer to avoid churn.
+ */
+export async function verifyAnswer(
+  userText: string,
+  answerText: string,
+  referenceText = '',
+): Promise<AnswerVerification> {
+  const fallback = (reason: AnswerVerification['reason']): AnswerVerification => ({
+    correct: true,
+    choice: 'correct',
+    scores: { correct: 1, incorrect: 0 },
+    raw: { correct: 1, incorrect: 0 },
+    confidence: 1,
+    margin: 0,
+    reason,
+    source: reason === 'unavailable' ? 'unavailable' : 'semantic-decision-model',
+  })
+  const active = getActiveEmbeddings()
+  if (!active || !userText.trim() || !answerText.trim()) return fallback('unavailable')
+  try {
+    const embeddings = active.embeddings
+    const embedderId = active.id
+    const isEn = embedderId.includes('-en-')
+    const reference = referenceText.trim() || (isEn ? 'none' : '无')
+    const payload = isEn
+      ? `User question: ${userText.trim()}\nReference: ${reference.slice(0, 700)}\nAnswer: ${answerText.trim().slice(0, 900)}`
+      : `用户问题：${userText.trim()}\n参考事实：${reference.slice(0, 700)}\n回答：${answerText.trim().slice(0, 900)}`
+    const [rawQuery] = await embeddings.embedDocuments([payload])
+    const queryVec = normalize(rawQuery ?? [])
+    const result = await askCategorical<'correct' | 'incorrect'>(
+      embeddings,
+      embedderId,
+      'verify',
+      queryVec,
+    )
+    // Numeric contradiction guard for verified calculation facts (for
+    // example `68-19 = 49`): if the reply states different numbers and omits
+    // the verified result, treat it as incorrect even when semantic scores
+    // cannot distinguish similar digits.
+    const refNumbers = referenceText.match(/=\s*(-?\d+(?:\.\d+)?)/g) ?? []
+    const lastRef = refNumbers.at(-1)
+    const expected = lastRef ? Number(lastRef.replace(/^=\s*/, '')) : null
+    const answerNumbers = (answerText.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number)
+    const numericMismatch =
+      expected !== null &&
+      Number.isFinite(expected) &&
+      answerNumbers.length > 0 &&
+      !answerNumbers.some((n) => Math.abs(n - expected) < 1e-9)
+    const incorrect =
+      numericMismatch ||
+      (result.choice === 'incorrect' && result.confidence >= 0.6 && result.margin >= 0.025)
+    return {
+      correct: !incorrect,
+      choice: result.choice,
+      scores: result.scores as Record<'correct' | 'incorrect', number>,
+      raw: result.raw as Record<'correct' | 'incorrect', number>,
+      confidence: result.confidence,
+      margin: result.margin,
+      reason: incorrect ? 'incorrect' : result.choice === 'correct' ? 'correct' : 'uncertain',
+      source: 'semantic-decision-model',
+    }
+  } catch (err) {
+    console.warn('answer verification unavailable', err)
+    return fallback('unavailable')
   }
 }
