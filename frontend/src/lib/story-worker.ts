@@ -42,14 +42,18 @@ function configure(rootUrl: string): void {
       const parts = STORY_MODEL.files.filter((file) => file.path.includes('model_quantized.onnx.part'))
       const buffers: Uint8Array[] = []
       let total = 0
-      for (const part of parts) {
+      for (let index = 0; index < parts.length; index++) {
+        const part = parts[index]
         const res = await cache.match(base + part.path).catch(() => undefined)
         if (!res) return undefined
         const buf = new Uint8Array(await res.arrayBuffer())
+        if (buf.byteLength !== part.bytes) return undefined
         buffers.push(buf)
         total += buf.byteLength
       }
       if (buffers.length !== parts.length) return undefined
+      const expected = parts.reduce((sum, part) => sum + part.bytes, 0)
+      if (total !== expected) return undefined
       const merged = new Uint8Array(total)
       let offset = 0
       for (const buf of buffers) {

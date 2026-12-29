@@ -17,6 +17,8 @@ export interface SmallModelSpec {
   localBase?: string
   /** Optional mirror root serving the same relative file paths (e.g. a mainland CDN). */
   downloadBase?: string
+  /** Download large files from downloadBase in Range chunks for resumable, low-memory transfers. */
+  rangeChunkBytes?: number
   dtype: 'q8' | 'q4f16'
   files: SmallModelFile[]
   totalBytes: number
@@ -76,26 +78,199 @@ export interface SmallModelStatus {
   totalBytes: number
 }
 
+export interface ChunkPlan {
+  count: number
+  chunkBytes: number
+}
+
+export function chunkPlanFor(spec: SmallModelSpec, filePath: string): ChunkPlan | null {
+  if (!spec.rangeChunkBytes || !spec.downloadBase || spec.localBase) return null
+  const file = spec.files.find((entry) => entry.path === filePath)
+  if (!file || file.bytes < spec.rangeChunkBytes) return null
+  return {
+    count: Math.ceil(file.bytes / spec.rangeChunkBytes),
+    chunkBytes: spec.rangeChunkBytes,
+  }
+}
+
+export function chunkCacheKey(url: string, index: number): string {
+  return `${url}?hf-chunk=${index}`
+}
+
 async function findCachedResponse(cache: Cache, url: string): Promise<Response | undefined> {
   const hit = await cache.match(url).catch(() => undefined)
   return hit ?? undefined
 }
 
+async function cachedResponseMatches(hit: Response, expectedBytes: number): Promise<boolean> {
+  const len = hit.headers.get('content-length')
+  if (len) return Number(len) === expectedBytes
+  if (expectedBytes > 16 * 1024 * 1024) return true
+  try {
+    return (await hit.clone().arrayBuffer()).byteLength === expectedBytes
+  } catch {
+    return false
+  }
+}
+
+interface CachedFileState {
+  complete: boolean
+  bytes: number
+  chunksDone: number
+  chunksTotal: number
+}
+
+async function inspectCachedFile(
+  cache: Cache,
+  spec: SmallModelSpec,
+  file: SmallModelFile,
+): Promise<CachedFileState> {
+  const url = remoteModelUrl(spec, file.path)
+  const plan = chunkPlanFor(spec, file.path)
+  if (!plan) {
+    const hit = await findCachedResponse(cache, url)
+    if (hit && (await cachedResponseMatches(hit, file.bytes))) {
+      return { complete: true, bytes: file.bytes, chunksDone: 1, chunksTotal: 1 }
+    }
+    if (hit) await cache.delete(url).catch(() => {})
+    return { complete: false, bytes: 0, chunksDone: 0, chunksTotal: 1 }
+  }
+  const monolithic = await findCachedResponse(cache, url)
+  if (monolithic) {
+    if (await cachedResponseMatches(monolithic, file.bytes)) {
+      return { complete: true, bytes: file.bytes, chunksDone: plan.count, chunksTotal: plan.count }
+    }
+    await cache.delete(url).catch(() => {})
+  }
+  let chunksDone = 0
+  let bytes = 0
+  let complete = true
+  for (let index = 0; index < plan.count; index++) {
+    const expected = Math.min(plan.chunkBytes, file.bytes - index * plan.chunkBytes)
+    const key = chunkCacheKey(url, index)
+    const hit = await findCachedResponse(cache, key)
+    if (hit && (await cachedResponseMatches(hit, expected))) {
+      chunksDone++
+      bytes += expected
+    } else {
+      if (hit) await cache.delete(key).catch(() => {})
+      complete = false
+    }
+  }
+  return { complete, bytes, chunksDone, chunksTotal: plan.count }
+}
+
 export async function getSmallModelStatus(spec: SmallModelSpec): Promise<SmallModelStatus> {
   const cache = await openModelCache()
+  const totalFiles = spec.files.reduce((sum, file) => sum + (chunkPlanFor(spec, file.path)?.count ?? 1), 0)
   if (!cache) {
-    return { cached: false, cachedFiles: 0, totalFiles: spec.files.length, totalBytes: spec.totalBytes }
+    return { cached: false, cachedFiles: 0, totalFiles, totalBytes: spec.totalBytes }
   }
   let cachedFiles = 0
   for (const file of spec.files) {
-    const hit = await findCachedResponse(cache, remoteModelUrl(spec, file.path))
-    if (hit) cachedFiles++
+    const state = await inspectCachedFile(cache, spec, file)
+    cachedFiles += state.chunksDone
   }
   return {
-    cached: cachedFiles === spec.files.length,
+    cached: cachedFiles === totalFiles,
     cachedFiles,
-    totalFiles: spec.files.length,
+    totalFiles,
     totalBytes: spec.totalBytes,
+  }
+}
+
+function downloadCandidates(spec: SmallModelSpec, file: SmallModelFile, url: string): string[] {
+  const candidates: string[] = []
+  if (spec.downloadBase) candidates.push(new URL(file.path, spec.downloadBase).href)
+  if (!candidates.includes(url)) candidates.push(url)
+  if (!spec.localBase) {
+    const alt = `https://huggingface.co/${spec.repo}/resolve/main/${file.path}`
+    if (!candidates.includes(alt)) candidates.push(alt)
+  }
+  return candidates
+}
+
+async function fetchValidatedFile(
+  spec: SmallModelSpec,
+  file: SmallModelFile,
+  url: string,
+  reload: boolean,
+): Promise<Response> {
+  let lastError: unknown = null
+  for (const candidate of downloadCandidates(spec, file, url)) {
+    try {
+      const response = await fetch(candidate, reload ? { cache: 'reload' } : undefined)
+      if (!response.ok) throw new Error(`${file.path}: HTTP ${response.status}`)
+      const len = response.headers.get('content-length')
+      if (len && Number(len) !== file.bytes) {
+        await response.body?.cancel().catch(() => {})
+        throw new Error(`${file.path}: size header mismatch (${len} != ${file.bytes})`)
+      }
+      return response
+    } catch (err) {
+      lastError = err
+    }
+  }
+  throw lastError ?? new Error(`${file.path}: download failed`)
+}
+
+async function downloadChunkedFile(
+  spec: SmallModelSpec,
+  file: SmallModelFile,
+  url: string,
+  plan: ChunkPlan,
+  cache: Cache,
+  onBytes: (bytes: number) => void,
+): Promise<void> {
+  const candidates = downloadCandidates(spec, file, url).filter(
+    (candidate) => candidate !== url,
+  )
+  if (candidates.length === 0) candidates.push(url)
+  for (let index = 0; index < plan.count; index++) {
+    const start = index * plan.chunkBytes
+    const expected = Math.min(plan.chunkBytes, file.bytes - start)
+    const key = chunkCacheKey(url, index)
+    const existing = await findCachedResponse(cache, key)
+    if (existing && (await cachedResponseMatches(existing, expected))) continue
+    if (existing) await cache.delete(key).catch(() => {})
+    let saved = false
+    let lastError: unknown = null
+    for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+      for (const candidate of candidates) {
+        try {
+          const response = await fetch(candidate, {
+            headers: { Range: `bytes=${start}-${start + expected - 1}` },
+            cache: attempt > 0 ? 'reload' : 'default',
+          })
+          if (response.status !== 206) {
+            await response.body?.cancel().catch(() => {})
+            throw new Error(`${file.path}: range not supported (${response.status})`)
+          }
+          const buf = new Uint8Array(await response.arrayBuffer())
+          if (buf.byteLength !== expected) {
+            throw new Error(`${file.path}: chunk mismatch (${buf.byteLength} != ${expected})`)
+          }
+          await cache.put(
+            key,
+            new Response(buf, {
+              status: 200,
+              headers: {
+                'content-length': String(expected),
+                'content-type': 'application/octet-stream',
+              },
+            }),
+          )
+          onBytes(expected)
+          saved = true
+          break
+        } catch (err) {
+          lastError = err
+        }
+      }
+    }
+    if (!saved) {
+      throw lastError instanceof Error ? lastError : new Error(`${file.path}: chunk ${index} failed`)
+    }
   }
 }
 
@@ -110,50 +285,30 @@ export async function downloadSmallModel(
   let done = 0
   const missing: SmallModelFile[] = []
   for (const file of spec.files) {
-    const url = remoteModelUrl(spec, file.path)
-    const hit = await findCachedResponse(cache, url)
-    let valid = false
-    if (hit) {
-      const len = hit.headers.get('content-length')
-      valid = !len || Number(len) === file.bytes
-      if (!valid) await cache.delete(url).catch(() => {})
+    const state = await inspectCachedFile(cache, spec, file)
+    if (state.complete) done += file.bytes
+    else {
+      done += state.bytes
+      missing.push(file)
     }
-    if (valid) done += file.bytes
-    else missing.push(file)
   }
   callbacks?.onProgress?.(done, total)
   for (const file of missing) {
     const url = remoteModelUrl(spec, file.path)
+    const plan = chunkPlanFor(spec, file.path)
+    if (plan) {
+      await downloadChunkedFile(spec, file, url, plan, cache, (bytes) => {
+        done += bytes
+        callbacks?.onProgress?.(done, total)
+      })
+      callbacks?.onProgress?.(done, total)
+      continue
+    }
     let finished = false
     let lastError: unknown = null
-    const candidates: string[] = []
-    if (spec.downloadBase) {
-      candidates.push(new URL(file.path, spec.downloadBase).href)
-    }
-    if (!candidates.includes(url)) candidates.push(url)
-    if (!spec.localBase) {
-      const alt = `https://huggingface.co/${spec.repo}/resolve/main/${file.path}`
-      if (!candidates.includes(alt)) candidates.push(alt)
-    }
-    const fetchFile = async (reload: boolean): Promise<Response> => {
-      let lastError: unknown = null
-      for (const candidate of candidates) {
-        try {
-          const response = await fetch(
-            candidate,
-            reload ? { cache: 'reload' } : undefined,
-          )
-          if (!response.ok) throw new Error(`${file.path}: HTTP ${response.status}`)
-          return response
-        } catch (err) {
-          lastError = err
-        }
-      }
-      throw lastError ?? new Error(`${file.path}: download failed`)
-    }
     for (let attempt = 0; attempt < 2 && !finished; attempt++) {
       try {
-        const res = await fetchFile(attempt > 0)
+        const res = await fetchValidatedFile(spec, file, url, attempt > 0)
         if (attempt === 0) {
           // Streaming into Cache Storage is memory-light; supported by modern browsers.
           if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
@@ -176,19 +331,10 @@ export async function downloadSmallModel(
         } else {
           // Fallback for browsers that reject streamed cache entries: read fully
           // then store a materialized response.
-          if (!res.body) {
-            const buf = new Uint8Array(await res.arrayBuffer())
-            if (file.bytes && buf.byteLength !== file.bytes) {
-              throw new Error(`${file.path}: size mismatch (${buf.byteLength} != ${file.bytes})`)
-            }
-            const headers = new Headers(res.headers)
-            headers.set('content-length', String(buf.byteLength))
-            await cache.put(url, new Response(buf, { status: 200, headers }))
-            done += buf.byteLength
-          } else {
-            const reader = res.body.getReader()
-            const chunks: Uint8Array[] = []
-            let fileGot = 0
+          const reader = res.body?.getReader()
+          const chunks: Uint8Array[] = []
+          let fileGot = 0
+          if (reader) {
             for (;;) {
               const { done: streamDone, value } = await reader.read()
               if (streamDone) break
@@ -196,15 +342,21 @@ export async function downloadSmallModel(
               fileGot += value.byteLength
               callbacks?.onProgress?.(done + fileGot, total)
             }
-            if (file.bytes && fileGot !== file.bytes) {
-              throw new Error(`${file.path}: size mismatch (${fileGot} != ${file.bytes})`)
-            }
-            const headers = new Headers(res.headers)
-            headers.set('content-length', String(fileGot))
-            const blob = new Blob(chunks as unknown as BlobPart[], { type: headers.get('content-type') || 'application/octet-stream' })
-            await cache.put(url, new Response(blob, { status: 200, headers }))
-            done += fileGot
+          } else {
+            const buf = new Uint8Array(await res.arrayBuffer())
+            chunks.push(buf)
+            fileGot = buf.byteLength
           }
+          if (file.bytes && fileGot !== file.bytes) {
+            throw new Error(`${file.path}: size mismatch (${fileGot} != ${file.bytes})`)
+          }
+          const headers = new Headers(res.headers)
+          headers.set('content-length', String(fileGot))
+          const blob = new Blob(chunks as unknown as BlobPart[], {
+            type: headers.get('content-type') || 'application/octet-stream',
+          })
+          await cache.put(url, new Response(blob, { status: 200, headers }))
+          done += fileGot
         }
         callbacks?.onProgress?.(done, total)
         finished = true
@@ -223,7 +375,14 @@ export async function deleteSmallModel(spec: SmallModelSpec): Promise<void> {
   const cache = await openModelCache()
   if (!cache) return
   for (const file of spec.files) {
-    await cache.delete(remoteModelUrl(spec, file.path)).catch(() => {})
+    const url = remoteModelUrl(spec, file.path)
+    await cache.delete(url).catch(() => {})
+    const plan = chunkPlanFor(spec, file.path)
+    if (plan) {
+      for (let index = 0; index < plan.count; index++) {
+        await cache.delete(chunkCacheKey(url, index)).catch(() => {})
+      }
+    }
   }
 }
 

@@ -46,6 +46,7 @@ const SPEECH_MODEL_FILES = [
 export const SPEECH_MODEL: SmallModelSpec = {
   id: 'whisper-tiny-asr-q8',
   repo: 'onnx-community/whisper-tiny',
+  downloadBase: 'https://www.modelscope.cn/models/onnx-community/whisper-tiny/resolve/master/',
   displayName: 'Whisper-Tiny',
   license: 'MIT',
   task: 'automatic-speech-recognition',

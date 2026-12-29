@@ -71,6 +71,44 @@ function remoteUrl(path: string): string {
   return `${HF_HOST}${VISION_MODEL.repo}/resolve/main/${path}`
 }
 
+function visionCandidates(path: string): string[] {
+  return [
+    `https://www.modelscope.cn/models/${VISION_MODEL.repo}/resolve/master/${path}`,
+    remoteUrl(path),
+    `https://huggingface.co/${VISION_MODEL.repo}/resolve/main/${path}`,
+  ]
+}
+
+async function responseMatchesFile(hit: Response, expectedBytes: number): Promise<boolean> {
+  const len = hit.headers.get('content-length')
+  if (len) return Number(len) === expectedBytes
+  if (expectedBytes > 16 * 1024 * 1024) return true
+  try {
+    return (await hit.clone().arrayBuffer()).byteLength === expectedBytes
+  } catch {
+    return false
+  }
+}
+
+async function fetchVisionFile(path: string, bytes: number, reload: boolean): Promise<Response> {
+  let lastError: unknown = null
+  for (const candidate of visionCandidates(path)) {
+    try {
+      const response = await fetch(candidate, reload ? { cache: 'reload' } : undefined)
+      if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`)
+      const len = response.headers.get('content-length')
+      if (len && Number(len) !== bytes) {
+        await response.body?.cancel().catch(() => {})
+        throw new Error(`${path}: size header mismatch (${len} != ${bytes})`)
+      }
+      return response
+    } catch (err) {
+      lastError = err
+    }
+  }
+  throw lastError ?? new Error(`${path}: download failed`)
+}
+
 export function loadVisionEnabled(): boolean {
   try {
     return localStorage.getItem(VISION_ENABLED_KEY) === '1'
@@ -105,7 +143,8 @@ export async function getVisionStatus(): Promise<VisionStatus> {
     cached = true
     for (const file of VISION_MODEL.files) {
       const hit = await cachedHit(cache, remoteUrl(file.path))
-      if (!hit) {
+      if (!hit || !(await responseMatchesFile(hit, file.bytes))) {
+        if (hit) await cache.delete(remoteUrl(file.path)).catch(() => {})
         cached = false
         break
       }
@@ -124,31 +163,71 @@ export async function downloadVisionModel(
   for (const file of VISION_MODEL.files) {
     const url = remoteUrl(file.path)
     const hit = await cachedHit(cache, url)
-    if (hit) {
+    if (hit && (await responseMatchesFile(hit, file.bytes))) {
       done += file.bytes
       onProgress?.(done, total)
       continue
     }
-    const res = await fetch(url)
-    if (!res.ok) throw new Error(`${file.path}: HTTP ${res.status}`)
-    if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
-    const [streamA, streamB] = res.body.tee()
-    const copy = new Response(streamB, { status: res.status, headers: res.headers })
-    const putPromise = cache.put(url, copy)
-    const reader = streamA.getReader()
-    let got = 0
-    for (;;) {
-      const { done: streamDone, value } = await reader.read()
-      if (streamDone) break
-      got += value.byteLength
-      done += value.byteLength
-      onProgress?.(done, total)
+    if (hit) await cache.delete(url).catch(() => {})
+    let finished = false
+    let lastError: unknown = null
+    for (let attempt = 0; attempt < 2 && !finished; attempt++) {
+      try {
+        const res = await fetchVisionFile(file.path, file.bytes, attempt > 0)
+        if (attempt === 0) {
+          if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
+          const [streamA, streamB] = res.body.tee()
+          const copy = new Response(streamB, { status: res.status, headers: res.headers })
+          const putPromise = cache.put(url, copy)
+          const reader = streamA.getReader()
+          let got = 0
+          for (;;) {
+            const { done: streamDone, value } = await reader.read()
+            if (streamDone) break
+            got += value.byteLength
+            done += value.byteLength
+            onProgress?.(done, total)
+          }
+          await putPromise
+          if (file.bytes && got !== file.bytes) {
+            throw new Error(`${file.path}: size mismatch (${got} != ${file.bytes})`)
+          }
+        } else {
+          const reader = res.body?.getReader()
+          const chunks: Uint8Array[] = []
+          let got = 0
+          if (reader) {
+            for (;;) {
+              const { done: streamDone, value } = await reader.read()
+              if (streamDone) break
+              chunks.push(value)
+              got += value.byteLength
+              onProgress?.(done + got, total)
+            }
+          } else {
+            const buf = new Uint8Array(await res.arrayBuffer())
+            chunks.push(buf)
+            got = buf.byteLength
+          }
+          if (file.bytes && got !== file.bytes) {
+            throw new Error(`${file.path}: size mismatch (${got} != ${file.bytes})`)
+          }
+          const headers = new Headers(res.headers)
+          headers.set('content-length', String(got))
+          const blob = new Blob(chunks as unknown as BlobPart[], {
+            type: headers.get('content-type') || 'application/octet-stream',
+          })
+          await cache.put(url, new Response(blob, { status: 200, headers }))
+          done += got
+        }
+        finished = true
+      } catch (err) {
+        lastError = err
+        await cache.delete(url).catch(() => {})
+        onProgress?.(done, total)
+      }
     }
-    await putPromise
-    if (file.bytes && got !== file.bytes) {
-      await cache.delete(url).catch(() => {})
-      throw new Error(`${file.path}: size mismatch (${got} != ${file.bytes})`)
-    }
+    if (!finished) throw lastError instanceof Error ? lastError : new Error(`${file.path}: download failed`)
   }
   onProgress?.(total, total)
   saveVisionEnabled(true)

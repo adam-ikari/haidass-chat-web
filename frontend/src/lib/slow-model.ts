@@ -2,6 +2,9 @@ import { env, pipeline, TextStreamer } from '@huggingface/transformers'
 import { openModelCache } from './cache'
 import {
   MODEL_HOST,
+  chunkCacheKey,
+  chunkPlanFor,
+  deleteSmallModel,
   getSmallModelStatus,
   remoteModelUrl,
   type SmallModelSpec,
@@ -27,6 +30,7 @@ export const SLOW_MODEL: SmallModelSpec = {
   id: 'qwen2.5-0.5b-instruct-onnx-q4f16',
   repo: 'onnx-community/Qwen2.5-0.5B-Instruct',
   downloadBase: 'https://www.modelscope.cn/models/onnx-community/Qwen2.5-0.5B-Instruct/resolve/master/',
+  rangeChunkBytes: 8 * 1024 * 1024,
   displayName: 'Qwen2.5-0.5B-Instruct',
   license: 'Apache-2.0',
   task: 'text-generation',
@@ -47,11 +51,7 @@ export async function isSlowModelCached(): Promise<boolean> {
 
 export async function deleteSlowModel(): Promise<void> {
   await disposeSlowModel()
-  const cache = await openModelCache()
-  if (!cache) return
-  for (const file of SLOW_MODEL.files) {
-    await cache.delete(remoteModelUrl(SLOW_MODEL, file.path)).catch(() => {})
-  }
+  await deleteSmallModel(SLOW_MODEL)
 }
 
 function configureSlowModelEnv(): void {
@@ -64,9 +64,26 @@ function configureSlowModelEnv(): void {
   env.customCache = {
     match: async (request: string | Request) => {
       const cache = await openModelCache()
-      return cache
-        ? cache.match(typeof request === 'string' ? request : request.url).catch(() => undefined)
-        : undefined
+      if (!cache) return undefined
+      const requestUrl = typeof request === 'string' ? request : request.url
+      const direct = await cache.match(requestUrl).catch(() => undefined)
+      if (direct) return direct
+      const file = SLOW_MODEL.files.find((entry) => requestUrl.endsWith(`/${entry.path}`))
+      if (!file) return undefined
+      const plan = chunkPlanFor(SLOW_MODEL, file.path)
+      if (!plan) return undefined
+      const url = remoteModelUrl(SLOW_MODEL, file.path)
+      const parts: BlobPart[] = []
+      for (let index = 0; index < plan.count; index++) {
+        const part = await cache.match(chunkCacheKey(url, index)).catch(() => undefined)
+        if (!part) return undefined
+        parts.push(await part.arrayBuffer())
+      }
+      const blob = new Blob(parts, { type: 'application/octet-stream' })
+      return new Response(blob, {
+        status: 200,
+        headers: { 'content-length': String(blob.size), 'content-type': 'application/octet-stream' },
+      })
     },
     put: async (request: string | Request, response: Response) => {
       const cache = await openModelCache()
