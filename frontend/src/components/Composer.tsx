@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ImagePlus, Mic, Send, Square, Volume2, VolumeX, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DownloadPromptDialog } from '@/components/DownloadPromptDialog'
 import { Textarea } from '@/components/ui/textarea'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
 import { loadAttachmentBlob, type AttachmentMeta } from '@/lib/attachments'
-import { getVisionStatus } from '@/lib/vision'
+import { VISION_MODEL, getVisionStatus } from '@/lib/vision'
 import {
   isSpeechRecognitionSupported,
   isSpeechSynthesisSupported,
@@ -78,6 +79,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
   const manifest = useChatStore((s) => s.manifest)
   const input = useChatStore((s) => s.input)
   const busy = useChatStore((s) => s.busy)
+  const modelUpdating = useChatStore((s) => s.modelUpdating)
   const status = useChatStore((s) => s.status)
   const autoSpeak = useChatStore((s) => s.autoSpeak)
   const setInput = useChatStore((s) => s.setInput)
@@ -95,9 +97,14 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
   const baseRef = useRef('')
   const fileRef = useRef<HTMLInputElement | null>(null)
   const [visionReady, setVisionReady] = useState<boolean | null>(null)
+  const [speechPromptOpen, setSpeechPromptOpen] = useState(false)
+  const [speechPromptBusy, setSpeechPromptBusy] = useState(false)
+  const [speechPromptPct, setSpeechPromptPct] = useState(0)
+  const [speechPromptError, setSpeechPromptError] = useState<string | null>(null)
 
   const ready = phase === 'ready'
-  const canSend = ready && (input.trim().length > 0 || pendingAttachments.length > 0)
+  const canSend =
+    ready && !modelUpdating && (input.trim().length > 0 || pendingAttachments.length > 0)
   const listening = recPhase === 'listening'
   const canRecognize = isSpeechRecognitionSupported()
   const canSpeak = isSpeechSynthesisSupported()
@@ -167,34 +174,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
     void send()
   }
 
-  const toggleMic = async () => {
-    if (!canRecognize) return
-    if (micActive) {
-      recRef.current?.abort()
-      recRef.current = null
-      setMicActive(false)
-      setRecPhase('idle')
-      return
-    }
-    setVoiceError(null)
-    const speechState = await getLocalSpeechState()
-    if (speechState === 'unavailable') {
-      setVoiceError(copy.speechUnavailable)
-      return
-    }
-    if (speechState === 'downloading') {
-      setVoiceError(copy.speechDownloading)
-      return
-    }
-    if (speechState === 'downloadable') {
-      const speechMb = `${(SPEECH_MODEL.totalBytes / 1e6).toFixed(0)} MB`
-      if (!window.confirm(copy.speechDownloadConfirm(speechMb))) return
-      const installed = await installLocalSpeech()
-      if (!installed) {
-        setVoiceError(copy.speechUnavailable)
-        return
-      }
-    }
+  const startListening = () => {
     baseRef.current = useChatStore.getState().input.trim()
     const controller = startRecognition({
       onInterim: (transcript) => {
@@ -241,7 +221,66 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
     setMicActive(true)
   }
 
+  const toggleMic = async () => {
+    if (!canRecognize) return
+    if (micActive) {
+      recRef.current?.abort()
+      recRef.current = null
+      setMicActive(false)
+      setRecPhase('idle')
+      return
+    }
+    setVoiceError(null)
+    const speechState = await getLocalSpeechState()
+    if (speechState === 'unavailable') {
+      setVoiceError(copy.speechUnavailable)
+      return
+    }
+    if (speechState === 'downloading') {
+      setVoiceError(copy.speechDownloading)
+      return
+    }
+    if (speechState === 'downloadable') {
+      await useChatStore.getState().beginModelUpdate()
+      setSpeechPromptPct(0)
+      setSpeechPromptError(null)
+      setSpeechPromptOpen(true)
+      return
+    }
+    startListening()
+  }
+
+  const confirmSpeechDownload = async () => {
+    if (speechPromptBusy) return
+    setSpeechPromptBusy(true)
+    setSpeechPromptPct(0)
+    setSpeechPromptError(null)
+    const store = useChatStore.getState()
+    const installed = await installLocalSpeech((got, total) =>
+      setSpeechPromptPct(total ? Math.round((got / total) * 100) : 0),
+    )
+    if (!installed) {
+      setSpeechPromptBusy(false)
+      setSpeechPromptError(copy.modelDownloadError)
+      return
+    }
+    setSpeechPromptOpen(false)
+    setSpeechPromptBusy(false)
+    store.endModelUpdate()
+    startListening()
+  }
+
+  const cancelSpeechPrompt = () => {
+    if (speechPromptBusy) return
+    setSpeechPromptOpen(false)
+    setSpeechPromptError(null)
+    useChatStore.getState().endModelUpdate()
+  }
+
+  const speechMb = `${(SPEECH_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+
   return (
+    <>
     <footer
       className="shrink-0 border-t bg-background"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
@@ -260,7 +299,9 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
               ))}
             </div>
             <p className="text-[11px] leading-snug text-muted-foreground">
-              {visionReady === false ? copy.imageVisionHint : copy.imageOnlyHint}
+              {visionReady === false
+                ? copy.imageVisionHint(`${(VISION_MODEL.totalBytes / 1e6).toFixed(0)} MB`)
+                : copy.imageOnlyHint}
             </p>
           </div>
         ) : null}
@@ -310,7 +351,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
             variant="outline"
             size="icon-lg"
             className="h-11 w-11 shrink-0 sm:h-10 sm:w-10"
-            disabled={!ready}
+            disabled={!ready || modelUpdating}
             onClick={() => fileRef.current?.click()}
             aria-label={copy.attachImage}
             title={copy.attachImage}
@@ -322,7 +363,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
             variant={micActive ? 'destructive' : 'outline'}
             size="icon-lg"
             className="h-11 w-11 shrink-0 sm:h-10 sm:w-10"
-            disabled={!ready || !canRecognize}
+            disabled={!ready || !canRecognize || modelUpdating}
             onClick={toggleMic}
             aria-pressed={micActive}
             aria-label={micActive ? copy.micStop : copy.micStart}
@@ -389,5 +430,20 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
         </p>
       </div>
     </footer>
+    <DownloadPromptDialog
+      open={speechPromptOpen}
+      titleId="speech-prompt-title"
+      title={copy.speechPromptTitle}
+      desc={copy.speechPromptDesc(speechMb)}
+      confirmLabel={copy.speechPromptDownload}
+      cancelLabel={copy.cancel}
+      busy={speechPromptBusy}
+      pct={speechPromptPct}
+      busyLabel={copy.speechPromptBusy(speechPromptPct)}
+      error={speechPromptError}
+      onConfirm={() => void confirmSpeechDownload()}
+      onCancel={cancelSpeechPrompt}
+    />
+    </>
   )
 }

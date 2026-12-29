@@ -32,7 +32,7 @@ import {
   getSmallModelStatus,
   runOneOffCalculation,
 } from '@/lib/small-model'
-import { observeImage } from '@/lib/vision'
+import { downloadVisionModel, getVisionStatus, observeImage } from '@/lib/vision'
 import { generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
 import { hasOutdatedModels } from '@/lib/model-updates'
 import { cancelFastReply, generateFastReply, generateFastTokens, warmFastModel } from '@/lib/fast-model'
@@ -115,6 +115,7 @@ let initPromise: Promise<void> | null = null
 let proactiveTimer: number | null = null
 let lastActivityAt = Date.now()
 let lastProactiveAt = 0
+let modelUpdateDepth = 0
 
 const CONTINUOUS_GAP_MS = 3000
 let continuousTimer: number | null = null
@@ -175,7 +176,14 @@ function scheduleContinuous(delay = CONTINUOUS_GAP_MS): void {
     continuousTimer = null
   }
   const state = useChatStore.getState()
-  if (!state.proactiveEnabled || state.phase !== 'ready' || state.busy || state.onboardOpen) return
+  if (
+    !state.proactiveEnabled ||
+    state.phase !== 'ready' ||
+    state.busy ||
+    state.onboardOpen ||
+    state.modelUpdating
+  )
+    return
   continuousTimer = window.setTimeout(() => {
     continuousTimer = null
     void runContinuous()
@@ -190,6 +198,7 @@ async function runContinuous(): Promise<void> {
     state.phase !== 'ready' ||
     state.busy ||
     state.onboardOpen ||
+    state.modelUpdating ||
     !tokenizer ||
     !state.manifest
   ) {
@@ -203,6 +212,7 @@ async function runContinuous(): Promise<void> {
     return (
       epoch !== continuousEpoch ||
       now.busy ||
+      now.modelUpdating ||
       !now.proactiveEnabled ||
       now.onboardOpen
     )
@@ -295,7 +305,14 @@ function clearProactiveTimer(): void {
 function scheduleProactive(): void {
   clearProactiveTimer()
   const state = useChatStore.getState()
-  if (!state.proactiveEnabled || state.phase !== 'ready' || state.busy || state.onboardOpen) return
+  if (
+    !state.proactiveEnabled ||
+    state.phase !== 'ready' ||
+    state.busy ||
+    state.onboardOpen ||
+    state.modelUpdating
+  )
+    return
   const interval = PROACTIVE_FREQ_MS[state.proactiveFrequency]
   const untilIdle = lastActivityAt + interval - Date.now()
   const untilGap = lastProactiveAt ? lastProactiveAt + interval - Date.now() : 0
@@ -338,6 +355,7 @@ export interface ChatState {
   cacheState: 'cached' | 'not-cached'
   modelUpdateAvailable: boolean
   modelUpdateDismissed: boolean
+  modelUpdating: boolean
   backend: BackendKind | null
   fallbackReason: string | null
   weightSource: 'cache' | 'network' | null
@@ -361,6 +379,10 @@ export interface ChatState {
   calcPromptBusy: boolean
   calcPromptPct: number
   calcPromptError: string | null
+  visionPrompt: string | null
+  visionPromptBusy: boolean
+  visionPromptPct: number
+  visionPromptError: string | null
  
   init: () => Promise<void>
   loadModel: () => Promise<void>
@@ -371,6 +393,8 @@ export interface ChatState {
   openSettings: (open: boolean) => void
   checkModelUpdates: () => Promise<void>
   dismissModelUpdate: () => void
+  beginModelUpdate: () => Promise<void>
+  endModelUpdate: () => void
   openInfo: (doc: LegalDocId | null) => void
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void
   resetSettings: () => void
@@ -379,6 +403,8 @@ export interface ChatState {
   removeAttachment: (id: string) => Promise<void>
   confirmCalcModelDownload: () => Promise<void>
   cancelCalcModelPrompt: () => void
+  confirmVisionModelDownload: () => Promise<void>
+  cancelVisionPrompt: () => void
   send: (textOverride?: string) => Promise<void>
   bargeIn: () => void
   requestNewChat: () => void
@@ -420,6 +446,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   cacheState: 'not-cached',
   modelUpdateAvailable: false,
   modelUpdateDismissed: false,
+  modelUpdating: false,
   backend: null,
   fallbackReason: null,
   weightSource: null,
@@ -443,6 +470,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   calcPromptBusy: false,
   calcPromptPct: 0,
   calcPromptError: null,
+  visionPrompt: null,
+  visionPromptBusy: false,
+  visionPromptPct: 0,
+  visionPromptError: null,
 
   init: () => {
     if (initPromise) return initPromise
@@ -574,6 +605,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   checkModelUpdates: async () => {
+    if (get().modelUpdating) return
     const outdated = await hasOutdatedModels()
     const { modelUpdateDismissed } = get()
     set({ modelUpdateAvailable: outdated && !modelUpdateDismissed })
@@ -581,6 +613,33 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   dismissModelUpdate: () => {
     set({ modelUpdateAvailable: false, modelUpdateDismissed: true })
+  },
+
+  beginModelUpdate: async () => {
+    modelUpdateDepth += 1
+    if (modelUpdateDepth > 1) return
+    lastActivityAt = Date.now()
+    set({ modelUpdating: true, status: copy.modelUpdatingStatus })
+    clearProactiveTimer()
+    pauseContinuous()
+    cancelSpeech()
+    if (get().busy) {
+      stopRequested = true
+      cancelFastReply()
+      for (let i = 0; i < 250 && get().busy; i++) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20))
+      }
+    }
+  },
+
+  endModelUpdate: () => {
+    if (modelUpdateDepth === 0) return
+    modelUpdateDepth -= 1
+    if (modelUpdateDepth > 0) return
+    set({ modelUpdating: false, status: get().readyStatus || '' })
+    scheduleProactive()
+    scheduleContinuous()
+    void get().checkModelUpdates()
   },
 
   openSettings: (open) => {
@@ -679,25 +738,52 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     const text = get().calcPrompt
     if (!text || get().calcPromptBusy) return
     set({ calcPromptBusy: true, calcPromptPct: 0, calcPromptError: null })
+    await get().beginModelUpdate()
     try {
       await downloadSmallModel(CALC_MODEL, {
         onProgress: (got, total) =>
           set({ calcPromptPct: total ? Math.round((got / total) * 100) : 0 }),
       })
       set({ calcPrompt: null, calcPromptBusy: false, calcPromptPct: 0 })
-      void get().send(text)
     } catch (err) {
       console.warn('small model download failed', err)
       set({
         calcPromptBusy: false,
         calcPromptError: copy.modelDownloadError,
       })
+      get().endModelUpdate()
+      return
     }
+    get().endModelUpdate()
+    void get().send(text)
+  },
+
+  confirmVisionModelDownload: async () => {
+    const text = get().visionPrompt
+    if (!text || get().visionPromptBusy) return
+    set({ visionPromptBusy: true, visionPromptPct: 0, visionPromptError: null })
+    try {
+      await downloadVisionModel((got, total) =>
+        set({ visionPromptPct: total ? Math.round((got / total) * 100) : 0 }),
+      )
+      set({ visionPrompt: null, visionPromptBusy: false, visionPromptPct: 0 })
+      get().endModelUpdate()
+      void get().send(text)
+    } catch (err) {
+      console.warn('vision model download failed', err)
+      set({ visionPromptBusy: false, visionPromptError: copy.modelDownloadError })
+    }
+  },
+
+  cancelVisionPrompt: () => {
+    if (get().visionPromptBusy) return
+    set({ visionPrompt: null, visionPromptError: null })
+    get().endModelUpdate()
   },
 
   send: async (textOverride) => {
     const state = get()
-    if (state.phase !== 'ready' || !engine || !tokenizer || !state.manifest) return
+    if (state.phase !== 'ready' || state.modelUpdating || !engine || !tokenizer || !state.manifest) return
     const pending = state.pendingAttachments.slice(0, MAX_ATTACHMENTS)
     const rawContent = (textOverride ?? state.input).trim()
     const content = rawContent || (pending.length ? copy.imageMessageFallback : '')
@@ -712,6 +798,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       stopRequested = true
       cancelFastReply()
       return
+    }
+    if (pending.length > 0) {
+      const vision = await getVisionStatus()
+      if (!vision.cached) {
+        await get().beginModelUpdate()
+        set({
+          visionPrompt: content,
+          visionPromptBusy: false,
+          visionPromptPct: 0,
+          visionPromptError: null,
+        })
+        return
+      }
     }
     const tok = tokenizer
     const eng = engine
@@ -1427,7 +1526,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           pendingInner: '',
           innerActive: false,
           streaming: '',
-          status: copy.statusPrefill(0, 0),
+          status: get().modelUpdating ? copy.modelUpdatingStatus : copy.statusPrefill(0, 0),
         })
       } else {
         if (stopped) {
@@ -1505,9 +1604,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       stopRequested = false
       const next = queuedSend
       queuedSend = null
+      const updating = get().modelUpdating
       set({ busy: false })
-      if (next !== null) void get().send(next)
-      else {
+      if (next !== null) {
+        if (updating) set({ input: next })
+        else void get().send(next)
+      } else {
         scheduleProactive()
         scheduleContinuous()
       }
@@ -1630,6 +1732,7 @@ async function runProactive(): Promise<void> {
   if (
     state.phase !== 'ready' ||
     state.busy ||
+    state.modelUpdating ||
     !state.proactiveEnabled ||
     !engine ||
     !tokenizer ||
@@ -1716,7 +1819,10 @@ async function runProactive(): Promise<void> {
     const finalText = sanitizeProactiveReply(rawProactive)
     if (stopRequested) {
       cancelSpeech()
-      useChatStore.setState({ streaming: '', status: '' })
+      useChatStore.setState({
+        streaming: '',
+        status: useChatStore.getState().modelUpdating ? copy.modelUpdatingStatus : '',
+      })
     } else {
       if (finalText) {
         const currentMessages = useChatStore.getState().messages
@@ -1765,7 +1871,10 @@ async function runProactive(): Promise<void> {
   } catch (err) {
     console.warn('proactive generation failed', err)
     cancelSpeech()
-    useChatStore.setState({ streaming: '', status: '' })
+    useChatStore.setState({
+      streaming: '',
+      status: useChatStore.getState().modelUpdating ? copy.modelUpdatingStatus : '',
+    })
   } finally {
     stopRequested = false
     lastProactiveAt = Date.now()
@@ -1773,8 +1882,10 @@ async function runProactive(): Promise<void> {
     useChatStore.setState({ busy: false })
     const next = queuedSend
     queuedSend = null
-    if (next !== null) void useChatStore.getState().send(next)
-    else {
+    if (next !== null) {
+      if (useChatStore.getState().modelUpdating) useChatStore.setState({ input: next })
+      else void useChatStore.getState().send(next)
+    } else {
       scheduleProactive()
       scheduleContinuous()
     }

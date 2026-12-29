@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T23:23:25"
+updated: "2026-12-29T23:33:31"
 ---
 
 <!-- compiled_truth -->
@@ -128,5 +128,11 @@ updated: "2026-12-29T23:23:25"
 - time: 2026-12-29T23:23:25
   kind: decision
   summary: "快答可见时，后续慢模型/完整候选只在生成并裁决完整后一次性替换显示；生成期间不再逐 token 覆盖快答或朗读草稿。快速回答保持可见直到完整答案被采纳，实测慢模型约 33 秒生成期间页面始终显示快答，完成后才替换。"
+  source: "chat+code"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T23:33:31
+  kind: decision
+  summary: "模型下载/更新属于阻塞操作：执行期间暂停主动对话、后台活动与发送，若正在生成则先中止；完成后恢复。语音模型在点击麦克风使用时、图片模型在发送图片使用时弹出应用内下载确认（展示按 spec 计算的体积），下载期间阻塞对话并显示进度条；取消则恢复对话。原 window.confirm 语音下载提示移除。"
   source: "chat+code"
   affects: [local-chat-product-experience]

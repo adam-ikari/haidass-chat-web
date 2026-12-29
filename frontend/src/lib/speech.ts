@@ -53,11 +53,13 @@ export async function getLocalSpeechState(): Promise<LocalSpeechState> {
 }
 
 /** Download the local speech recognition model after explicit user confirmation. */
-export async function installLocalSpeech(): Promise<boolean> {
+export async function installLocalSpeech(
+  onProgress?: (got: number, total: number) => void,
+): Promise<boolean> {
   if (asrDownloading) return false
   asrDownloading = true
   try {
-    await downloadSmallModel(SPEECH_MODEL)
+    await downloadSmallModel(SPEECH_MODEL, { onProgress })
     return true
   } catch (err) {
     console.warn('speech model download failed', err)

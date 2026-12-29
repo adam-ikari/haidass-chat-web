@@ -44,6 +44,16 @@ import { useChatStore } from '@/store/useChatStore'
 
 const copy = COPY[LANG]
 
+async function duringModelUpdate<T>(task: () => Promise<T>): Promise<T> {
+  const store = useChatStore.getState()
+  await store.beginModelUpdate()
+  try {
+    return await task()
+  } finally {
+    store.endModelUpdate()
+  }
+}
+
 const FREQUENCIES: { value: ProactiveFrequency; label: string }[] = [
   { value: 'high', label: copy.freqHigh },
   { value: 'medium', label: copy.freqMedium },
@@ -306,10 +316,12 @@ function SmallModelSection() {
     setProgress(0)
     setError(null)
     try {
-      await downloadSmallModel(CALC_MODEL, {
-        onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+      await duringModelUpdate(async () => {
+        await downloadSmallModel(CALC_MODEL, {
+          onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+        })
+        await refresh()
       })
-      await refresh()
     } catch (err) {
       console.warn('small model download failed', err)
       setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
@@ -322,8 +334,10 @@ function SmallModelSection() {
     setBusy(true)
     setError(null)
     try {
-      await deleteSmallModel(CALC_MODEL)
-      await refresh()
+      await duringModelUpdate(async () => {
+        await deleteSmallModel(CALC_MODEL)
+        await refresh()
+      })
     } catch (err) {
       console.warn('small model delete failed', err)
       setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
@@ -424,10 +438,12 @@ function SlowModelSection() {
     setProgress(0)
     setError(null)
     try {
-      await downloadSlowModel({
-        onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+      await duringModelUpdate(async () => {
+        await downloadSlowModel({
+          onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+        })
+        await refresh()
       })
-      await refresh()
     } catch (err) {
       console.warn('slow model download failed', err)
       setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
@@ -440,8 +456,10 @@ function SlowModelSection() {
     setBusy(true)
     setError(null)
     try {
-      await deleteSlowModel()
-      await refresh()
+      await duringModelUpdate(async () => {
+        await deleteSlowModel()
+        await refresh()
+      })
     } catch (err) {
       console.warn('slow model delete failed', err)
       setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
@@ -542,10 +560,12 @@ function StoryModelSection() {
     setProgress(0)
     setError(null)
     try {
-      await downloadSmallModel(STORY_MODEL, {
-        onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+      await duringModelUpdate(async () => {
+        await downloadSmallModel(STORY_MODEL, {
+          onProgress: (got, total) => setProgress(total ? Math.round((got / total) * 100) : 0),
+        })
+        await refresh()
       })
-      await refresh()
     } catch (err) {
       console.warn('story model download failed', err)
       setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
@@ -558,8 +578,10 @@ function StoryModelSection() {
     setBusy(true)
     setError(null)
     try {
-      await deleteStoryModel()
-      await refresh()
+      await duringModelUpdate(async () => {
+        await deleteStoryModel()
+        await refresh()
+      })
     } catch (err) {
       console.warn('story model delete failed', err)
       setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
@@ -660,10 +682,12 @@ function VisionSection() {
     setProgress(0)
     setError(null)
     try {
-      await downloadVisionModel((got, total) =>
-        setProgress(total ? Math.round((got / total) * 100) : 0),
-      )
-      await refresh()
+      await duringModelUpdate(async () => {
+        await downloadVisionModel((got, total) =>
+          setProgress(total ? Math.round((got / total) * 100) : 0),
+        )
+        await refresh()
+      })
     } catch (err) {
       console.warn('vision model download failed', err)
       setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
@@ -676,8 +700,10 @@ function VisionSection() {
     setBusy(true)
     setError(null)
     try {
-      await deleteVisionModel()
-      await refresh()
+      await duringModelUpdate(async () => {
+        await deleteVisionModel()
+        await refresh()
+      })
     } catch (err) {
       console.warn('vision model delete failed', err)
       setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)

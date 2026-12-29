@@ -100,7 +100,10 @@ export interface Copy {
   starting: string
   micUnsupported: string
   speechError: string
-  speechDownloadConfirm: (mb: string) => string
+  speechPromptTitle: string
+  speechPromptDesc: (mb: string) => string
+  speechPromptDownload: string
+  speechPromptBusy: (pct: number) => string
   speechDownloading: string
   speechUnavailable: string
   speechTimeout: string
@@ -143,7 +146,7 @@ export interface Copy {
   imageSaveError: string
   imageLimitError: (max: number) => string
   imagePreviewAlt: string
-  imageVisionHint: string
+  imageVisionHint: (mb: string) => string
   imageOnlyHint: string
   calcPromptTitle: string
   calcPromptDesc: (mb: string) => string
@@ -151,6 +154,10 @@ export interface Copy {
   calcPromptCancel: string
   calcPromptBusy: (pct: number) => string
   calcPromptError: string
+  visionPromptTitle: string
+  visionPromptDesc: (mb: string) => string
+  visionPromptDownload: string
+  visionPromptBusy: (pct: number) => string
   modelDownloadError: string
   modelStorageError: string
   modelNeedsUpdate: string
@@ -158,6 +165,7 @@ export interface Copy {
   modelUpdateHint: string
   modelUpdateNotice: string
   modelUpdateAction: string
+  modelUpdatingStatus: string
   smallModelSectionTitle: string
   smallModelDesc: (mb: string) => string
   smallModelCached: string
@@ -322,7 +330,11 @@ const zh: Copy = {
   starting: '正在启动语音识别…',
   micUnsupported: '当前浏览器不支持语音识别',
   speechError: '语音识别不可用或未授权麦克风',
-  speechDownloadConfirm: (mb) => `首次使用语音输入需要下载约 ${mb} 的本机语音识别包，会消耗网络流量。现在下载吗？`,
+  speechPromptTitle: '下载语音识别内容？',
+  speechPromptDesc: (mb) =>
+    `语音输入需要先下载约 ${mb} 的内容（会消耗网络流量）。下载期间会暂停对话。`,
+  speechPromptDownload: '下载并开始语音输入',
+  speechPromptBusy: (pct) => `正在下载语音识别内容… ${pct}%`,
   speechDownloading: '语音识别包正在下载，请稍后再试。',
   speechUnavailable: '这台设备暂不支持离线语音识别。',
   speechTimeout: '语音识别未启动，请检查麦克风权限或网络后重试',
@@ -365,7 +377,7 @@ const zh: Copy = {
   imageSaveError: '图片保存失败，请重试。',
   imageLimitError: (max) => `最多添加 ${max} 张图片。`,
   imagePreviewAlt: '待发送的图片',
-  imageVisionHint: '需要先在设置里下载并开启视觉模型（约 194 MB），才能看懂图片。',
+  imageVisionHint: (mb) => `发送图片时会提示下载图片识别内容（约 ${mb}），下载后才能看懂图片。`,
   imageOnlyHint: '可以只发图片。',
   calcPromptTitle: '要用一下小型计算模型吗？',
   calcPromptDesc: (mb) => `这个请求会用小型计算模型算一次。先下载约 ${mb}（会消耗网络流量），再开始回答。`,
@@ -373,6 +385,11 @@ const zh: Copy = {
   calcPromptCancel: '取消',
   calcPromptBusy: (pct) => `正在下载小型计算模型… ${pct}%`,
   calcPromptError: '下载失败，请检查网络后重试。',
+  visionPromptTitle: '下载图片识别内容？',
+  visionPromptDesc: (mb) =>
+    `看懂发来的图片需要先下载约 ${mb} 的内容（会消耗网络流量）。下载期间会暂停对话。`,
+  visionPromptDownload: '下载并继续',
+  visionPromptBusy: (pct) => `正在下载图片识别内容… ${pct}%`,
   modelDownloadError: '下载未完成，请检查网络后重试。',
   modelStorageError: '设备存储空间不足，无法保存下载内容，请清理空间后重试。',
   modelNeedsUpdate: '需要更新',
@@ -380,6 +397,7 @@ const zh: Copy = {
   modelUpdateHint: '已下载的内容有新版本，更新后会替换旧缓存。',
   modelUpdateNotice: '已下载的内容有新版本，可以更新。',
   modelUpdateAction: '去更新',
+  modelUpdatingStatus: '正在更新内容，对话已暂停…',
   smallModelSectionTitle: '小型计算模型',
   smallModelDesc: (mb) => `用于少量计算请求，按需下载（约 ${mb}）。`,
   smallModelCached: '已缓存',
@@ -545,7 +563,11 @@ const en: Copy = {
   starting: 'Starting voice recognition…',
   micUnsupported: 'Voice recognition is not supported in this browser',
   speechError: 'Voice recognition unavailable or microphone permission denied',
-  speechDownloadConfirm: (mb) => `Voice input needs a one-time download of the on-device speech pack (~${mb}, uses network data). Download now?`,
+  speechPromptTitle: 'Download speech recognition content?',
+  speechPromptDesc: (mb) =>
+    `Voice input needs about ${mb} of content first (uses network data). Chat is paused while it downloads.`,
+  speechPromptDownload: 'Download and start voice input',
+  speechPromptBusy: (pct) => `Downloading speech recognition content… ${pct}%`,
   speechDownloading: 'The speech pack is downloading. Try again shortly.',
   speechUnavailable: 'Offline voice recognition is not available on this device.',
   speechTimeout: 'Voice recognition did not start. Check microphone permission or network and try again',
@@ -588,7 +610,7 @@ const en: Copy = {
   imageSaveError: 'Could not save the image. Try again.',
   imageLimitError: (max) => `You can add up to ${max} images.`,
   imagePreviewAlt: 'Image to send',
-  imageVisionHint: 'Download and turn on the vision model (~194 MB) in Settings to read images.',
+  imageVisionHint: (mb) => `When you send an image, you will be asked to download image reading content (~${mb}) to read it.`,
   imageOnlyHint: 'You can send an image without text.',
   calcPromptTitle: 'Use the small calculation model?',
   calcPromptDesc: (mb) => `This request uses the small calculation model once. Download ~${mb} first (uses network data), then the reply starts.`,
@@ -596,6 +618,11 @@ const en: Copy = {
   calcPromptCancel: 'Cancel',
   calcPromptBusy: (pct) => `Downloading small calculation model… ${pct}%`,
   calcPromptError: 'Download failed. Check your connection and try again.',
+  visionPromptTitle: 'Download image reading content?',
+  visionPromptDesc: (mb) =>
+    `To read images you send, about ${mb} of content is needed first (uses network data). Chat is paused while it downloads.`,
+  visionPromptDownload: 'Download and continue',
+  visionPromptBusy: (pct) => `Downloading image reading content… ${pct}%`,
   modelDownloadError: 'Download did not finish. Check your connection and try again.',
   modelStorageError: 'Not enough device storage to save the download. Free some space and try again.',
   modelNeedsUpdate: 'Update needed',
@@ -603,6 +630,7 @@ const en: Copy = {
   modelUpdateHint: 'A newer version of the downloaded content is available; updating replaces the old cache.',
   modelUpdateNotice: 'Downloaded content has a newer version available.',
   modelUpdateAction: 'Update',
+  modelUpdatingStatus: 'Updating content; chat is paused…',
   smallModelSectionTitle: 'Small calculation model',
   smallModelDesc: (mb) => `For occasional calculation requests; downloads on demand (~${mb}).`,
   smallModelCached: 'Cached',
