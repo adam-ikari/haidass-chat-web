@@ -2,7 +2,7 @@
 slug: mindmap
 title: Feature mindmap
 role: feature mindmap
-updated: "2026-12-29T11:24:12"
+updated: "2026-12-29T11:58:45"
 ---
 
 # Feature mindmap
@@ -22,11 +22,27 @@ mindmap
       WASM SIMD128 自动回退
       int8 per-row + bf16 KV
       Haidass 31 层算子复刻
+    上下文与向量记忆
+      按 maxNew 预留生成窗口
+      保留最新轮次
+      超窗旧轮次切块
+      LangChain MemoryVectorStore
+      512维本地 token embedding
+      余弦检索 top-k 注入
+      无文本摘要
+      记忆计数/清空/确认
+    流式语音全双工
+      连续流式 ASR interim/final
+      final 自动发送
+      生成中按句流式 TTS
+      开口/发送即时打断
+      自动朗读开关持久化
+      不支持优雅降级
     对话体验
       双工式打断发送（无停止按钮）
       流式输出与状态/进度
       消息持久化 localStorage
-      新对话/清缓存二次确认
+      新对话/清记忆/清缓存二次确认
     界面与可用性
       React + shadcn/ui + Tailwind
       Zustand 全局 store

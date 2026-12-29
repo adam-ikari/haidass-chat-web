@@ -1,6 +1,7 @@
 import { MODEL_BASE, type Manifest } from './config'
 import { openModelCache, weightsBaseUrl } from './cache'
 import { HaidassTokenizer } from './tokenizer'
+import { createTokenEmbedder, EMBED_PREFIX_BYTES, type TokenEmbedder } from './embedder'
 import { probeWebGpu, WebGpuEngine } from './engine/webgpu'
 import { WasmEngine } from './engine/wasm'
 import type { InferenceEngine } from './engine/types'
@@ -14,6 +15,7 @@ export interface Runtime {
   weightSource: 'cache' | 'network'
   cacheStored: boolean
   fallbackReason: string | null
+  embedder: TokenEmbedder
 }
 
 export interface LoadCallbacks {
@@ -83,6 +85,9 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
   const gpuBytes = gpuProbe ? new Uint8Array(wlen) : null
   const maxSeq = manifest.maxSeq || 2048
   const wasmBundle = gpuProbe ? null : await WasmEngine.create(wlen, maxSeq)
+  if (wlen < EMBED_PREFIX_BYTES) throw new Error('weights.bin too small for embeddings')
+  const embedPrefix = gpuBytes ? null : new Uint8Array(EMBED_PREFIX_BYTES)
+  let embedGot = 0
 
   const reader = stream.getReader()
   let got = 0
@@ -93,6 +98,11 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
     if (got + value.length > wlen) throw new Error('weights.bin is larger than declared size')
     if (gpuBytes) gpuBytes.set(value, got)
     else wasmBundle!.writeWeights(value, got)
+    if (embedPrefix && embedGot < EMBED_PREFIX_BYTES) {
+      const take = Math.min(value.length, EMBED_PREFIX_BYTES - embedGot)
+      embedPrefix.set(value.subarray(0, take), embedGot)
+      embedGot += take
+    }
     got += value.length
     const pct = Math.floor((got / wlen) * 100)
     if (pct !== lastPct) {
@@ -102,6 +112,9 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
     }
   }
   if (got !== wlen) throw new Error(`weights.bin incomplete (${got}/${wlen})`)
+  if (embedPrefix && embedGot !== EMBED_PREFIX_BYTES) throw new Error('weights.bin incomplete embeddings')
+  const embedSource = gpuBytes ? gpuBytes.subarray(0, EMBED_PREFIX_BYTES) : embedPrefix!
+  const embedder = createTokenEmbedder(embedSource)
   if (lastPct !== 100) cb.onProgress(got, wlen, fromCache)
 
   let storeOk = fromCache
@@ -130,6 +143,7 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
         weightSource: fromCache ? 'cache' : 'network',
         cacheStored: storeOk,
         fallbackReason: null,
+        embedder,
       }
     } catch (err) {
       console.warn('WebGPU engine init failed; falling back to WebAssembly', err)
@@ -146,6 +160,7 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
         weightSource: fromCache ? 'cache' : 'network',
         cacheStored: storeOk,
         fallbackReason,
+        embedder,
       }
     }
   }
@@ -159,5 +174,6 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
     weightSource: fromCache ? 'cache' : 'network',
     cacheStored: storeOk,
     fallbackReason: null,
+    embedder,
   }
 }

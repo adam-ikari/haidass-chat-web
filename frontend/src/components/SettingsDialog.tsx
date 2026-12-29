@@ -60,6 +60,7 @@ function SettingsForm() {
   const settings = useChatStore((s) => s.settings)
   const manifest = useChatStore((s) => s.manifest)
   const cacheState = useChatStore((s) => s.cacheState)
+  const memoryCount = useChatStore((s) => s.memoryCount)
   const backend = useChatStore((s) => s.backend)
   const fallbackReason = useChatStore((s) => s.fallbackReason)
   const openSettings = useChatStore((s) => s.openSettings)
@@ -135,6 +136,31 @@ function SettingsForm() {
       <p className="text-xs leading-relaxed text-muted-foreground">
         {copy.settingsNote(manifest?.maxSeq ?? 2048)}
       </p>
+
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <h3 className="text-sm font-medium">{copy.memorySectionTitle}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Badge
+            variant={memoryCount > 0 ? 'secondary' : 'outline'}
+            className="h-6 gap-1 px-2 font-normal"
+          >
+            {copy.memoryCount(memoryCount)}
+          </Badge>
+          {memoryCount > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+              onClick={() => openAlert('clearMemory')}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+              {copy.clearMemory}
+            </Button>
+          ) : null}
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">{copy.memoryHint}</p>
+      </div>
 
       <div className="flex flex-col gap-2 border-t pt-4">
         <h3 className="text-sm font-medium">{copy.cacheSectionTitle}</h3>

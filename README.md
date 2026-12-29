@@ -13,8 +13,10 @@
 - **单模型按语言呈现**：默认按浏览器语言选择模型（`zh*` → 中文模型，否则英文模型），可用 `?model=en|zh` 覆盖；界面只展示、确认、下载、缓存当前语言对应的模型与文案。
 - **确认后下载 + 浏览器缓存**：首次使用未确认时零模型请求；确认后流式下载并显示进度；权重通过 Cache Storage（`haidass-model-v1`，键含 `weightsId`）缓存，刷新/再次访问直接命中缓存不再下载，版本变化自动替换旧缓存。
 - **对话模式**：回复生成期间仍可继续输入并发送，直接打断当前回复并切换到新消息（保留已生成的部分），不提供单独的停止按钮；Enter 发送、Shift+Enter 换行，兼容输入法组合态。
-- **对话记录持久化**：按模型保存在 `localStorage`（`hd-messages-<key>`，保留最近 100 条），刷新后恢复；新对话需确认后清空。
-- **设置**：Temperature、Top-P、最大生成长度、重复惩罚按模型单独保存，附恢复默认与清除当前模型缓存（二次确认）。
+- **对话记录持久化**：按模型保存在 `localStorage`（`hd-messages-<key>`，保留最近 100 条），刷新后恢复；新对话需确认后清空（同时清空向量记忆）。
+- **上下文压缩 + LangChain 向量记忆**：按 `maxNew` 预留生成窗口；超出上下文的旧轮次用 `Intl.Segmenter` 切句，通过 LangChain.js `MemoryVectorStore` 以 512 维向量存入本地向量库（模型自带 token embedding 表的均值池化，纯本地、无额外模型下载、不做文本摘要）；每轮按当前问题余弦相似度检索 top-k 相关片段注入提示，预算封顶且不影响最新消息；最新消息超长时仅安全截断内容（保留头尾与角色模板）。记忆存 `hd-memory-<key>`，可在设置中查看/清空。
+- **流式语音全双工**：使用浏览器原生 Web Speech API（无需额外语音模型）。语音识别连续流式（interim 实时写入输入框，final 自动发送）；回复生成时 TTS 按句切分流式朗读；用户说话（interim/final）、打字发送或新消息都会立即打断当前生成与朗读（barge-in）；自动朗读可开关并持久化，不支持 API 时优雅禁用。
+- **设置**：Temperature、Top-P、最大生成长度、重复惩罚按模型单独保存，附恢复默认、当前模型向量记忆计数/清空与清除当前模型缓存（均二次确认）。
 - **界面**：React 19 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui（Radix）+ lucide-react，全局状态由 Zustand 管理；深浅色跟随系统，移动端自适应、触控目标 ≥ 44px、键盘可达。
 
 ## 本地运行
@@ -74,7 +76,7 @@ engine/                  Rust 推理引擎 crate（wasm32 SIMD128）
 frontend/                React + Vite + Tailwind + shadcn/ui 前端
   public/haidass_engine.wasm   WASM 构建产物（约 48 KB）
   src/lib/engine/        webgpu.ts（WGSL 后端）、wasm.ts、weights.ts
-  src/lib/               config、tokenizer、i18n、cache、loader、inference
+  src/lib/               config、tokenizer、i18n、cache、loader、inference、context、embedder、embeddings、memory、speech
   src/store/             Zustand 全局 store（会话、设置、加载/错误、持久化）
   src/components/        shadcn/ui 基础组件与 Header/Gate/Chat/Composer/Settings 等
 scripts/
@@ -91,8 +93,9 @@ brain/                   项目决策记忆（`brain` CLI 维护）
 - **WebGPU**：WGSL compute kernels 复刻同一套算子（embed/rmsnorm/int8 matmul/canon/qkrope/kvstore/attention/swiglu/add/ngram）；权重拆分为两个 storage buffer 以适配设备绑定上限；KV cache 每层独立 buffer；prefill 中间 token 不回读 logits。WebGPU 设备/管线创建或编译失败时销毁设备并回退 WASM。
 - **WASM**：单线程 SIMD128，内存布局固定；权重流式直接写入 WASM 堆，避免额外 151 MB JS 峰值。
 - **采样**：与官方 demo 一致——屏蔽 `36800` 与 `>=36802`，最后 64 个生成 token 重复惩罚，temperature/top-p，终止于 `0`（EOS）或 `36801`（`<|im_end|>`）。
-- **上下文**：2048 tokens；超长时按轮次丢弃最早消息，再截断；生成上限取设置值与剩余窗口的较小值。
-- **缓存与存储键**：Cache Storage `haidass-model-v1`；确认 `hd-confirm-<key>`；设置 `hd-settings-<key>`；对话 `hd-messages-<key>`（`key` 为 `en` 或 `zh`）。
+- **上下文与向量记忆**：2048 tokens；按 `maxNew` 预留生成窗口（最少 64），不使用固定 64 token 截断；保留最新轮次，淘汰旧轮次切块后以本地模型 token embedding 均值池化得到 512 维向量，写入 LangChain.js `MemoryVectorStore`（`@langchain/core` + `@langchain/classic` + zod 校验持久化）。检索预算为 prompt 预算的 20%（上限 320 tokens），相似度阈值过滤；最新单条消息过长时保留头尾内容并保留 `<|im_start|>` 模板。
+- **语音**：`webkitSpeechRecognition`/`SpeechRecognition` 连续识别 + 自动重启；`speechSynthesis` 在生成过程中按句入队朗读；打断通过 cancel generation + `speechSynthesis.cancel()` 实现；自动朗读偏好存 `hd-autospeak-<key>`。
+- **缓存与存储键**：Cache Storage `haidass-model-v1`；确认 `hd-confirm-<key>`；设置 `hd-settings-<key>`；对话 `hd-messages-<key>`；向量记忆 `hd-memory-<key>`（`key` 为 `en` 或 `zh`）。
 - **模型选择**：无跨模型切换控件；`?model=` 覆盖浏览器语言默认值。清除缓存同时移除确认标记，下次需重新确认下载；另一模型缓存不受影响。
 - **错误恢复**：加载失败显示可展开详情、重试与清除缓存并重试；生成失败回滚本轮用户消息并把输入内容还回输入框。
 
@@ -103,3 +106,5 @@ brain/                   项目决策记忆（`brain` CLI 维护）
   - 中文/英文界面与模型隔离；未确认前无任何模型请求；确认后仅请求当前模型资源并缓存；刷新命中缓存无 `weights.bin` 网络请求。
   - WebGPU 可用时后端为 WebGPU 并输出正确结果（中文 `1+1` → `等于2。`，与 WASM 贪心输出一致）；不可用时自动回退 WebAssembly SIMD 并正确生成（中文 `带了68元…` → `等于49。`）。
   - 对话持久化刷新恢复、生成中输入并发送直接打断、新对话/清除缓存二次确认、设置持久化、移动端 390px 无横向溢出。
+  - 向量记忆：长对话触发旧轮次切块写入 `hd-memory-<key>`（512 维向量），问题检索命中事实并注入回复；新对话/清空记忆确认后仅清当前模型，另一模型不受影响；超长最新消息保留头尾并正常回答。
+  - 语音：stub SpeechRecognition 验证 continuous/interim 流式输入与 final 自动发送；stub speechSynthesis 验证生成期间即开始按句朗读；语音/文字打断（barge-in）取消生成与朗读并继续新输入；不支持 API 时按钮禁用或隐藏且无报错。

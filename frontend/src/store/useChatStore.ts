@@ -18,19 +18,37 @@ import { deleteModelWeightsFromCache, isModelCached } from '@/lib/cache'
 import { loadRuntime } from '@/lib/loader'
 import { HaidassTokenizer } from '@/lib/tokenizer'
 import type { InferenceEngine, BackendKind } from '@/lib/engine/types'
-import { buildPrompt, isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
+import type { TokenEmbedder } from '@/lib/embedder'
+import { isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
+import { buildContext } from '@/lib/context'
+import { clearMemory as clearMemoryStore, initMemory } from '@/lib/memory'
+import {
+  createSpeechStream,
+  loadAutoSpeak,
+  saveAutoSpeak,
+  stopAllSpeech,
+  type SpeechStream,
+} from '@/lib/speech'
 
 const copy = COPY[LANG]
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 let engine: InferenceEngine | null = null
 let tokenizer: HaidassTokenizer | null = null
+let embedder: TokenEmbedder | null = null
+let speechStream: SpeechStream | null = null
 let stopRequested = false
 let queuedSend: string | null = null
 let initPromise: Promise<void> | null = null
 
+function cancelSpeech(): void {
+  speechStream?.cancel()
+  speechStream = null
+  stopAllSpeech()
+}
+
 export type Phase = 'gate' | 'loading' | 'ready' | 'error'
-export type AlertKind = 'newChat' | 'clearCache' | null
+export type AlertKind = 'newChat' | 'clearCache' | 'clearMemory' | null
 
 export interface ChatState {
   phase: Phase
@@ -54,6 +72,8 @@ export interface ChatState {
   input: string
   settingsOpen: boolean
   alert: AlertKind
+  memoryCount: number
+  autoSpeak: boolean
 
   init: () => Promise<void>
   loadModel: () => Promise<void>
@@ -66,9 +86,12 @@ export interface ChatState {
   resetSettings: () => void
   setInput: (value: string) => void
   send: (textOverride?: string) => Promise<void>
+  bargeIn: () => void
   requestNewChat: () => void
   openAlert: (kind: AlertKind) => void
   confirmNewChat: () => Promise<void>
+  clearMemory: () => void
+  setAutoSpeak: (enabled: boolean) => void
 }
 
 const initialConfirmed = isConfirmed()
@@ -96,6 +119,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   input: '',
   settingsOpen: false,
   alert: null,
+  memoryCount: 0,
+  autoSpeak: loadAutoSpeak(),
 
   init: () => {
     if (initPromise) return initPromise
@@ -111,6 +136,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   loadModel: async () => {
     engine = null
     tokenizer = null
+    embedder = null
+    cancelSpeech()
     stopRequested = false
     queuedSend = null
     set({
@@ -139,6 +166,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       })
       engine = rt.engine
       tokenizer = rt.tokenizer
+      embedder = rt.embedder
+      let memoryCount = 0
+      try {
+        memoryCount = await initMemory(rt.tokenizer, rt.embedder)
+      } catch (err) {
+        console.warn('memory store init failed', err)
+      }
       const settings = clampSettings(loadSavedSettings() ?? {}, defaultSettings(rt.manifest))
       const cacheNote =
         rt.weightSource === 'cache'
@@ -166,6 +200,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         readyStatus,
         status: readyStatus,
         loadPct: 100,
+        memoryCount,
       })
     } catch (err) {
       console.error(err)
@@ -221,12 +256,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   setInput: (value) => set({ input: value, genError: null }),
 
+  bargeIn: () => {
+    cancelSpeech()
+    if (get().busy) stopRequested = true
+  },
+
   send: async (textOverride) => {
     const state = get()
     if (state.phase !== 'ready' || !engine || !tokenizer || !state.manifest) return
     const content = (textOverride ?? state.input).trim()
     if (!content) return
     if (state.busy) {
+      cancelSpeech()
       queuedSend = content
       set({ input: '', genError: null })
       stopRequested = true
@@ -240,7 +281,20 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     const userMsg: ChatMessage = { id: newMessageId(), role: 'user', content }
     const baseMessages = [...state.messages, userMsg]
 
+    cancelSpeech()
     stopRequested = false
+    const speaker = state.autoSpeak ? createSpeechStream() : null
+    speechStream = speaker
+    let speechFed = ''
+    const feedSpeech = (text: string) => {
+      if (!speaker || !text) return
+      let common = 0
+      const min = Math.min(text.length, speechFed.length)
+      while (common < min && text.charCodeAt(common) === speechFed.charCodeAt(common)) common++
+      if (text.length > common) speaker.push(text.slice(common))
+      speechFed = text
+    }
+
     set({
       busy: true,
       input: '',
@@ -251,16 +305,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     })
 
     try {
-      let hist = baseMessages.slice()
-      let ids = buildPrompt(tok, hist)
-      while (ids.length > maxSeq - 64 && hist.length > 1) {
-        hist = hist.slice(2)
-        ids = buildPrompt(tok, hist)
-      }
-      if (ids.length > maxSeq) ids = ids.slice(ids.length - maxSeq)
-      const maxNew = Math.min(settings.maxNew, Math.max(1, maxSeq - ids.length))
-
-      set({ status: copy.statusPrefill(ids.length, ids.length) })
+      const ctx = await buildContext({
+        tokenizer: tok,
+        embedder,
+        history: baseMessages,
+        settings,
+        maxSeq,
+      })
+      const { ids, maxNew } = ctx
+      set({ memoryCount: ctx.memoryCount, status: copy.statusPrefill(ids.length, ids.length) })
       await tick()
       await eng.reset()
       let logits = await eng.prefill(ids)
@@ -276,6 +329,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (isStopToken(next)) break
           gen.push(next)
           reply = tok.decode(gen).trimStart()
+          feedSpeech(reply)
           set({ streaming: reply, status: copy.statusGenerating(gen.length) })
           if (step + 1 >= maxNew) break
           logits = await eng.step(next)
@@ -286,6 +340,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const finalText = tok.decode(gen).trim()
       const stopped = stopRequested
       if (!finalText && stopped) {
+        cancelSpeech()
         const rolledBack = baseMessages.slice(0, -1)
         saveMessages(rolledBack)
         set({
@@ -295,20 +350,30 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           status: copy.statusPrefill(0, 0),
         })
       } else {
+        if (stopped) {
+          cancelSpeech()
+        } else if (speaker) {
+          speaker.flush()
+          if (speechStream === speaker) speechStream = null
+        }
         const assistant: ChatMessage | null = finalText
           ? { id: newMessageId(), role: 'assistant', content: finalText }
           : null
         const nextMessages = assistant ? [...baseMessages, assistant] : baseMessages
         saveMessages(nextMessages)
         const secs = (performance.now() - tGen) / 1000
+        const memoryNote =
+          ctx.memoryUsed > 0 ? ` · ${copy.memoryUsedNote(ctx.memoryUsed)}` : ''
         set({
           messages: nextMessages,
           streaming: '',
-          status: stopped ? '' : copy.statusDone(gen.length, secs),
+          memoryCount: ctx.memoryCount,
+          status: stopped ? '' : copy.statusDone(gen.length, secs) + memoryNote,
         })
       }
     } catch (err) {
       console.error(err)
+      cancelSpeech()
       const rolledBack = baseMessages.slice(0, -1)
       saveMessages(rolledBack)
       set({
@@ -340,14 +405,28 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (state.busy) return
     stopRequested = false
     queuedSend = null
+    cancelSpeech()
     await engine?.reset()
+    clearMemoryStore()
     saveMessages([])
     set({
       messages: [],
       streaming: '',
       genError: null,
       alert: null,
+      memoryCount: 0,
       status: get().readyStatus || state.status,
     })
+  },
+
+  clearMemory: () => {
+    clearMemoryStore()
+    set({ alert: null, memoryCount: 0, status: copy.memoryCleared })
+  },
+
+  setAutoSpeak: (enabled) => {
+    saveAutoSpeak(enabled)
+    if (!enabled) cancelSpeech()
+    set({ autoSpeak: enabled })
   },
 }))

@@ -19,6 +19,7 @@ export function ConfirmDialogs() {
   const openAlert = useChatStore((s) => s.openAlert)
   const confirmNewChat = useChatStore((s) => s.confirmNewChat)
   const clearCache = useChatStore((s) => s.clearCache)
+  const clearMemory = useChatStore((s) => s.clearMemory)
 
   return (
     <>
@@ -42,6 +43,32 @@ export function ConfirmDialogs() {
               onClick={() => void confirmNewChat()}
             >
               {copy.newChatConfirm}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={alert === 'clearMemory'}
+        onOpenChange={(open) => {
+          if (!open) openAlert(null)
+        }}
+      >
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{copy.clearMemoryTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{copy.clearMemoryDesc}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11 sm:min-h-0" onClick={() => openAlert(null)}>
+              {copy.cancel}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              className="min-h-11 sm:min-h-0"
+              onClick={() => clearMemory()}
+            >
+              {copy.clearMemoryConfirm}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

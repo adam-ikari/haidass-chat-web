@@ -1,0 +1,268 @@
+import { Document } from '@langchain/core/documents'
+import { MemoryVectorStore } from '@langchain/classic/vectorstores/memory'
+import { z } from 'zod'
+import { LANG, MODEL_KEY } from './config'
+import { HaidassEmbeddings } from './embeddings'
+import type { TokenEmbedder } from './embedder'
+import type { ChatMessage } from './inference'
+import type { HaidassTokenizer } from './tokenizer'
+
+const MEMORY_VERSION = 1
+const MAX_ITEMS = 240
+const MAX_CHUNK_CHARS = 220
+const MAX_SELECTED = 8
+const MIN_SCORE = 0.18
+
+const StoredMemoryItemSchema = z.object({
+  id: z.string(),
+  role: z.enum(['user', 'assistant']),
+  content: z.string(),
+  ts: z.number(),
+  vec: z.string(),
+})
+
+const StoredMemorySchema = z.object({
+  version: z.literal(MEMORY_VERSION),
+  dim: z.number().int().positive(),
+  items: z.array(StoredMemoryItemSchema),
+})
+
+type StoredMemoryItem = z.infer<typeof StoredMemoryItemSchema>
+
+export interface RetrievedMemory {
+  text: string
+  count: number
+  tokens: number
+}
+
+export function memoryStorageKey(): string {
+  return `hd-memory-${MODEL_KEY}`
+}
+
+let tokenizerRef: HaidassTokenizer | null = null
+let embedderRef: TokenEmbedder | null = null
+let embeddings: HaidassEmbeddings | null = null
+let vectorStore: MemoryVectorStore | null = null
+
+function normalize(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function vectorToBase64(vector: number[]): string {
+  const floats = new Float32Array(vector)
+  const bytes = new Uint8Array(floats.buffer)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+function base64ToVector(encoded: string): number[] | null {
+  try {
+    const binary = atob(encoded)
+    if (binary.length % 4 !== 0) return null
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+    return Array.from(new Float32Array(bytes.buffer))
+  } catch {
+    return null
+  }
+}
+
+function loadStored(dim: number): StoredMemoryItem[] {
+  let raw: string | null = null
+  try {
+    raw = localStorage.getItem(memoryStorageKey())
+  } catch {
+    return []
+  }
+  if (!raw) return []
+  try {
+    const parsed = StoredMemorySchema.safeParse(JSON.parse(raw))
+    if (!parsed.success || parsed.data.dim !== dim) return []
+    return parsed.data.items
+      .filter((item) => base64ToVector(item.vec)?.length === dim)
+      .sort((a, b) => a.ts - b.ts)
+      .slice(-MAX_ITEMS)
+  } catch {
+    return []
+  }
+}
+
+function persistMemory(): void {
+  if (!vectorStore || !embedderRef || !embeddings) return
+  const items: StoredMemoryItem[] = vectorStore.memoryVectors.map((v, index) => ({
+    id: v.id ?? `mem-${index}`,
+    role: v.metadata.role === 'assistant' ? 'assistant' : 'user',
+    content: v.content,
+    ts: typeof v.metadata.ts === 'number' ? v.metadata.ts : 0,
+    vec: vectorToBase64(v.embedding),
+  }))
+  try {
+    localStorage.setItem(
+      memoryStorageKey(),
+      JSON.stringify({ version: MEMORY_VERSION, dim: embedderRef.dim, items }),
+    )
+  } catch {
+    // storage full or disabled: keep the in-memory vector store
+  }
+}
+
+/** Initialize the LangChain vector store from persisted embeddings for this model. */
+export async function initMemory(
+  tokenizer: HaidassTokenizer,
+  embedder: TokenEmbedder,
+): Promise<number> {
+  tokenizerRef = tokenizer
+  embedderRef = embedder
+  embeddings = new HaidassEmbeddings(tokenizer, embedder)
+  vectorStore = new MemoryVectorStore(embeddings)
+
+  const stored = loadStored(embedder.dim)
+  if (stored.length) {
+    const vectors: number[][] = []
+    const docs: Document[] = []
+    for (const item of stored) {
+      const vector = base64ToVector(item.vec)
+      if (!vector || vector.length !== embedder.dim) continue
+      vectors.push(vector)
+      docs.push(
+        new Document({
+          pageContent: item.content,
+          metadata: { role: item.role, ts: item.ts },
+          id: item.id,
+        }),
+      )
+    }
+    if (vectors.length) await vectorStore.addVectors(vectors, docs)
+  }
+  return vectorStore.memoryVectors.length
+}
+
+export function getMemoryCount(): number {
+  return vectorStore?.memoryVectors.length ?? 0
+}
+
+export function clearMemory(): void {
+  if (vectorStore) vectorStore.memoryVectors = []
+  try {
+    localStorage.removeItem(memoryStorageKey())
+  } catch {
+    // ignore
+  }
+}
+
+const segmenter =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl
+    ? new Intl.Segmenter(LANG === 'zh' ? 'zh' : 'en', { granularity: 'sentence' })
+    : null
+
+function splitSentences(text: string): string[] {
+  const cleaned = text.replace(/\r/g, '').trim()
+  if (!cleaned) return []
+  let parts: string[]
+  if (segmenter) {
+    parts = Array.from(segmenter.segment(cleaned), (part) => part.segment)
+  } else {
+    parts = cleaned.split(/(?<=[。！？!?.])\s*|\n+/)
+  }
+  const out: string[] = []
+  for (const part of parts) {
+    const sentence = part.trim()
+    if (!sentence || !/[\p{L}\p{N}]/u.test(sentence)) continue
+    if (sentence.length <= MAX_CHUNK_CHARS) {
+      out.push(sentence)
+    } else {
+      for (let i = 0; i < sentence.length; i += MAX_CHUNK_CHARS) {
+        out.push(sentence.slice(i, i + MAX_CHUNK_CHARS))
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * Evicted conversation turns become embedded chunks in the vector store.
+ * No text summary is generated; retrieval is nearest-neighbour over embeddings.
+ */
+export async function addMessagesToMemory(messages: ChatMessage[]): Promise<number> {
+  if (!vectorStore || !embeddings) return 0
+  const existing = new Set(vectorStore.memoryVectors.map((v) => normalize(v.content)))
+  const docs: Document[] = []
+  const now = Date.now()
+
+  messages.forEach((message, index) => {
+    const ts = now - (messages.length - index) * 1000
+    for (const chunk of splitSentences(message.content)) {
+      const key = normalize(chunk)
+      if (key.length < 2 || existing.has(key)) continue
+      existing.add(key)
+      docs.push(
+        new Document({
+          pageContent: chunk,
+          metadata: { role: message.role, ts },
+          id: `${message.id}:${docs.length}`,
+        }),
+      )
+    }
+  })
+  if (!docs.length) return 0
+
+  const vectors = await embeddings.embedDocuments(docs.map((doc) => doc.pageContent))
+  await vectorStore.addVectors(vectors, docs)
+
+  if (vectorStore.memoryVectors.length > MAX_ITEMS) {
+    const sorted = [...vectorStore.memoryVectors].sort(
+      (a, b) => Number(a.metadata.ts || 0) - Number(b.metadata.ts || 0),
+    )
+    const drop = new Set(sorted.slice(0, vectorStore.memoryVectors.length - MAX_ITEMS))
+    vectorStore.memoryVectors = vectorStore.memoryVectors.filter((v) => !drop.has(v))
+  }
+  persistMemory()
+  return docs.length
+}
+
+function formatMemoryBlock(items: Document[]): string {
+  if (!items.length) return ''
+  const zh = LANG === 'zh'
+  const lines = [zh ? '【相关记忆】' : '[Relevant memory]']
+  for (const doc of items) {
+    const role =
+      doc.metadata.role === 'assistant' ? (zh ? '助手' : 'Assistant') : zh ? '用户' : 'User'
+    lines.push(zh ? `- ${role}：${doc.pageContent}` : `- ${role}: ${doc.pageContent}`)
+  }
+  lines.push(zh ? '【当前消息】' : '[Current message]')
+  return `${lines.join('\n')}\n`
+}
+
+/** Retrieve top-k relevant embedded chunks within the token budget. */
+export async function retrieveRelevantMemory(
+  query: string,
+  tokenBudget: number,
+  countTokens: (text: string) => number,
+): Promise<RetrievedMemory> {
+  if (!vectorStore || !embeddings || !tokenizerRef || !query.trim() || tokenBudget <= 0) {
+    return { text: '', count: 0, tokens: 0 }
+  }
+  const total = vectorStore.memoryVectors.length
+  if (!total) return { text: '', count: 0, tokens: 0 }
+
+  const hits = await vectorStore.similaritySearchWithScore(query, Math.min(20, total))
+  hits.sort((a, b) => b[1] - a[1])
+
+  const selected: Document[] = []
+  let text = ''
+  let tokens = 0
+  for (const [doc, score] of hits) {
+    if (selected.length >= MAX_SELECTED) break
+    if (score < MIN_SCORE) break
+    const candidate = formatMemoryBlock([...selected, doc])
+    const candidateTokens = countTokens(candidate)
+    if (candidateTokens > tokenBudget) continue
+    selected.push(doc)
+    text = candidate
+    tokens = candidateTokens
+  }
+  return { text, count: selected.length, tokens }
+}

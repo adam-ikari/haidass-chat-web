@@ -1,0 +1,42 @@
+---
+id: streaming-voice-duplex
+title: "流式语音识别/合成与全双工打断"
+category: decision
+status: active
+tags: [speech, tts, asr, duplex, web-speech]
+created: "2026-12-29T11:58:12"
+updated: "2026-12-29T11:58:12"
+---
+
+<!-- compiled_truth -->
+## 需求
+
+- 用户要求加入语音识别与语音合成，随后明确：**朗读使用流式方式、语音识别也是流式、全双工**（AI 输出可被用户随时打断，语音输入与朗读并行）。
+- 选择浏览器原生 **Web Speech API**（Chromium/WebKit 开源的语音能力，无需额外语音模型下载与推理依赖），保持本地优先与包体可控；不支持时优雅降级。
+
+## 实现（`frontend/src/lib/speech.ts`）
+
+- **流式 ASR**：`startRecognition` 优先 `SpeechRecognition` / `webkitSpeechRecognition`，固定 `continuous=true`、`interimResults=true`、`lang=zh-CN|en-US`、`maxAlternatives=1`；`onresult` 从 `resultIndex` 提取 interim 与 final，interim 实时回调写入输入框（保留开始说话前已输入文本），final 回调自动发送当前语句；识别因浏览器静默结束后 150ms 自动重启（支持主动 `stop()/abort()` 取消）；`not-allowed` / `service-not-allowed` / `audio-capture` / `language-not-supported` 停止并显示错误。
+- **流式 TTS**：`createSpeechStream` 维护未朗读缓冲，`push(delta)` 在生成每个 token 后增量输入，遇到 `。！？!?；;`、换行、句号后空白或较长逗号（≥18 字符）即切句，立即 `speechSynthesis.speak(utterance)` 入队（边生成边读）；生成结束 `flush()` 朗读剩余文本；`stopAllSpeech()` 通过全局 epoch + `speechSynthesis.cancel()` 使旧流失效。自动朗读开关存 `hd-autospeak-<key>`，默认开启；不支持 synthesis 时隐藏开关。
+- **全双工 barge-in**：`useChatStore.bargeIn()` 取消当前 `SpeechStream` 与 `speechSynthesis` 队列，若正在生成则置 `stopRequested=true`；Composer 在识别 interim 和 final 时都先调用 `bargeIn()`，因此用户一开口即打断 AI 生成与朗读；文字发送仍按既有无停止按钮双工逻辑打断并保留非空部分回复。生成过程中 ASR 保持监听，final 到达时若上一轮仍在 settle 则通过 `queuedSend` 队列立即发起新轮；语音生成期间模型流式输出与 TTS 朗读并行，实现双向可打断。
+- **UI 与可访问性**：Composer 增加麦克风按钮（连续识别，活跃时 `aria-pressed=true`、停止图标、destructive 样式、标签“停止语音输入”；不支持时禁用并提示“当前浏览器不支持语音识别”）与“流式朗读回复”开关（`aria-pressed`、Volume2/VolumeX、标题说明）；状态行在聆听时显示“正在聆听…”，语音错误使用 `role=status` 红色文案；清理逻辑在组件卸载/模型重新加载/新对话/清缓存时中止识别与朗读。
+
+## 验证
+
+- Playwright 注入 SpeechRecognition/SpeechSynthesis stub：验证 `continuous=true/interimResults=true/lang=zh-CN`；interim 更新输入框且状态含“正在聆听”；final 自动发送并收到回答；生成期间 `__spoken` 在状态仍为“正在生成”时已有分句（3 个 chunk，lang=zh-CN）；生成中触发 interim 会调用 `speechSynthesis.cancel()`、终止生成，随后 final 正确发送新问题并保存交替历史。
+- 将 `SpeechRecognition`/`speechSynthesis`/`SpeechSynthesisUtterance` 置空：麦克风禁用并提示不支持，朗读开关不渲染，页面零报错。
+
+
+## Timeline
+
+- time: 2026-12-29T11:58:12
+  kind: decision
+  summary: "Created this page: 流式语音识别/合成与全双工打断"
+  source: "2026-12-29 流式语音与全双工"
+  affects: [streaming-voice-duplex]
+
+- time: 2026-12-29T11:58:12
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
+  affects: [streaming-voice-duplex]

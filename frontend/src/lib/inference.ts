@@ -1,5 +1,4 @@
 import { IM_START, STOP_IDS, V, type Settings } from './config'
-import type { HaidassTokenizer } from './tokenizer'
 
 export interface ChatMessage {
   id: string
@@ -13,12 +12,6 @@ export function newMessageId(): string {
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-export function buildPrompt(tokenizer: HaidassTokenizer, history: ChatMessage[]): number[] {
-  let s = ''
-  for (const m of history) s += `<|im_start|>${m.role}\n${m.content}<|im_end|>\n`
-  s += '<|im_start|>assistant\n'
-  return tokenizer.encode(s)
-}
 
 export function sampleNext(logits: Float32Array, genIds: number[], settings: Settings): number {
   logits[IM_START] = -Infinity

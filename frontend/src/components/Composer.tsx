@@ -1,9 +1,15 @@
-import { useEffect, type RefObject } from 'react'
-import { Send } from 'lucide-react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { Mic, Send, Square, Volume2, VolumeX } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
+import {
+  isSpeechRecognitionSupported,
+  isSpeechSynthesisSupported,
+  startRecognition,
+  type RecognitionController,
+} from '@/lib/speech'
 import { useChatStore } from '@/store/useChatStore'
 
 const copy = COPY[LANG]
@@ -14,19 +20,76 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
   const input = useChatStore((s) => s.input)
   const busy = useChatStore((s) => s.busy)
   const status = useChatStore((s) => s.status)
+  const autoSpeak = useChatStore((s) => s.autoSpeak)
   const setInput = useChatStore((s) => s.setInput)
   const send = useChatStore((s) => s.send)
+  const setAutoSpeak = useChatStore((s) => s.setAutoSpeak)
+  const [listening, setListening] = useState(false)
+  const [voiceError, setVoiceError] = useState<string | null>(null)
+  const recRef = useRef<RecognitionController | null>(null)
+  const baseRef = useRef('')
 
   const ready = phase === 'ready'
   const canSend = ready && input.trim().length > 0
+  const canRecognize = isSpeechRecognitionSupported()
+  const canSpeak = isSpeechSynthesisSupported()
 
   useEffect(() => {
     if (ready && !busy) textareaRef.current?.focus()
   }, [ready, busy, textareaRef])
 
+  useEffect(
+    () => () => {
+      recRef.current?.abort()
+      recRef.current = null
+    },
+    [],
+  )
+
   const submit = () => {
     if (!canSend) return
     void send()
+  }
+
+  const toggleMic = () => {
+    if (!canRecognize) return
+    if (listening) {
+      recRef.current?.stop()
+      recRef.current = null
+      setListening(false)
+      return
+    }
+    setVoiceError(null)
+    baseRef.current = useChatStore.getState().input.trim()
+    const controller = startRecognition({
+      onInterim: (transcript) => {
+        useChatStore.getState().bargeIn()
+        const base = baseRef.current
+        const sep = base && LANG === 'en' ? ' ' : ''
+        setInput(base ? `${base}${sep}${transcript}` : transcript)
+      },
+      onFinal: (transcript) => {
+        useChatStore.getState().bargeIn()
+        const base = baseRef.current
+        const sep = base && LANG === 'en' ? ' ' : ''
+        const text = base ? `${base}${sep}${transcript}` : transcript
+        baseRef.current = ''
+        setVoiceError(null)
+        void send(text)
+      },
+      onState: (on) => setListening(on),
+      onError: (error) => {
+        if (error === 'no-speech' || error === 'aborted') return
+        setVoiceError(copy.speechError)
+        setListening(false)
+      },
+    })
+    if (!controller) {
+      setVoiceError(copy.micUnsupported)
+      return
+    }
+    recRef.current = controller
+    setListening(true)
   }
 
   return (
@@ -53,8 +116,50 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
             rows={1}
             aria-label={copy.inputLabel}
             placeholder={manifest?.placeholder || copy.placeholder}
-            className="field-sizing-content max-h-40 min-h-11 flex-1 resize-none py-2.5 text-[15px] leading-relaxed"
+            className="field-sizing-content max-h-40 min-h-11 min-w-0 flex-1 resize-none py-2.5 text-[15px] leading-relaxed"
           />
+          <Button
+            type="button"
+            variant={listening ? 'destructive' : 'outline'}
+            size="icon-lg"
+            className="h-11 w-11 shrink-0 sm:h-10 sm:w-10"
+            disabled={!ready || !canRecognize}
+            onClick={toggleMic}
+            aria-pressed={listening}
+            aria-label={listening ? copy.micStop : copy.micStart}
+            title={
+              canRecognize
+                ? listening
+                  ? copy.micStop
+                  : copy.micStart
+                : copy.micUnsupported
+            }
+          >
+            {listening ? (
+              <Square className="size-4" aria-hidden="true" />
+            ) : (
+              <Mic className="size-4" aria-hidden="true" />
+            )}
+          </Button>
+          {canSpeak ? (
+            <Button
+              type="button"
+              variant={autoSpeak ? 'secondary' : 'outline'}
+              size="icon-lg"
+              className="h-11 w-11 shrink-0 sm:h-10 sm:w-10"
+              disabled={!ready}
+              onClick={() => setAutoSpeak(!autoSpeak)}
+              aria-pressed={autoSpeak}
+              aria-label={copy.autoSpeak}
+              title={copy.autoSpeakHint}
+            >
+              {autoSpeak ? (
+                <Volume2 className="size-4" aria-hidden="true" />
+              ) : (
+                <VolumeX className="size-4" aria-hidden="true" />
+              )}
+            </Button>
+          ) : null}
           <Button
             type="submit"
             size="lg"
@@ -69,7 +174,14 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
         </form>
         <p className="text-[11px] leading-snug text-muted-foreground">{copy.shortcutHint}</p>
         <p role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
-          {status}
+          {voiceError ? (
+            <span className="text-destructive">{voiceError}</span>
+          ) : (
+            <>
+              {listening ? `${copy.listening} · ` : ''}
+              {status}
+            </>
+          )}
         </p>
       </div>
     </footer>

@@ -53,6 +53,22 @@ export interface Copy {
   statusGenerating: (tokens: number) => string
   statusPrefill: (done: number, total: number) => string
   statusDone: (tokens: number, secs: number) => string
+  memoryUsedNote: (count: number) => string
+  memorySectionTitle: string
+  memoryCount: (count: number) => string
+  memoryHint: string
+  clearMemory: string
+  memoryCleared: string
+  clearMemoryTitle: string
+  clearMemoryDesc: string
+  clearMemoryConfirm: string
+  micStart: string
+  micStop: string
+  listening: string
+  micUnsupported: string
+  speechError: string
+  autoSpeak: string
+  autoSpeakHint: string
   cacheNoteCache: string
   cacheNoteStored: string
   cacheNoteUnavailable: string
@@ -100,7 +116,7 @@ const zh: Copy = {
   cacheNone: '未缓存',
   clearCache: '清除缓存',
   clearCacheTitle: '清除当前模型的缓存？',
-  clearCacheDesc: '清除后需要重新确认并下载模型（约 151 MB）才能再次使用。对话记录和设置不受影响。',
+  clearCacheDesc: '清除后需要重新确认并下载模型（约 151 MB）才能再次使用。对话记录、向量记忆和设置不受影响。',
   cancel: '取消',
   clearCacheConfirm: '清除缓存',
   cacheCleared: '已清除缓存，下次使用需要重新确认并下载。',
@@ -131,6 +147,24 @@ const zh: Copy = {
   statusGenerating: (tokens) => `正在生成回复… 已输出 ${tokens} tokens`,
   statusPrefill: (done, total) => `正在阅读输入… ${done} / ${total}`,
   statusDone: (tokens, secs) => `生成完成 · ${tokens} tokens，用时 ${secs.toFixed(1)} 秒`,
+  memoryUsedNote: (count) => `使用了 ${count} 条向量记忆`,
+  memorySectionTitle: '对话记忆（向量检索）',
+  memoryCount: (count) => `${count} 条向量记忆`,
+  memoryHint:
+    '超出上下文窗口的旧对话会以 512 维向量存入本地向量库，并按相关性检索回当前对话；不做文本摘要。只保存在当前浏览器。',
+  clearMemory: '清空记忆',
+  memoryCleared: '已清空当前模型的向量记忆。',
+  clearMemoryTitle: '清空当前模型的向量记忆？',
+  clearMemoryDesc:
+    '已压缩保存的旧对话向量会被删除，无法恢复；当前显示的对话记录不受影响。',
+  clearMemoryConfirm: '清空记忆',
+  micStart: '开始语音输入',
+  micStop: '停止语音输入',
+  listening: '正在聆听…',
+  micUnsupported: '当前浏览器不支持语音识别',
+  speechError: '语音识别不可用或未授权麦克风',
+  autoSpeak: '流式朗读回复',
+  autoSpeakHint: '生成回复时边生成边流式朗读；开始说话或发送消息会随时打断',
   cacheNoteCache: '已从浏览器缓存加载',
   cacheNoteStored: '已缓存到浏览器',
   cacheNoteUnavailable: '缓存不可用，下次将重新下载',
@@ -144,12 +178,12 @@ const zh: Copy = {
   errorDetailLabel: '详细信息',
   errorGenerate: '生成回复时出错，请重试。',
   newChatTitle: '开始新对话？',
-  newChatDesc: '当前对话记录会被清空，无法恢复。',
+  newChatDesc: '当前对话记录和向量记忆会被清空，无法恢复。',
   newChatConfirm: '清空并开始新对话',
   newChatKeep: '保留对话',
   thinking: '正在思考…',
   cachingHint: '下载完成后会缓存到浏览器，下次打开无需重复下载。',
-  shortcutHint: 'Enter 发送 · Shift+Enter 换行 · 生成中继续输入可直接发送并打断',
+  shortcutHint: 'Enter 发送 · Shift+Enter 换行 · 生成中继续输入或说话可随时打断',
   close: '关闭',
 }
 
@@ -180,7 +214,7 @@ const en: Copy = {
   clearCache: 'Clear cache',
   clearCacheTitle: 'Clear the cached model?',
   clearCacheDesc:
-    'You will need to confirm and download the model again (about 151 MB) before using it. Chat history and settings are not affected.',
+    'You will need to confirm and download the model again (about 151 MB) before using it. Chat history, vector memory and settings are not affected.',
   cancel: 'Cancel',
   clearCacheConfirm: 'Clear cache',
   cacheCleared: 'Cache cleared. You will need to confirm and download again next time.',
@@ -212,6 +246,24 @@ const en: Copy = {
   statusGenerating: (tokens) => `Generating reply… ${tokens} tokens so far`,
   statusPrefill: (done, total) => `Reading your message… ${done} / ${total}`,
   statusDone: (tokens, secs) => `Reply complete · ${tokens} tokens in ${secs.toFixed(1)}s`,
+  memoryUsedNote: (count) => `${count} vector memories used`,
+  memorySectionTitle: 'Conversation memory (vector retrieval)',
+  memoryCount: (count) => `${count} vector memories`,
+  memoryHint:
+    'Turns that fall outside the context window are embedded as 512-d vectors in a local vector store and retrieved by relevance. No text summaries. Stored in this browser only.',
+  clearMemory: 'Clear memory',
+  memoryCleared: 'Cleared the vector memory for this model.',
+  clearMemoryTitle: 'Clear vector memory for this model?',
+  clearMemoryDesc:
+    'Embedded memories of older turns will be deleted and cannot be recovered. Visible chat history is unaffected.',
+  clearMemoryConfirm: 'Clear memory',
+  micStart: 'Start voice input',
+  micStop: 'Stop voice input',
+  listening: 'Listening…',
+  micUnsupported: 'Voice recognition is not supported in this browser',
+  speechError: 'Voice recognition unavailable or microphone permission denied',
+  autoSpeak: 'Stream spoken replies',
+  autoSpeakHint: 'Speaks sentences while a reply is generated; speaking or sending interrupts it',
   cacheNoteCache: 'loaded from browser cache',
   cacheNoteStored: 'cached in this browser',
   cacheNoteUnavailable: 'cache unavailable, will download again next time',
@@ -225,12 +277,12 @@ const en: Copy = {
   errorDetailLabel: 'Details',
   errorGenerate: 'Something went wrong while generating a reply. Please try again.',
   newChatTitle: 'Start a new chat?',
-  newChatDesc: 'The current conversation will be cleared and cannot be recovered.',
+  newChatDesc: 'The current conversation and vector memory will be cleared and cannot be recovered.',
   newChatConfirm: 'Clear and start new chat',
   newChatKeep: 'Keep conversation',
   thinking: 'Thinking…',
   cachingHint: 'After downloading, the model is cached in this browser so next visit needs no download.',
-  shortcutHint: 'Enter to send · Shift+Enter newline · keep typing to interrupt a reply',
+  shortcutHint: 'Enter to send · Shift+Enter newline · type or speak to interrupt a reply at any time',
   close: 'Close',
 }
 
