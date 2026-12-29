@@ -108,33 +108,68 @@ export async function downloadSmallModel(
   let done = 0
   const missing: SmallModelFile[] = []
   for (const file of spec.files) {
-    const hit = await findCachedResponse(cache, remoteModelUrl(spec, file.path))
-    if (hit) done += file.bytes
+    const url = remoteModelUrl(spec, file.path)
+    const hit = await findCachedResponse(cache, url)
+    let valid = false
+    if (hit) {
+      const len = hit.headers.get('content-length')
+      valid = !len || Number(len) === file.bytes
+      if (!valid) await cache.delete(url).catch(() => {})
+    }
+    if (valid) done += file.bytes
     else missing.push(file)
   }
   callbacks?.onProgress?.(done, total)
   for (const file of missing) {
     const url = remoteModelUrl(spec, file.path)
-    const res = await fetch(url)
-    if (!res.ok) throw new Error(`${file.path}: HTTP ${res.status}`)
-    if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
-    const [streamA, streamB] = res.body.tee()
-    const copy = new Response(streamB, { status: res.status, headers: res.headers })
-    const putPromise = cache.put(url, copy)
-    const reader = streamA.getReader()
-    let got = 0
-    for (;;) {
-      const { done: streamDone, value } = await reader.read()
-      if (streamDone) break
-      got += value.byteLength
-      done += value.byteLength
-      callbacks?.onProgress?.(done, total)
+    let finished = false
+    let lastError: unknown = null
+    const candidates = [url]
+    if (!spec.localBase) {
+      const alt = `https://huggingface.co/${spec.repo}/resolve/main/${file.path}`
+      if (alt !== url) candidates.push(alt)
     }
-    await putPromise
-    if (file.bytes && got !== file.bytes) {
-      await cache.delete(url).catch(() => {})
-      throw new Error(`${file.path}: size mismatch (${got} != ${file.bytes})`)
+    for (let attempt = 0; attempt < 2 && !finished; attempt++) {
+      let res: Response | null = null
+      let fetchError: unknown = null
+      for (const candidate of candidates) {
+        try {
+          const r = await fetch(candidate, attempt === 0 ? undefined : { cache: 'reload' })
+          if (!r.ok) throw new Error(`${file.path}: HTTP ${r.status}`)
+          res = r
+          break
+        } catch (err) {
+          fetchError = err
+        }
+      }
+      try {
+        if (!res) throw fetchError ?? new Error(`${file.path}: download failed`)
+        if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
+        const [streamA, streamB] = res.body.tee()
+        const copy = new Response(streamB, { status: res.status, headers: res.headers })
+        const putPromise = cache.put(url, copy)
+        const reader = streamA.getReader()
+        let fileGot = 0
+        for (;;) {
+          const { done: streamDone, value } = await reader.read()
+          if (streamDone) break
+          fileGot += value.byteLength
+          callbacks?.onProgress?.(done + fileGot, total)
+        }
+        await putPromise
+        if (file.bytes && fileGot !== file.bytes) {
+          throw new Error(`${file.path}: size mismatch (${fileGot} != ${file.bytes})`)
+        }
+        done += fileGot
+        callbacks?.onProgress?.(done, total)
+        finished = true
+      } catch (err) {
+        lastError = err
+        await cache.delete(url).catch(() => {})
+        callbacks?.onProgress?.(done, total)
+      }
     }
+    if (!finished) throw lastError instanceof Error ? lastError : new Error(`${file.path}: download failed`)
   }
   callbacks?.onProgress?.(total, total)
 }

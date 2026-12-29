@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T18:03:34"
+updated: "2026-12-29T18:21:48"
 ---
 
 <!-- compiled_truth -->
@@ -175,4 +175,10 @@ updated: "2026-12-29T18:03:34"
   kind: decision
   summary: "故事专家改为独立 Web Worker 流式推理（避免 WASM 推理阻塞主线程/语音），主线程按 token 接收并通过终止 worker 实现打断；故事消息按句末截断减少跨段半句；Jev story 路由原型补充“给我讲个睡前故事”等并重新生成向量；故事转换脚本规范化 config.json 的 _name_or_path 以保证部署与客户端清单字节一致。"
   source: "2026-12-29 故事路由与下载修复"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T18:21:48
+  kind: decision
+  summary: "下载器增强：校验缓存文件 content-length 并剔除旧/损坏缓存，单文件重试一次并在失败时清理缓存，远程模型镜像失败时回退 huggingface.co，设置区分存储空间不足与网络失败提示。"
+  source: "2026-12-29 下载失败修复"
   affects: [frontend-webgpu-duplex]

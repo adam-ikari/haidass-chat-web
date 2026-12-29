@@ -152,6 +152,7 @@ export interface Copy {
   calcPromptBusy: (pct: number) => string
   calcPromptError: string
   modelDownloadError: string
+  modelStorageError: string
   smallModelSectionTitle: string
   smallModelDesc: (mb: string) => string
   smallModelCached: string
@@ -367,7 +368,8 @@ const zh: Copy = {
   calcPromptCancel: '取消',
   calcPromptBusy: (pct) => `正在下载小型计算模型… ${pct}%`,
   calcPromptError: '下载失败，请检查网络后重试。',
-  modelDownloadError: '下载失败，请检查网络后重试。',
+  modelDownloadError: '下载未完成，请检查网络后重试。',
+  modelStorageError: '设备存储空间不足，无法保存下载内容，请清理空间后重试。',
   smallModelSectionTitle: '小型计算模型',
   smallModelDesc: (mb) => `用于少量计算请求，按需下载（约 ${mb}）。`,
   smallModelCached: '已缓存',
@@ -584,7 +586,8 @@ const en: Copy = {
   calcPromptCancel: 'Cancel',
   calcPromptBusy: (pct) => `Downloading small calculation model… ${pct}%`,
   calcPromptError: 'Download failed. Check your connection and try again.',
-  modelDownloadError: 'Download failed. Check your connection and try again.',
+  modelDownloadError: 'Download did not finish. Check your connection and try again.',
+  modelStorageError: 'Not enough device storage to save the download. Free some space and try again.',
   smallModelSectionTitle: 'Small calculation model',
   smallModelDesc: (mb) => `For occasional calculation requests; downloads on demand (~${mb}).`,
   smallModelCached: 'Cached',

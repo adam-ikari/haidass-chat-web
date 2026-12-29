@@ -312,7 +312,7 @@ function SmallModelSection() {
       await refresh()
     } catch (err) {
       console.warn('small model download failed', err)
-      setError(copy.modelDownloadError)
+      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
     } finally {
       setBusy(false)
     }
@@ -326,7 +326,7 @@ function SmallModelSection() {
       await refresh()
     } catch (err) {
       console.warn('small model delete failed', err)
-      setError(copy.modelDownloadError)
+      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
     } finally {
       setBusy(false)
     }
@@ -426,7 +426,7 @@ function SlowModelSection() {
       await refresh()
     } catch (err) {
       console.warn('slow model download failed', err)
-      setError(copy.modelDownloadError)
+      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
     } finally {
       setBusy(false)
     }
@@ -440,7 +440,7 @@ function SlowModelSection() {
       await refresh()
     } catch (err) {
       console.warn('slow model delete failed', err)
-      setError(copy.modelDownloadError)
+      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
     } finally {
       setBusy(false)
     }
@@ -540,7 +540,7 @@ function StoryModelSection() {
       await refresh()
     } catch (err) {
       console.warn('story model download failed', err)
-      setError(copy.modelDownloadError)
+      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
     } finally {
       setBusy(false)
     }
@@ -554,7 +554,7 @@ function StoryModelSection() {
       await refresh()
     } catch (err) {
       console.warn('story model delete failed', err)
-      setError(copy.modelDownloadError)
+      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
     } finally {
       setBusy(false)
     }
@@ -654,7 +654,7 @@ function VisionSection() {
       await refresh()
     } catch (err) {
       console.warn('vision model download failed', err)
-      setError(copy.modelDownloadError)
+      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
     } finally {
       setBusy(false)
     }
@@ -668,7 +668,7 @@ function VisionSection() {
       await refresh()
     } catch (err) {
       console.warn('vision model delete failed', err)
-      setError(copy.modelDownloadError)
+      setError(err instanceof DOMException && err.name === 'QuotaExceededError' ? copy.modelStorageError : copy.modelDownloadError)
     } finally {
       setBusy(false)
     }
