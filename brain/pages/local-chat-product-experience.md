@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T23:33:31"
+updated: "2026-12-29T23:34:53"
 ---
 
 <!-- compiled_truth -->
@@ -134,5 +134,11 @@ updated: "2026-12-29T23:33:31"
 - time: 2026-12-29T23:33:31
   kind: decision
   summary: "模型下载/更新属于阻塞操作：执行期间暂停主动对话、后台活动与发送，若正在生成则先中止；完成后恢复。语音模型在点击麦克风使用时、图片模型在发送图片使用时弹出应用内下载确认（展示按 spec 计算的体积），下载期间阻塞对话并显示进度条；取消则恢复对话。原 window.confirm 语音下载提示移除。"
+  source: "chat+code"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T23:34:53
+  kind: decision
+  summary: "下载/更新期间静默暂停对话，不显示“对话已暂停”或“正在更新内容”文案，仅通过禁用发送与暂停后台活动体现，符合最小惊讶原则；语音/图片下载确认说明也去掉暂停提示，仅显示内容用途、体积与流量提示。"
   source: "chat+code"
   affects: [local-chat-product-experience]

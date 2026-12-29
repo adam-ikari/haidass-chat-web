@@ -165,7 +165,6 @@ export interface Copy {
   modelUpdateHint: string
   modelUpdateNotice: string
   modelUpdateAction: string
-  modelUpdatingStatus: string
   smallModelSectionTitle: string
   smallModelDesc: (mb: string) => string
   smallModelCached: string
@@ -331,8 +330,7 @@ const zh: Copy = {
   micUnsupported: '当前浏览器不支持语音识别',
   speechError: '语音识别不可用或未授权麦克风',
   speechPromptTitle: '下载语音识别内容？',
-  speechPromptDesc: (mb) =>
-    `语音输入需要先下载约 ${mb} 的内容（会消耗网络流量）。下载期间会暂停对话。`,
+  speechPromptDesc: (mb) => `语音输入需要先下载约 ${mb} 的内容（会消耗网络流量）。`,
   speechPromptDownload: '下载并开始语音输入',
   speechPromptBusy: (pct) => `正在下载语音识别内容… ${pct}%`,
   speechDownloading: '语音识别包正在下载，请稍后再试。',
@@ -386,8 +384,7 @@ const zh: Copy = {
   calcPromptBusy: (pct) => `正在下载小型计算模型… ${pct}%`,
   calcPromptError: '下载失败，请检查网络后重试。',
   visionPromptTitle: '下载图片识别内容？',
-  visionPromptDesc: (mb) =>
-    `看懂发来的图片需要先下载约 ${mb} 的内容（会消耗网络流量）。下载期间会暂停对话。`,
+  visionPromptDesc: (mb) => `看懂发来的图片需要先下载约 ${mb} 的内容（会消耗网络流量）。`,
   visionPromptDownload: '下载并继续',
   visionPromptBusy: (pct) => `正在下载图片识别内容… ${pct}%`,
   modelDownloadError: '下载未完成，请检查网络后重试。',
@@ -397,7 +394,6 @@ const zh: Copy = {
   modelUpdateHint: '已下载的内容有新版本，更新后会替换旧缓存。',
   modelUpdateNotice: '已下载的内容有新版本，可以更新。',
   modelUpdateAction: '去更新',
-  modelUpdatingStatus: '正在更新内容，对话已暂停…',
   smallModelSectionTitle: '小型计算模型',
   smallModelDesc: (mb) => `用于少量计算请求，按需下载（约 ${mb}）。`,
   smallModelCached: '已缓存',
@@ -564,8 +560,7 @@ const en: Copy = {
   micUnsupported: 'Voice recognition is not supported in this browser',
   speechError: 'Voice recognition unavailable or microphone permission denied',
   speechPromptTitle: 'Download speech recognition content?',
-  speechPromptDesc: (mb) =>
-    `Voice input needs about ${mb} of content first (uses network data). Chat is paused while it downloads.`,
+  speechPromptDesc: (mb) => `Voice input needs about ${mb} of content first (uses network data).`,
   speechPromptDownload: 'Download and start voice input',
   speechPromptBusy: (pct) => `Downloading speech recognition content… ${pct}%`,
   speechDownloading: 'The speech pack is downloading. Try again shortly.',
@@ -620,7 +615,7 @@ const en: Copy = {
   calcPromptError: 'Download failed. Check your connection and try again.',
   visionPromptTitle: 'Download image reading content?',
   visionPromptDesc: (mb) =>
-    `To read images you send, about ${mb} of content is needed first (uses network data). Chat is paused while it downloads.`,
+    `To read images you send, about ${mb} of content is needed first (uses network data).`,
   visionPromptDownload: 'Download and continue',
   visionPromptBusy: (pct) => `Downloading image reading content… ${pct}%`,
   modelDownloadError: 'Download did not finish. Check your connection and try again.',
@@ -630,7 +625,6 @@ const en: Copy = {
   modelUpdateHint: 'A newer version of the downloaded content is available; updating replaces the old cache.',
   modelUpdateNotice: 'Downloaded content has a newer version available.',
   modelUpdateAction: 'Update',
-  modelUpdatingStatus: 'Updating content; chat is paused…',
   smallModelSectionTitle: 'Small calculation model',
   smallModelDesc: (mb) => `For occasional calculation requests; downloads on demand (~${mb}).`,
   smallModelCached: 'Cached',

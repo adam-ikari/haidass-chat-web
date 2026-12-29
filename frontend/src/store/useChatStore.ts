@@ -619,7 +619,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     modelUpdateDepth += 1
     if (modelUpdateDepth > 1) return
     lastActivityAt = Date.now()
-    set({ modelUpdating: true, status: copy.modelUpdatingStatus })
+    set({ modelUpdating: true })
     clearProactiveTimer()
     pauseContinuous()
     cancelSpeech()
@@ -1526,7 +1526,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           pendingInner: '',
           innerActive: false,
           streaming: '',
-          status: get().modelUpdating ? copy.modelUpdatingStatus : copy.statusPrefill(0, 0),
+          status: get().modelUpdating ? get().readyStatus || '' : copy.statusPrefill(0, 0),
         })
       } else {
         if (stopped) {
@@ -1819,10 +1819,7 @@ async function runProactive(): Promise<void> {
     const finalText = sanitizeProactiveReply(rawProactive)
     if (stopRequested) {
       cancelSpeech()
-      useChatStore.setState({
-        streaming: '',
-        status: useChatStore.getState().modelUpdating ? copy.modelUpdatingStatus : '',
-      })
+      useChatStore.setState({ streaming: '', status: '' })
     } else {
       if (finalText) {
         const currentMessages = useChatStore.getState().messages
@@ -1871,10 +1868,7 @@ async function runProactive(): Promise<void> {
   } catch (err) {
     console.warn('proactive generation failed', err)
     cancelSpeech()
-    useChatStore.setState({
-      streaming: '',
-      status: useChatStore.getState().modelUpdating ? copy.modelUpdatingStatus : '',
-    })
+    useChatStore.setState({ streaming: '', status: '' })
   } finally {
     stopRequested = false
     lastProactiveAt = Date.now()
