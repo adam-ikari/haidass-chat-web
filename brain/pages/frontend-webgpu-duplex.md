@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-29T20:11:42"
+updated: "2026-12-29T20:23:01"
 ---
 
 <!-- compiled_truth -->
@@ -211,4 +211,10 @@ updated: "2026-12-29T20:11:42"
   kind: decision
   summary: "新增 fast Worker：主模型推理 WebGPU 优先、WASM 回退；quick/内心/完整回复优先在 Worker 生成，并加入空闲时持续预测用户下一句、预生成短回复、持续背景内心活动与预判命中复用（受允许后台预判开关控制）"
   source: "frontend/src/lib/fast-worker.ts, fast-model.ts, store/useChatStore.ts, conversation.ts"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T20:23:01
+  kind: decision
+  summary: "全量推理异步化：慢模型/向量嵌入/语音识别/图像观察/计算模型分别迁入独立 Worker，主动消息与纠错走 fast Worker；主包不再加载 Transformers.js，主线程只保留调度、缓存、Lua 沙箱与失败回退"
+  source: "slow-worker.ts, slow-runtime.ts, embed-worker.ts, speech-worker.ts, vision-worker.ts, calc-worker.ts, useChatStore.ts"
   affects: [frontend-webgpu-duplex]

@@ -1367,19 +1367,32 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 observationBlock: observationBlock || undefined,
               })
               await tick()
-              await eng.reset()
-              let corrLogits = await eng.prefill(corrCtx.ids)
-              const corrGen: number[] = []
-              for (let step = 0; step < corrCtx.maxNew; step++) {
-                if (stopRequested) break
-                const next = sampleNext(corrLogits, corrGen, corrSettings)
-                if (isStopToken(next)) break
-                corrGen.push(next)
-                if (step + 1 >= corrCtx.maxNew) break
-                corrLogits = await eng.step(next)
-                await tick()
+              try {
+                const res = await generateFastTokens({
+                  ids: corrCtx.ids,
+                  settings: corrSettings,
+                  maxNew: corrCtx.maxNew,
+                  shouldStop: () => stopRequested,
+                })
+                if (!stopRequested && !res.stopped) {
+                  candidate = sanitizeAssistantReply(res.text.trim())
+                }
+              } catch (fastErr) {
+                console.warn('fast worker correction failed; falling back to main engine', fastErr)
+                await eng.reset()
+                let corrLogits = await eng.prefill(corrCtx.ids)
+                const corrGen: number[] = []
+                for (let step = 0; step < corrCtx.maxNew; step++) {
+                  if (stopRequested) break
+                  const next = sampleNext(corrLogits, corrGen, corrSettings)
+                  if (isStopToken(next)) break
+                  corrGen.push(next)
+                  if (step + 1 >= corrCtx.maxNew) break
+                  corrLogits = await eng.step(next)
+                  await tick()
+                }
+                if (!stopRequested) candidate = sanitizeAssistantReply(tok.decode(corrGen).trim())
               }
-              if (!stopRequested) candidate = sanitizeAssistantReply(tok.decode(corrGen).trim())
             }
             if (candidate && !stopRequested) {
               const verdict = await judgeAnswer(content, candidate)
@@ -1656,24 +1669,39 @@ async function runProactive(): Promise<void> {
       status: copy.statusPrefill(ids.length, ids.length),
     })
     await tick()
-    await eng.reset()
-    let logits = await eng.prefill(ids)
     const gen: number[] = []
     const tGen = performance.now()
-
-    for (let step = 0; step < maxNew; step++) {
-      if (stopRequested) break
-      const next = sampleNext(logits, gen, settings)
-      if (isStopToken(next)) break
-      gen.push(next)
-      // Keep proactive output hidden while generating; only sanitized text reaches the UI.
-      useChatStore.setState({ status: copy.statusGenerating(gen.length) })
-      if (step + 1 >= maxNew) break
-      logits = await eng.step(next)
-      await tick()
+    let rawProactive = ''
+    try {
+      const res = await generateFastTokens({
+        ids,
+        settings,
+        maxNew,
+        shouldStop: () => stopRequested,
+      })
+      if (!stopRequested && !res.stopped) {
+        gen.length = res.tokens
+        rawProactive = res.text.trim()
+      }
+    } catch (fastErr) {
+      console.warn('fast worker proactive failed; falling back to main engine', fastErr)
+      await eng.reset()
+      let logits = await eng.prefill(ids)
+      for (let step = 0; step < maxNew; step++) {
+        if (stopRequested) break
+        const next = sampleNext(logits, gen, settings)
+        if (isStopToken(next)) break
+        gen.push(next)
+        // Keep proactive output hidden while generating; only sanitized text reaches the UI.
+        useChatStore.setState({ status: copy.statusGenerating(gen.length) })
+        if (step + 1 >= maxNew) break
+        logits = await eng.step(next)
+        await tick()
+      }
+      rawProactive = tok.decode(gen).trim()
     }
 
-    const finalText = sanitizeProactiveReply(tok.decode(gen).trim())
+    const finalText = sanitizeProactiveReply(rawProactive)
     if (stopRequested) {
       cancelSpeech()
       useChatStore.setState({ streaming: '', status: '' })

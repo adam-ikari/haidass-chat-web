@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [speech, tts, asr, duplex, web-speech]
 created: "2026-12-29T11:58:12"
-updated: "2026-12-29T16:00:54"
+updated: "2026-12-29T20:23:02"
 ---
 
 <!-- compiled_truth -->
@@ -56,3 +56,9 @@ updated: "2026-12-29T16:00:54"
   summary: "语音输入强制浏览器内置离线识别（SpeechRecognition.processLocally=true；available/install 本地语言包；仅下载时提示流量并确认；不支持则禁用，不回退云端）。UI 文案改为‘朗读回复’并统一显示‘正在思考’，不暴露流式等内部细节。"
   source: README.md
   affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-29T20:23:02
+  kind: decision
+  summary: "Whisper 语音识别推理迁入 speech-worker，主线程仅保留音频采集/VAD/重采样；模型调用经消息队列串行化，临时稿与最终稿共用 Worker"
+  source: "frontend/src/lib/speech.ts, speech-worker.ts, speech-spec.ts"
+  affects: [streaming-voice-duplex]

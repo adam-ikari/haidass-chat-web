@@ -31,7 +31,7 @@ export async function fetchModelJson<T>(url: string): Promise<T> {
 }
 
 export async function openModelCache(): Promise<Cache | null> {
-  if (typeof caches === 'undefined' || !window.isSecureContext) return null
+  if (typeof caches === 'undefined' || !globalThis.isSecureContext) return null
   if (!cachePromise) {
     cachePromise = caches.open(CACHE_NAME).catch(() => null)
   }

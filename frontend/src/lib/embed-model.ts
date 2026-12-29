@@ -1,5 +1,4 @@
 import { Embeddings } from '@langchain/core/embeddings'
-import { env, pipeline } from '@huggingface/transformers'
 import { z } from 'zod'
 import { EMBED_BASE } from './config'
 import { fetchModelJson, openModelCache } from './cache'
@@ -41,8 +40,56 @@ const EmbedManifestSchema = z.object({
   totalBytes: z.number().nonnegative(),
 })
 
-interface Extractor {
-  (text: string, options: { pooling: 'cls'; normalize: boolean }): Promise<{ data: Float32Array }>
+interface EmbedJob {
+  resolve: (vectors: number[][]) => void
+  reject: (err: Error) => void
+}
+
+let embedWorker: Worker | null = null
+let nextEmbedId = 1
+const embedJobs = new Map<number, EmbedJob>()
+
+function failEmbedJobs(err: Error): void {
+  for (const job of embedJobs.values()) job.reject(err)
+  embedJobs.clear()
+}
+
+function ensureEmbedWorker(): Worker {
+  if (embedWorker) return embedWorker
+  const w = new Worker(new URL('./embed-worker.ts', import.meta.url), { type: 'module' })
+  w.onmessage = (event: MessageEvent) => {
+    const msg = event.data as
+      | { type: 'result'; id: number; vectors: number[][] }
+      | { type: 'error'; id: number; message: string }
+    if (!msg || typeof msg !== 'object') return
+    const job = embedJobs.get(msg.id)
+    if (!job) return
+    embedJobs.delete(msg.id)
+    if (msg.type === 'result') job.resolve(msg.vectors)
+    else job.reject(new Error(msg.message))
+  }
+  w.onerror = (event) => {
+    failEmbedJobs(new Error(event.message || 'embedding worker failed'))
+    w.terminate()
+    embedWorker = null
+  }
+  embedWorker = w
+  return w
+}
+
+function requestEmbedding(manifest: EmbedManifest, texts: string[]): Promise<number[][]> {
+  const w = ensureEmbedWorker()
+  const id = nextEmbedId++
+  return new Promise<number[][]>((resolve, reject) => {
+    embedJobs.set(id, { resolve, reject })
+    w.postMessage({
+      type: 'embed',
+      id,
+      rootUrl: new URL('./', window.location.href).href,
+      modelId: manifest.modelId,
+      texts,
+    })
+  })
 }
 
 function fileUrl(path: string): string {
@@ -54,34 +101,9 @@ export async function fetchEmbedManifest(): Promise<EmbedManifest> {
   return EmbedManifestSchema.parse(json) as EmbedManifest
 }
 
-function configureEnv(): void {
-  env.allowLocalModels = true
-  env.allowRemoteModels = false
-  env.localModelPath = new URL('./', window.location.href).href
-  env.useBrowserCache = false
-  env.useCustomCache = true
-  env.customCache = {
-    match: async (request: string) => {
-      const cache = await openModelCache()
-      return cache ? (await cache.match(request)) ?? undefined : undefined
-    },
-    put: async (request: string, response: Response) => {
-      const cache = await openModelCache()
-      if (cache) await cache.put(request, response)
-    },
-  }
-  env.useWasmCache = false
-  const wasm = env.backends.onnx.wasm as unknown as { wasmPaths?: Record<string, string> }
-  wasm.wasmPaths = {
-    wasm: new URL('./ort/ort-wasm-simd-threaded.asyncify.wasm', document.baseURI).href,
-    mjs: new URL('./ort/ort-wasm-simd-threaded.asyncify.mjs', document.baseURI).href,
-  }
-}
-
 class BgeEmbeddings extends Embeddings {
   readonly dim: number
   private readonly manifest: EmbedManifest
-  private extractorPromise: Promise<Extractor> | null = null
 
   constructor(manifest: EmbedManifest) {
     super({})
@@ -89,39 +111,15 @@ class BgeEmbeddings extends Embeddings {
     this.dim = manifest.dim
   }
 
-  private async extractor(): Promise<Extractor> {
-    if (!this.extractorPromise) {
-      this.extractorPromise = (async () => {
-        configureEnv()
-        const pipe = await pipeline('feature-extraction', this.manifest.modelId, {
-          dtype: 'q8',
-          device: 'wasm',
-        })
-        return pipe as unknown as Extractor
-      })()
-      this.extractorPromise.catch(() => {
-        this.extractorPromise = null
-      })
-    }
-    return this.extractorPromise
-  }
-
-  private async embed(texts: string[]): Promise<number[][]> {
-    const extractor = await this.extractor()
-    const out: number[][] = []
-    for (const text of texts) {
-      const tensor = await extractor(text, { pooling: 'cls', normalize: true })
-      out.push(Array.from(tensor.data))
-    }
-    return out
-  }
-
   async embedDocuments(texts: string[]): Promise<number[][]> {
-    return this.embed(texts)
+    if (!texts.length) return []
+    return requestEmbedding(this.manifest, texts)
   }
 
   async embedQuery(text: string): Promise<number[]> {
-    const [vector] = await this.embed([`${this.manifest.queryPrefix}${text}`])
+    const [vector] = await requestEmbedding(this.manifest, [
+      `${this.manifest.queryPrefix}${text}`,
+    ])
     return vector ?? []
   }
 }

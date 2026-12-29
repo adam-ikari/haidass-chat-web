@@ -1,12 +1,8 @@
-import { env, pipeline } from '@huggingface/transformers'
 import { LANG, MODEL_KEY } from './config'
-import { openModelCache } from './cache'
-import {
-  MODEL_HOST,
-  downloadSmallModel,
-  getSmallModelStatus,
-  type SmallModelSpec,
-} from './small-model'
+import { downloadSmallModel, getSmallModelStatus } from './small-model'
+import { SPEECH_MODEL } from './speech-spec'
+
+export { SPEECH_MODEL } from './speech-spec'
 
 // Fully local streaming speech recognition with a quantized Whisper model
 // (Transformers.js, WASM/WebGPU capable; no browser SpeechRecognition API and
@@ -31,31 +27,6 @@ export interface RecognitionController {
 }
 
 type LocalSpeechState = 'available' | 'downloadable' | 'downloading' | 'unavailable'
-
-const SPEECH_MODEL_FILES = [
-  { path: 'config.json', bytes: 2243 },
-  { path: 'generation_config.json', bytes: 3772 },
-  { path: 'tokenizer.json', bytes: 2480466 },
-  { path: 'tokenizer_config.json', bytes: 282683 },
-  { path: 'preprocessor_config.json', bytes: 339 },
-  { path: 'special_tokens_map.json', bytes: 2194 },
-  { path: 'onnx/encoder_model_quantized.onnx', bytes: 10124990 },
-  { path: 'onnx/decoder_model_merged_quantized.onnx', bytes: 30719241 },
-]
-
-export const SPEECH_MODEL: SmallModelSpec = {
-  id: 'whisper-tiny-asr-q8',
-  repo: 'onnx-community/whisper-tiny',
-  downloadBase: 'https://www.modelscope.cn/models/onnx-community/whisper-tiny/resolve/master/',
-  displayName: 'Whisper-Tiny',
-  license: 'MIT',
-  task: 'automatic-speech-recognition',
-  dtype: 'q8',
-  files: SPEECH_MODEL_FILES,
-  totalBytes: SPEECH_MODEL_FILES.reduce((sum, file) => sum + file.bytes, 0),
-  maxNewTokens: 1,
-  timeoutMs: 0,
-}
 
 let asrDownloading = false
 
@@ -96,62 +67,84 @@ export async function installLocalSpeech(): Promise<boolean> {
   }
 }
 
-type AsrPipe = ((
-  audio: Float32Array,
-  options?: Record<string, unknown>,
-) => Promise<{ text?: string } | Array<{ text?: string }>>) & {
-  dispose?: () => Promise<unknown>
+interface SpeechJob {
+  resolve: (text: string) => void
+  reject: (err: Error) => void
 }
 
-let asrPipePromise: Promise<AsrPipe> | null = null
+let speechWorker: Worker | null = null
+let nextSpeechId = 1
+const speechJobs = new Map<number, SpeechJob>()
+let speechReadyPromise: Promise<void> | null = null
 
-function configureAsrEnv(): void {
-  env.allowLocalModels = true
-  env.localModelPath = new URL('./', window.location.href).href
-  env.allowRemoteModels = false
-  env.remoteHost = MODEL_HOST
-  env.useBrowserCache = false
-  env.useCustomCache = true
-  env.customCache = {
-    match: async (request: string | Request) => {
-      const cache = await openModelCache()
-      return cache
-        ? cache.match(typeof request === 'string' ? request : request.url).catch(() => undefined)
-        : undefined
-    },
-    put: async (request: string | Request, response: Response) => {
-      const cache = await openModelCache()
-      if (cache) await cache.put(typeof request === 'string' ? request : request.url, response)
-    },
+function failSpeechJobs(err: Error): void {
+  for (const job of speechJobs.values()) job.reject(err)
+  speechJobs.clear()
+  speechReadyPromise = null
+}
+
+function ensureSpeechWorker(): Worker {
+  if (speechWorker) return speechWorker
+  const w = new Worker(new URL('./speech-worker.ts', import.meta.url), { type: 'module' })
+  w.onmessage = (event: MessageEvent) => {
+    const msg = event.data as
+      | { type: 'ready'; id: number }
+      | { type: 'result'; id: number; text: string }
+      | { type: 'error'; id: number; message: string }
+    if (!msg || typeof msg !== 'object') return
+    const job = speechJobs.get(msg.id)
+    if (!job) return
+    speechJobs.delete(msg.id)
+    if (msg.type === 'error') job.reject(new Error(msg.message))
+    else job.resolve(msg.type === 'result' ? msg.text : '')
   }
-  env.useWasmCache = false
+  w.onerror = (event) => {
+    failSpeechJobs(new Error(event.message || 'speech worker failed'))
+    w.terminate()
+    speechWorker = null
+  }
+  speechWorker = w
+  return w
 }
 
-async function loadAsrPipe(): Promise<AsrPipe> {
-  if (asrPipePromise) return asrPipePromise
-  configureAsrEnv()
-  asrPipePromise = (async () => {
-    // q8 int8 kernels are reliable in WASM across desktop and mobile GPUs.
-    return (await pipeline(SPEECH_MODEL.task, SPEECH_MODEL.repo, {
-      dtype: SPEECH_MODEL.dtype,
-      device: 'wasm',
-    })) as unknown as AsrPipe
-  })().catch((err) => {
-    asrPipePromise = null
-    throw err
-  })
-  return asrPipePromise
+function speechRootUrl(): string {
+  return new URL('./', window.location.href).href
 }
 
-async function transcribeAudio(pipe: AsrPipe, audio: Float32Array): Promise<string> {
-  const out = await pipe(audio, {
-    language: LANG === 'zh' ? 'chinese' : 'english',
-    task: 'transcribe',
-    temperature: 0,
-    do_sample: false,
+function prepareSpeechWorker(): Promise<void> {
+  if (speechReadyPromise) return speechReadyPromise
+  const w = ensureSpeechWorker()
+  const id = nextSpeechId++
+  speechReadyPromise = new Promise<void>((resolve, reject) => {
+    speechJobs.set(id, {
+      resolve: () => resolve(),
+      reject: (err) => {
+        speechReadyPromise = null
+        reject(err)
+      },
+    })
+    w.postMessage({ type: 'init', id, rootUrl: speechRootUrl() })
   })
-  const first = Array.isArray(out) ? out[0] : out
-  return (first?.text ?? '').trim()
+  return speechReadyPromise
+}
+
+function transcribeAudio(audio: Float32Array): Promise<string> {
+  const w = ensureSpeechWorker()
+  const id = nextSpeechId++
+  return new Promise<string>((resolve, reject) => {
+    speechJobs.set(id, { resolve, reject })
+    const payload = audio.buffer.slice(audio.byteOffset, audio.byteOffset + audio.byteLength)
+    w.postMessage(
+      {
+        type: 'transcribe',
+        id,
+        rootUrl: speechRootUrl(),
+        audio: payload,
+        language: LANG === 'zh' ? 'chinese' : 'english',
+      },
+      [payload],
+    )
+  })
 }
 
 const TARGET_RATE = 16000
@@ -170,7 +163,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   let ctx: AudioContext | null = null
   let source: MediaStreamAudioSourceNode | null = null
   let processor: ScriptProcessorNode | null = null
-  let pipe: AsrPipe | null = null
+  let asrReady = false
   let sampleRate = TARGET_RATE
   let buffer: number[] = []
   let preRoll: number[] = []
@@ -213,7 +206,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   }
 
   const emitInterim = async () => {
-    if (!active || !pipe || busy || transcribingInterim) return
+    if (!active || !asrReady || busy || transcribingInterim) return
     if (buffer.length < TARGET_RATE * 0.5) return
     const now = performance.now()
     if (now - lastInterimAt < INTERIM_INTERVAL_MS) return
@@ -221,7 +214,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     transcribingInterim = true
     const snapshot = Float32Array.from(buffer)
     try {
-      const text = await transcribeAudio(pipe, snapshot)
+      const text = await transcribeAudio(snapshot)
       if (active && text && text !== lastInterimText) {
         lastInterimText = text
         options.onInterim(text)
@@ -234,7 +227,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   }
 
   const finalize = async () => {
-    if (!active || !pipe || busy) return
+    if (!active || !asrReady || busy) return
     const snapshot = Float32Array.from(buffer)
     buffer = []
     preRoll = []
@@ -250,7 +243,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     }
     busy = true
     try {
-      const text = await transcribeAudio(pipe, snapshot)
+      const text = await transcribeAudio(snapshot)
       if (!active) return
       lastInterimText = ''
       if (text) options.onFinal(text)
@@ -337,7 +330,8 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
         cleanup()
         return
       }
-      pipe = await loadAsrPipe()
+      await prepareSpeechWorker()
+      asrReady = true
       if (!active) {
         cleanup()
         return
@@ -367,10 +361,10 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   const stopInternal = (abort: boolean) => {
     if (!active) return
     active = false
-    if (!abort && buffer.length >= TARGET_RATE * 0.25 && pipe) {
+    if (!abort && buffer.length >= TARGET_RATE * 0.25 && asrReady) {
       const snapshot = Float32Array.from(buffer)
       buffer = []
-      void transcribeAudio(pipe, snapshot)
+      void transcribeAudio(snapshot)
         .then((text) => {
           if (text) options.onFinal(text)
         })

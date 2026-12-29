@@ -1,4 +1,3 @@
-import { env, pipeline } from '@huggingface/transformers'
 import { openModelCache } from './cache'
 import { runLuaSandbox } from './lua-sandbox'
 
@@ -386,34 +385,6 @@ export async function deleteSmallModel(spec: SmallModelSpec): Promise<void> {
   }
 }
 
-function configureSmallModelEnv(): void {
-  env.allowLocalModels = true
-  env.localModelPath = new URL('./', window.location.href).href
-  env.allowRemoteModels = false
-  env.remoteHost = MODEL_HOST
-  env.useBrowserCache = false
-  env.useCustomCache = true
-  env.customCache = {
-    match: async (request: string | Request) => {
-      const cache = await openModelCache()
-      return cache
-        ? findCachedResponse(cache, typeof request === 'string' ? request : request.url)
-        : undefined
-    },
-    put: async (request: string | Request, response: Response) => {
-      const cache = await openModelCache()
-      if (cache) await cache.put(typeof request === 'string' ? request : request.url, response)
-    },
-  }
-  env.useWasmCache = false
-}
-
-type TextGenerationPipe = ((
-  input: string,
-  options?: Record<string, unknown>,
-) => Promise<Array<{ generated_text: string }>>) & {
-  dispose?: () => Promise<unknown>
-}
 
 export interface OneOffCalcOutcome {
   output: string | null
@@ -484,64 +455,53 @@ function extractLuaStatement(generated: string): string {
 export async function runOneOffCalculation(problem: string): Promise<OneOffCalcOutcome> {
   const status = await getSmallModelStatus(CALC_MODEL)
   if (!status.cached) return { output: null, error: 'not-cached' }
-  configureSmallModelEnv()
-
-  let disposed = false
-  let loadedPipe: TextGenerationPipe | null = null
-  const dispose = async () => {
-    if (disposed) return
-    disposed = true
-    try {
-      await loadedPipe?.dispose?.()
-    } catch {
-      // ignore dispose failures
-    }
-  }
-
-  const runOn = async (device: 'webgpu' | 'wasm'): Promise<string> => {
-    const pipe = (await pipeline(CALC_MODEL.task, CALC_MODEL.repo, {
-      dtype: CALC_MODEL.dtype,
-      device,
-    })) as unknown as TextGenerationPipe
-    loadedPipe = pipe
-    const prompt = `${LUA_FEW_SHOT}${problem.trim()}\n`
-    const out = await pipe(prompt, {
-      max_new_tokens: CALC_MODEL.maxNewTokens,
-      do_sample: false,
-      repetition_penalty: 1.05,
-    })
-    const full = out?.[0]?.generated_text ?? ''
-    const generated = full.startsWith(prompt) ? full.slice(prompt.length) : full
-    return extractLuaStatement(generated)
-  }
-  const work = (async () => {
-    const gpuAvailable = typeof navigator !== 'undefined' && 'gpu' in navigator
-    if (gpuAvailable) {
-      try {
-        return await runOn('webgpu')
-      } catch (err) {
-        console.warn('small calculation model webgpu failed, falling back to wasm', err)
-        await dispose()
-        disposed = false
-        loadedPipe = null
-      }
-    }
-    return runOn('wasm')
-  })()
-
+  if (typeof Worker === 'undefined') return { output: null, error: 'failed' }
+  const worker = new Worker(new URL('./calc-worker.ts', import.meta.url), { type: 'module' })
+  const prompt = `${LUA_FEW_SHOT}${problem.trim()}\n`
   let timer: number | null = null
   try {
+    const work = new Promise<string>((resolve, reject) => {
+      const cleanup = () => {
+        worker.removeEventListener('message', onMessage)
+        worker.removeEventListener('error', onError)
+      }
+      const onMessage = (event: MessageEvent) => {
+        const msg = event.data as { type?: string; generated?: string; message?: string }
+        if (msg?.type === 'done') {
+          cleanup()
+          resolve(msg.generated ?? '')
+        } else if (msg?.type === 'error') {
+          cleanup()
+          reject(new Error(msg.message || 'calculation worker failed'))
+        }
+      }
+      const onError = (event: ErrorEvent) => {
+        cleanup()
+        reject(new Error(event.message || 'calculation worker failed'))
+      }
+      worker.addEventListener('message', onMessage)
+      worker.addEventListener('error', onError)
+      worker.postMessage({
+        type: 'generate',
+        prompt,
+        rootUrl: new URL('./', window.location.href).href,
+        task: CALC_MODEL.task,
+        repo: CALC_MODEL.repo,
+        dtype: CALC_MODEL.dtype,
+        maxNewTokens: CALC_MODEL.maxNewTokens,
+        files: CALC_MODEL.files,
+      })
+    })
     const result = await Promise.race([
-      work.then((code) => ({ kind: 'ok' as const, code })),
+      work.then((generated) => ({ kind: 'ok' as const, generated })),
       new Promise<{ kind: 'timeout' }>((resolve) => {
         timer = window.setTimeout(() => resolve({ kind: 'timeout' }), CALC_MODEL.timeoutMs)
       }),
     ])
-    if (result.kind === 'timeout') {
-      void work.then(() => dispose()).catch(() => dispose())
-      return { output: null, error: 'timeout' }
-    }
-    const lua = await runLuaSandbox(result.code)
+    if (result.kind === 'timeout') return { output: null, error: 'timeout' }
+    const full = result.generated
+    const generated = full.startsWith(prompt) ? full.slice(prompt.length) : full
+    const lua = await runLuaSandbox(extractLuaStatement(generated))
     if (!lua.output) return { output: null, error: 'sandbox' }
     return { output: lua.output }
   } catch (err) {
@@ -549,7 +509,7 @@ export async function runOneOffCalculation(problem: string): Promise<OneOffCalcO
     return { output: null, error: 'failed' }
   } finally {
     if (timer !== null) window.clearTimeout(timer)
-    void dispose()
+    worker.terminate()
   }
 }
 
