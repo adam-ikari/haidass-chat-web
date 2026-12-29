@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-29T23:14:13"
+updated: "2026-12-29T23:23:25"
 ---
 
 <!-- compiled_truth -->
@@ -122,5 +122,11 @@ updated: "2026-12-29T23:14:13"
 - time: 2026-12-29T23:14:13
   kind: decision
   summary: "已下载模型/内容过期时显示非阻塞更新提示：设置区显示“需要更新”与更新按钮，主界面显示可关闭的提示横幅，不弹窗、不阻断对话；旧缓存保留到用户更新或删除，更新成功后替换清理。慢模型旧版缓存按 legacy 规格识别，其他可选内容通过版本标记识别。"
+  source: "chat+code"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-29T23:23:25
+  kind: decision
+  summary: "快答可见时，后续慢模型/完整候选只在生成并裁决完整后一次性替换显示；生成期间不再逐 token 覆盖快答或朗读草稿。快速回答保持可见直到完整答案被采纳，实测慢模型约 33 秒生成期间页面始终显示快答，完成后才替换。"
   source: "chat+code"
   affects: [local-chat-product-experience]

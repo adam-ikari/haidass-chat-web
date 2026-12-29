@@ -1177,6 +1177,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         topP: Math.max(0.9, value.topP),
         repetitionPenalty: Math.max(1.05, value.repPenalty),
       })
+      const keepQuickVisible = quickAccepted
       const generateVisible = async (systemText: string): Promise<{ text: string; tokens: number }> => {
         gen.length = 0
         if (!stopRequested && !isStory && (await isSlowModelCached())) {
@@ -1192,6 +1193,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               ...slowSampling(settings),
               shouldStop: () => stopRequested,
               onToken: (cumulative) => {
+                if (keepQuickVisible) return
                 feedSpeech(cumulative)
                 set({
                   streaming: cumulative,
@@ -1233,6 +1235,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             shouldStop: () => stopRequested,
             onToken: (reply, tokens) => {
               gen.length = tokens
+              if (keepQuickVisible) return
               feedSpeech(reply)
               set({ streaming: reply, status: copy.statusGenerating(tokens) })
             },
@@ -1254,8 +1257,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (isStopToken(next)) break
           gen.push(next)
           reply = tok.decode(gen).trimStart()
-          feedSpeech(reply)
-          set({ streaming: reply, status: copy.statusGenerating(gen.length) })
+          if (!keepQuickVisible) {
+            feedSpeech(reply)
+            set({ streaming: reply, status: copy.statusGenerating(gen.length) })
+          }
           if (step + 1 >= maxNew) break
           logits = await eng.step(next)
           await tick()
@@ -1428,6 +1433,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         if (stopped) {
           cancelSpeech()
         } else if (speaker) {
+          if (finalText) feedSpeech(finalText)
           speaker.flush()
           if (speechStream === speaker) speechStream = null
         }
