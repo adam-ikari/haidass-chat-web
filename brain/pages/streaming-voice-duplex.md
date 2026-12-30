@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [speech, tts, asr, duplex, web-speech]
 created: "2026-12-29T11:58:12"
-updated: "2026-12-29T20:23:02"
+updated: "2026-12-30T10:21:01"
 ---
 
 <!-- compiled_truth -->
@@ -61,4 +61,10 @@ updated: "2026-12-29T20:23:02"
   kind: decision
   summary: "Whisper 语音识别推理迁入 speech-worker，主线程仅保留音频采集/VAD/重采样；模型调用经消息队列串行化，临时稿与最终稿共用 Worker"
   source: "frontend/src/lib/speech.ts, speech-worker.ts, speech-spec.ts"
+  affects: [streaming-voice-duplex]
+
+- time: 2026-12-30T10:21:01
+  kind: note
+  summary: "主模型生成移入 chat-worker，delta token id 协议与 cancel；prefill 每 8/16 token 让出事件循环，取消在 prefill/解码间生效并返回 cancelLatencyMs；stage lane 独立会话用于预判/后台生成。"
+  source: "2026-12-30 全双工实现"
   affects: [streaming-voice-duplex]

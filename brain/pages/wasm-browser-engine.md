@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [wasm, rust, quantization, haidass]
 created: "2026-12-29T10:01:56"
-updated: "2026-12-29T14:02:05"
+updated: "2026-12-30T10:21:01"
 ---
 
 <!-- compiled_truth -->
@@ -87,4 +87,10 @@ updated: "2026-12-29T14:02:05"
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [wasm-browser-engine]
+
+- time: 2026-12-30T10:21:01
+  kind: note
+  summary: "Rust engine 增加会话表 ABI：haidass_session_new/reset/forward/logits_ptr，多个 Engine 共享同一 Weights 指针区，各自 KV/hist/scratch/seq_pos；重建 frontend/public/haidass_engine.wasm。"
+  source: "2026-12-30 全双工实现"
   affects: [wasm-browser-engine]

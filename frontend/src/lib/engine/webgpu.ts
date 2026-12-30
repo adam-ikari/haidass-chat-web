@@ -483,48 +483,96 @@ function u32Buf(device: GPUDevice, values: number[]): GPUBuffer {
   return buf
 }
 
+interface WebGpuShared {
+  device: GPUDevice
+  weightsInfo: ParsedWeights
+  split: number
+  w0: GPUBuffer
+  w1: GPUBuffer
+  pipelines: Record<KernelName, GPUComputePipeline>
+}
+
+/** Shared weights/pipelines; each session owns its KV, activations and position. */
+export class WebGpuModel {
+  readonly kind = 'webgpu' as const
+  private shared: WebGpuShared
+
+  private constructor(shared: WebGpuShared) {
+    this.shared = shared
+  }
+
+  static async create(device: GPUDevice, bytes: Uint8Array): Promise<WebGpuModel> {
+    const info = parseWeights(bytes)
+    const minIdx = Math.max(1, Math.min(ARCH.L - 1, 10))
+    const split = info.layersStart + minIdx * info.layerStride
+    const limit = device.limits.maxStorageBufferBindingSize
+    const part0 = split
+    const part1 = bytes.byteLength - split
+    if (split % 4 !== 0 || part0 <= 0 || part1 <= 0 || part0 > limit || part1 > limit) {
+      throw new Error('weights split exceeds storage buffer binding limit')
+    }
+    const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+    const w0 = device.createBuffer({ size: split, usage })
+    const w1 = device.createBuffer({ size: bytes.byteLength - split, usage })
+    const CHUNK = 8 * 1024 * 1024
+    for (let off = 0; off < split; off += CHUNK) {
+      device.queue.writeBuffer(w0, off, bytes.subarray(off, Math.min(split, off + CHUNK)))
+    }
+    for (let off = split; off < bytes.byteLength; off += CHUNK) {
+      device.queue.writeBuffer(w1, off - split, bytes.subarray(off, Math.min(bytes.byteLength, off + CHUNK)))
+    }
+    const engine = new WebGpuEngine(
+      { device, weightsInfo: info, split, w0, w1, pipelines: {} as Record<KernelName, GPUComputePipeline> },
+      64,
+    )
+    const names = Object.keys(KERNEL_CODE) as KernelName[]
+    const created = await Promise.all(names.map((n) => engine.makePipeline(n)))
+    const pipelines = Object.fromEntries(names.map((n, i) => [n, created[i]])) as Record<KernelName, GPUComputePipeline>
+    return new WebGpuModel({ device, weightsInfo: info, split, w0, w1, pipelines })
+  }
+
+  async createSession(maxSeq: number): Promise<WebGpuEngine> {
+    const session = new WebGpuEngine(this.shared, maxSeq)
+    await session.initSession()
+    return session
+  }
+}
+
 export class WebGpuEngine implements InferenceEngine {
   readonly kind = 'webgpu' as const
   private device: GPUDevice
   private maxSeq: number
   private weightsInfo: ParsedWeights
   private split: number
-  private w0!: GPUBuffer
-  private w1!: GPUBuffer
+  private w0: GPUBuffer
+  private w1: GPUBuffer
   private act!: GPUBuffer
   private scores!: GPUBuffer
   private readback!: GPUBuffer
   private stateBuf!: GPUBuffer
   private kv: GPUBuffer[] = []
   private kvWords: number
-  private pipelines!: Record<KernelName, GPUComputePipeline>
+  private pipelines: Record<KernelName, GPUComputePipeline>
   private ops: DispatchOp[] = []
   private seqPos: number = 0
   private segStart: number = 0
   private prevToken: number = ARCH.EOS
   private prev2Token: number = ARCH.EOS
 
-  private constructor(device: GPUDevice, maxSeq: number, info: ParsedWeights) {
-    this.device = device
+  constructor(shared: WebGpuShared, maxSeq: number) {
+    this.device = shared.device
+    this.weightsInfo = shared.weightsInfo
+    this.split = shared.split
+    this.w0 = shared.w0
+    this.w1 = shared.w1
+    this.pipelines = shared.pipelines
     this.maxSeq = maxSeq
-    this.weightsInfo = info
-    const minIdx = Math.max(1, Math.min(ARCH.L - 1, 10))
-    const split = info.layersStart + minIdx * info.layerStride
-    this.split = split
     this.kvWords = (ARCH.NH * maxSeq * ARCH.HD) / 2
   }
 
   static async create(device: GPUDevice, bytes: Uint8Array, maxSeq: number): Promise<WebGpuEngine> {
-    const info = parseWeights(bytes)
-    const engine = new WebGpuEngine(device, maxSeq, info)
-    const limit = device.limits.maxStorageBufferBindingSize
-    const part0 = engine.split
-    const part1 = bytes.byteLength - engine.split
-    if (engine.split % 4 !== 0 || part0 <= 0 || part1 <= 0 || part0 > limit || part1 > limit) {
-      throw new Error('weights split exceeds storage buffer binding limit')
-    }
-    await engine.init(bytes)
-    return engine
+    const model = await WebGpuModel.create(device, bytes)
+    return model.createSession(maxSeq)
   }
 
   private ref(byteOff: number): { buffer: GPUBuffer; wordOff: number; w1: boolean } {
@@ -540,7 +588,7 @@ export class WebGpuEngine implements InferenceEngine {
     return { buffer: s.buffer, scalesOff: s.wordOff, dataOff: d.wordOff }
   }
 
-  private async makePipeline(name: KernelName): Promise<GPUComputePipeline> {
+  async makePipeline(name: KernelName): Promise<GPUComputePipeline> {
     const device = this.device
     const module = device.createShaderModule({ code: KERNEL_CODE[name], label: name })
     const info = await module.getCompilationInfo()
@@ -733,19 +781,9 @@ export class WebGpuEngine implements InferenceEngine {
     this.addMatmul(XN, LOGITS, pw.embed)
   }
 
-  private async init(bytes: Uint8Array): Promise<void> {
+  async initSession(): Promise<void> {
     const device = this.device
     const { maxSeq } = this
-    const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-    this.w0 = device.createBuffer({ size: this.split, usage })
-    this.w1 = device.createBuffer({ size: bytes.byteLength - this.split, usage })
-    const CHUNK = 8 * 1024 * 1024
-    for (let off = 0; off < this.split; off += CHUNK) {
-      device.queue.writeBuffer(this.w0, off, bytes.subarray(off, Math.min(this.split, off + CHUNK)))
-    }
-    for (let off = this.split; off < bytes.byteLength; off += CHUNK) {
-      device.queue.writeBuffer(this.w1, off - this.split, bytes.subarray(off, Math.min(bytes.byteLength, off + CHUNK)))
-    }
     this.act = device.createBuffer({
       size: ACT.TOTAL * 4,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
@@ -766,9 +804,6 @@ export class WebGpuEngine implements InferenceEngine {
     for (let li = 0; li < ARCH.L; li++) {
       this.kv.push(device.createBuffer({ size: kvBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }))
     }
-    const names = Object.keys(KERNEL_CODE) as KernelName[]
-    const created = await Promise.all(names.map((n) => this.makePipeline(n)))
-    this.pipelines = Object.fromEntries(names.map((n, i) => [n, created[i]])) as Record<KernelName, GPUComputePipeline>
     this.buildOps()
   }
 
@@ -857,10 +892,12 @@ export class WebGpuEngine implements InferenceEngine {
     return res
   }
 
-  async prefill(tokens: number[]): Promise<Float32Array> {
+  async prefill(tokens: number[], shouldStop?: () => boolean): Promise<Float32Array | null> {
     let res: Promise<Float32Array> | null = null
     for (let i = 0; i < tokens.length; i++) {
+      if (shouldStop?.()) return null
       res = this.runToken(tokens[i], i === tokens.length - 1)
+      if ((i & 15) === 15) await new Promise((r) => setTimeout(r, 0))
     }
     if (!res) throw new Error('empty prompt')
     return res

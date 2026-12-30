@@ -148,6 +148,7 @@ struct QMat {
     cols: usize,
 }
 
+#[derive(Clone, Copy)]
 struct LayerW {
     in_norm: *const f32,
     q_norm: *const f32,
@@ -206,6 +207,20 @@ impl Reader {
 }
 
 impl Weights {
+    fn clone_shared(&self) -> Weights {
+        Weights {
+            embed: self.embed,
+            ngram_table: self.ngram_table,
+            ngram_proj: self.ngram_proj,
+            bigram_keys: self.bigram_keys,
+            bigram_rows: self.bigram_rows,
+            trigram_keys: self.trigram_keys,
+            trigram_rows: self.trigram_rows,
+            norm: self.norm,
+            layers: self.layers.clone(),
+        }
+    }
+
     unsafe fn parse(base: *const u8, len: usize) -> Result<Weights, i32> {
         if base.is_null() || len < 64 {
             return Err(1);
@@ -625,10 +640,80 @@ fn qk_rmsnorm_inplace(v: &mut [f32], weight: *const f32) {
 // Exported WASM ABI
 // ---------------------------------------------------------------------------
 
-static mut ENGINE: *mut Engine = ptr::null_mut();
+const MAX_SESSIONS: usize = 4;
 
-fn engine_mut() -> &'static mut Engine {
-    unsafe { &mut *ENGINE }
+static mut SESSIONS: [*mut Engine; MAX_SESSIONS] = [ptr::null_mut(); MAX_SESSIONS];
+static mut SESSION_COUNT: usize = 0;
+static mut BASE_WEIGHTS: *mut Weights = ptr::null_mut();
+static mut BASE_PTR: *const u8 = ptr::null();
+static mut BASE_LEN: usize = 0;
+
+fn clear_sessions() {
+    unsafe {
+        for i in 0..MAX_SESSIONS {
+            if !SESSIONS[i].is_null() {
+                drop(Box::from_raw(SESSIONS[i]));
+                SESSIONS[i] = ptr::null_mut();
+            }
+        }
+        SESSION_COUNT = 0;
+    }
+}
+
+fn clear_base() {
+    unsafe {
+        if !BASE_WEIGHTS.is_null() {
+            drop(Box::from_raw(BASE_WEIGHTS));
+            BASE_WEIGHTS = ptr::null_mut();
+        }
+        BASE_PTR = ptr::null();
+        BASE_LEN = 0;
+    }
+}
+
+fn ensure_base(weights_ptr: *const u8, weights_len: usize) -> i32 {
+    unsafe {
+        if !BASE_WEIGHTS.is_null() && BASE_PTR == weights_ptr && BASE_LEN == weights_len {
+            return 0;
+        }
+        clear_sessions();
+        clear_base();
+        match Weights::parse(weights_ptr, weights_len) {
+            Ok(w) => {
+                BASE_WEIGHTS = Box::into_raw(Box::new(w));
+                BASE_PTR = weights_ptr;
+                BASE_LEN = weights_len;
+                0
+            }
+            Err(e) => -e,
+        }
+    }
+}
+
+fn session_new(max_seq: usize) -> i32 {
+    unsafe {
+        if BASE_WEIGHTS.is_null() {
+            return -1;
+        }
+        if SESSION_COUNT >= MAX_SESSIONS {
+            return -4;
+        }
+        let w = (*BASE_WEIGHTS).clone_shared();
+        SESSIONS[SESSION_COUNT] = Box::into_raw(Box::new(Engine::new(w, max_seq)));
+        let id = SESSION_COUNT as i32;
+        SESSION_COUNT += 1;
+        id
+    }
+}
+
+fn session(id: i32) -> Option<&'static mut Engine> {
+    unsafe {
+        if id < 0 || id as usize >= SESSION_COUNT || SESSIONS[id as usize].is_null() {
+            None
+        } else {
+            Some(&mut *SESSIONS[id as usize])
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -637,36 +722,37 @@ pub extern "C" fn haidass_alloc(size: usize) -> *mut u8 {
     unsafe { alloc(Layout::from_size_align_unchecked(size, 64)) }
 }
 
-
 #[unsafe(no_mangle)]
 pub extern "C" fn haidass_init(weights_ptr: *const u8, weights_len: usize, max_seq: usize) -> i32 {
-    unsafe {
-        if !ENGINE.is_null() {
-            drop(Box::from_raw(ENGINE));
-            ENGINE = ptr::null_mut();
-        }
-        let w = match Weights::parse(weights_ptr, weights_len) {
-            Ok(w) => w,
-            Err(e) => return -e,
-        };
-        ENGINE = Box::into_raw(Box::new(Engine::new(w, max_seq)));
+    let rc = ensure_base(weights_ptr, weights_len);
+    if rc != 0 {
+        return rc;
     }
-    0
+    clear_sessions();
+    let id = session_new(max_seq);
+    if id < 0 { -id } else { 0 }
+}
+
+/// Create an additional session sharing the already-parsed weight pointers.
+#[unsafe(no_mangle)]
+pub extern "C" fn haidass_session_new(weights_ptr: *const u8, weights_len: usize, max_seq: usize) -> i32 {
+    let rc = ensure_base(weights_ptr, weights_len);
+    if rc != 0 {
+        return rc;
+    }
+    session_new(max_seq)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn haidass_reset() {
-    if !unsafe { ENGINE }.is_null() {
-        engine_mut().reset();
+pub extern "C" fn haidass_session_reset(session_id: i32) {
+    if let Some(eng) = session(session_id) {
+        eng.reset();
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn haidass_forward(token: u32) -> i32 {
-    if unsafe { ENGINE }.is_null() {
-        return -1;
-    }
-    let eng = engine_mut();
+pub extern "C" fn haidass_session_forward(session_id: i32, token: u32) -> i32 {
+    let Some(eng) = session(session_id) else { return -1 };
     if eng.forward(token) {
         eng.seq_pos as i32
     } else {
@@ -675,11 +761,24 @@ pub extern "C" fn haidass_forward(token: u32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn haidass_logits_ptr() -> *const f32 {
-    if unsafe { ENGINE }.is_null() {
-        return ptr::null();
+pub extern "C" fn haidass_session_logits_ptr(session_id: i32) -> *const f32 {
+    match session(session_id) {
+        Some(eng) => eng.logits.as_ptr(),
+        None => ptr::null(),
     }
-    engine_mut().logits.as_ptr()
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn haidass_reset() {
+    haidass_session_reset(0);
+}
 
+#[unsafe(no_mangle)]
+pub extern "C" fn haidass_forward(token: u32) -> i32 {
+    haidass_session_forward(0, token)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn haidass_logits_ptr() -> *const f32 {
+    haidass_session_logits_ptr(0)
+}

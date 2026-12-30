@@ -18,7 +18,7 @@ export interface SlowReplyOptions {
   topP?: number
   repetitionPenalty?: number
   shouldStop?: () => boolean
-  onToken?: (cumulative: string) => void
+  onToken?: (delta: string) => void
 }
 
 export interface SlowReplyResult {
@@ -164,7 +164,7 @@ export async function runSlowGeneration(
         throw new Error('slow generation stopped')
       }
       raw += token
-      opts.onToken?.(raw)
+      opts.onToken?.(token)
     },
   })
   const maxTokens = Math.max(1, Math.min(opts.maxNewTokens ?? 256, 512))

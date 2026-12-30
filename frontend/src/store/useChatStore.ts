@@ -15,9 +15,15 @@ import { COPY } from '@/lib/i18n'
 import { deleteModelWeightsFromCache, getModelCacheState } from '@/lib/cache'
 import { loadRuntime } from '@/lib/loader'
 import { HaidassTokenizer } from '@/lib/tokenizer'
-import type { InferenceEngine, BackendKind } from '@/lib/engine/types'
+import type { BackendKind } from '@/lib/engine/types'
+import { ChatClient } from '@/lib/chat-client'
+import type { GenerationHandle, GenerationLane } from '@/lib/stream-protocol'
 import type { TokenEmbedder } from '@/lib/embedder'
-import { isStopToken, newMessageId, sampleNext, type ChatMessage } from '@/lib/inference'
+import { newMessageId, type ChatMessage } from '@/lib/inference'
+import { initialTurn, transitionTurn, type TurnEvent, type TurnPhase, type TurnState } from '@/lib/turn-state'
+import { commitTurn } from '@/lib/turn-commit'
+import { inputSession, ttsQueue, proactiveQueue } from '@/lib/input-session'
+import { getStreamMetrics, type StreamMetric } from '@/lib/stream-metrics'
 import { buildContext, composeSystem } from '@/lib/context'
 import { buildCalculationBlock, evaluateMathRequest } from '@/lib/calculator'
 import {
@@ -114,7 +120,7 @@ import {
 const copy = COPY[LANG]
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-let engine: InferenceEngine | null = null
+let chatClient: ChatClient | null = null
 let tokenizer: HaidassTokenizer | null = null
 let embedder: TokenEmbedder | null = null
 let speechStream: SpeechStream | null = null
@@ -125,53 +131,64 @@ let proactiveTimer: number | null = null
 let lastActivityAt = Date.now()
 let lastProactiveAt = 0
 let modelUpdateDepth = 0
-
-let mainQueue: Promise<void> = Promise.resolve()
+let activeTurn: TurnState = initialTurn('')
 
 interface MainGenerationOptions {
   ids: number[]
   settings: Settings
   maxNew: number
+  lane?: GenerationLane
   stopAtSentence?: boolean
   onToken?: (text: string, tokens: number) => void
   shouldStop?: () => boolean
 }
 
-/** Serialize all main-engine passes on the single loaded model copy. */
+/** Stream one request through the worker lane; cancellation stops the worker loop. */
 async function runMainTokens(opts: MainGenerationOptions): Promise<{ text: string; tokens: number; stopped: boolean }> {
-  const eng = engine
+  const client = chatClient
   const tok = tokenizer
-  if (!eng || !tok) throw new Error('main engine not ready')
-  const prev = mainQueue
-  let release!: () => void
-  mainQueue = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  await prev
-  try {
-    if (opts.shouldStop?.()) return { text: '', tokens: 0, stopped: true }
-    await eng.reset()
-    let logits = await eng.prefill(opts.ids)
+  if (!client || !tok) throw new Error('main engine not ready')
+  if (opts.shouldStop?.()) return { text: '', tokens: 0, stopped: true }
+  return await new Promise((resolve, reject) => {
     const gen: number[] = []
-    for (let step = 0; step < opts.maxNew; step++) {
-      if (opts.shouldStop?.()) return { text: tok.decode(gen), tokens: gen.length, stopped: true }
-      const next = sampleNext(logits, gen, opts.settings)
-      if (isStopToken(next)) break
-      gen.push(next)
-      const text = tok.decode(gen)
-      opts.onToken?.(text, gen.length)
-      if (opts.stopAtSentence) {
-        const trimmed = text.trim()
-        if (trimmed && step >= 3 && /[。！？!?]\s*$/.test(trimmed)) break
-      }
-      if (step + 1 >= opts.maxNew) break
-      logits = await eng.step(next)
-      await tick()
-    }
-    return { text: tok.decode(gen), tokens: gen.length, stopped: !!opts.shouldStop?.() }
-  } finally {
-    release()
-  }
+    let stopped = false
+    let handle: GenerationHandle | null = null
+    handle = client.generate(
+      {
+        lane: opts.lane ?? 'chat',
+        inputIds: opts.ids,
+        maxNewTokens: opts.maxNew,
+        temperature: opts.settings.temperature,
+        topP: opts.settings.topP,
+        repPenalty: opts.settings.repPenalty,
+        stopAtSentence: opts.stopAtSentence,
+      },
+      {
+        onToken: (ev) => {
+          if (ev.tokenId !== undefined) gen.push(ev.tokenId)
+          const text = tok.decode(gen)
+          opts.onToken?.(text, gen.length)
+          if (opts.shouldStop?.()) {
+            stopped = true
+            handle?.cancel()
+          }
+          if (opts.stopAtSentence && gen.length >= 4) {
+            const trimmed = text.trim()
+            if (trimmed && /[。！？!?]\s*$/.test(trimmed)) return false
+          }
+          return undefined
+        },
+        onDone: () => {
+          resolve({ text: tok.decode(gen), tokens: gen.length, stopped })
+        },
+        onCancelled: (ev) => {
+          const ids = ev.tokenIds ?? gen
+          resolve({ text: tok.decode(ids), tokens: ids.length, stopped: stopped || !!opts.shouldStop?.() })
+        },
+        onError: (err) => reject(err),
+      },
+    )
+  })
 }
 
 async function runMainReply(opts: {
@@ -179,6 +196,7 @@ async function runMainReply(opts: {
   user: string
   settings: Settings
   maxNew: number
+  lane?: GenerationLane
   onToken?: (text: string, tokens: number) => void
   shouldStop?: () => boolean
 }): Promise<{ text: string; tokens: number; stopped: boolean }> {
@@ -192,6 +210,7 @@ async function runMainReply(opts: {
     ids: tok.encode(prompt),
     settings: opts.settings,
     maxNew: opts.maxNew,
+    lane: opts.lane,
     onToken: opts.onToken,
     shouldStop: opts.shouldStop,
   })
@@ -350,6 +369,7 @@ async function runContinuous(): Promise<void> {
       user: predictionPrompt,
       settings: { ...settings, temperature: Math.max(settings.temperature, 0.65), maxNew: 24 },
       maxNew: 24,
+      lane: 'stage',
       shouldStop,
     })
     if (shouldStop() || predRes.stopped) return
@@ -368,6 +388,7 @@ async function runContinuous(): Promise<void> {
         user: prediction,
         settings: { ...settings, maxNew: Math.min(settings.maxNew, 28) },
         maxNew: Math.min(settings.maxNew, 28),
+        lane: 'stage',
         shouldStop,
       })
       if (shouldStop() || replyRes.stopped) return
@@ -386,6 +407,7 @@ async function runContinuous(): Promise<void> {
           : `Recent conversation:\n${recent || '(no messages yet)'}\nWrite the one natural message you would send them now; do not repeat what they said.`,
       settings: { ...settings, temperature: Math.max(settings.temperature, 0.6), maxNew: 36 },
       maxNew: 36,
+      lane: 'stage',
       shouldStop,
     })
     if (!shouldStop() && !innerRes.stopped) {
@@ -472,6 +494,8 @@ export interface ChatState {
   innerActive: boolean
   streaming: string
   busy: boolean
+  turnPhase: TurnPhase
+  turnMetrics: StreamMetric | null
   status: string
   readyStatus: string
   loadText: string
@@ -570,6 +594,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   innerActive: false,
   streaming: '',
   busy: false,
+  turnPhase: 'idle',
+  turnMetrics: null,
   status: '',
   readyStatus: '',
   loadText: copy.loadingPreparing,
@@ -625,7 +651,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   loadModel: async () => {
-    engine = null
+    chatClient?.dispose()
+    chatClient = null
     tokenizer = null
     embedder = null
     cancelSpeech()
@@ -661,7 +688,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           }),
         onEngine: () => set({ loadText: copy.loadingEngine, loadPct: 100 }),
       })
-      engine = rt.engine
+      chatClient = rt.client
       tokenizer = rt.tokenizer
       embedder = rt.embedder
       let memoryCount = 0
@@ -707,7 +734,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         phase: 'ready',
         manifest: rt.manifest,
         settings,
-        backend: rt.engine.kind,
+        backend: rt.kind,
         fallbackReason: rt.fallbackReason,
         weightSource: rt.weightSource,
         cacheState: cached ? 'cached' : 'not-cached',
@@ -785,6 +812,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     cancelSpeech()
     if (get().busy) {
       stopRequested = true
+      chatClient?.cancelAll()
       for (let i = 0; i < 250 && get().busy; i++) {
         await new Promise((resolve) => window.setTimeout(resolve, 20))
       }
@@ -859,6 +887,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     pauseContinuous()
     if (get().busy) {
       stopRequested = true
+      chatClient?.cancelAll()
     } else {
       scheduleContinuous(2000)
     }
@@ -968,7 +997,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   send: async (textOverride, resume = false) => {
     const state = get()
-    if (state.phase !== 'ready' || state.modelUpdating || !engine || !tokenizer || !state.manifest) return
+    if (state.phase !== 'ready' || state.modelUpdating || !chatClient || !tokenizer || !state.manifest) return
     const pending = resume ? [] : state.pendingAttachments.slice(0, MAX_ATTACHMENTS)
     const rawContent = (textOverride ?? state.input).trim()
     const content = rawContent || (pending.length ? copy.imageMessageFallback : '')
@@ -981,6 +1010,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       queuedSend = content
       set({ input: '', genError: null })
       stopRequested = true
+      chatClient?.cancelAll()
       return
     }
     const tok = tokenizer
@@ -994,6 +1024,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       attachments: pending.length ? pending : undefined,
     }
     const baseMessages = resume ? state.messages : [...state.messages, userMsg]
+    const turnId = userMsg.id
+    activeTurn = transitionTurn(initialTurn(''), { type: 'START', id: turnId })
+    const advanceTurn = (event: TurnEvent) => {
+      activeTurn = transitionTurn(activeTurn, event)
+      set({ turnPhase: activeTurn.phase })
+    }
+    inputSession.clear()
 
     cancelSpeech()
     stopRequested = false
@@ -1005,12 +1042,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let common = 0
       const min = Math.min(text.length, speechFed.length)
       while (common < min && text.charCodeAt(common) === speechFed.charCodeAt(common)) common++
-      if (text.length > common) speaker.push(text.slice(common))
+      if (text.length > common) ttsQueue.push({ text: text.slice(common), at: performance.now() })
       speechFed = text
+      for (let item = ttsQueue.shift(); item; item = ttsQueue.shift()) speaker.push(item.text)
     }
 
     set({
       busy: true,
+      turnPhase: activeTurn.phase,
       input: '',
       genError: null,
       streaming: '',
@@ -1031,10 +1070,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
       // Jev-style local semantic decision model arbitrates the route and tools.
       const knowledgeEnabled = await hasEnabledKnowledgePacks()
+      advanceTurn({ type: 'PHASE', phase: 'preparing' })
       const decision = await decideTurn(content, {
         hasImage: pending.length > 0,
         knowledgeEnabled,
       })
+      advanceTurn({ type: 'PHASE', phase: 'drafting' })
       let factsBlock = ''
       let referenceBlock = ''
       let observationBlock = ''
@@ -1420,7 +1461,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           feedSpeech(visible)
           set({ streaming: visible, status })
         }
-        if (!stopRequested && !isStory && engine?.kind === 'webgpu' && (await isSlowModelCached())) {
+        if (!stopRequested && !isStory && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
           try {
             set({ status: copy.thinking })
             await tick()
@@ -1572,7 +1613,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               { id: newMessageId(), role: 'user' as const, content: cue },
             ]
             let candidate = ''
-            if (!stopRequested && !isStory && engine?.kind === 'webgpu' && (await isSlowModelCached())) {
+            if (!stopRequested && !isStory && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
               try {
                 const system = await buildSlowSystem(buildReplySystem())
                 const res = await generateSlowReply({
@@ -1627,6 +1668,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
 
       const stopped = stopRequested
+      if (stopped) advanceTurn({ type: 'CANCEL' })
+      else advanceTurn({ type: 'PHASE', phase: 'verifying' })
       if (!finalText && stopped) {
         cancelSpeech()
         const partial = get().streaming.trim()
@@ -1637,14 +1680,16 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               { id: newMessageId(), role: 'assistant' as const, content: partial },
             ]
           : kept
-        saveMessages(nextMessages)
-        set({
-          messages: nextMessages,
-          pendingInner: '',
-          innerActive: false,
-          streaming: '',
-          genError: null,
-          status: '',
+        await commitTurn(turnId, () => {
+          saveMessages(nextMessages)
+          set({
+            messages: nextMessages,
+            pendingInner: '',
+            innerActive: false,
+            streaming: '',
+            genError: null,
+            status: '',
+          })
         })
       } else {
         if (stopped) {
@@ -1679,56 +1724,65 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                   ? [{ id: newMessageId(), role: 'assistant' as const, content: correctionText }]
                   : []),
               ]
+        advanceTurn({ type: 'PHASE', phase: 'committing' })
         const nextMessages = [...baseMessages, ...assistantMessages]
-        saveMessages(nextMessages)
-        for (const part of assistantMessages) observeAssistantTurn(part.content)
-        let nextInnerMap = get().innerMap
-        if (finalText && innerThought) {
-          saveInnerActivity(assistantId, innerThought)
-          nextInnerMap = { ...nextInnerMap, [assistantId]: innerThought }
-        }
-        if (isStory && finalText && assistantMessages.length > 0) {
-          try {
-            await addMessagesToMemory(assistantMessages)
-            memoryCount = getMemoryCount()
-          } catch (err) {
-            console.warn('story memory write failed', err)
+        await commitTurn(turnId, async () => {
+          saveMessages(nextMessages)
+          for (const part of assistantMessages) observeAssistantTurn(part.content)
+          let nextInnerMap = get().innerMap
+          if (finalText && innerThought) {
+            saveInnerActivity(assistantId, innerThought)
+            nextInnerMap = { ...nextInnerMap, [assistantId]: innerThought }
           }
-        }
-        const secs = (performance.now() - tGen) / 1000
-        const memoryNote = memoryUsed > 0 ? ` · ${copy.memoryUsedNote(memoryUsed)}` : ''
-        set({
-          messages: nextMessages,
-          innerMap: nextInnerMap,
-          pendingInner: '',
-          innerActive: false,
-          streaming: '',
-          memoryCount,
-          status: stopped ? '' : copy.statusDone(gen.length, secs) + memoryNote,
+          if (isStory && finalText && assistantMessages.length > 0) {
+            try {
+              await addMessagesToMemory(assistantMessages)
+              memoryCount = getMemoryCount()
+            } catch (err) {
+              console.warn('story memory write failed', err)
+            }
+          }
+          const secs = (performance.now() - tGen) / 1000
+          const memoryNote = memoryUsed > 0 ? ` · ${copy.memoryUsedNote(memoryUsed)}` : ''
+          set({
+            messages: nextMessages,
+            innerMap: nextInnerMap,
+            pendingInner: '',
+            innerActive: false,
+            streaming: '',
+            memoryCount,
+            status: stopped ? '' : copy.statusDone(gen.length, secs) + memoryNote,
+          })
+          const notifyBody = assistantMessages.map((m) => m.content).join('\n')
+          if (!stopped && notifyBody && get().notifyEnabled && document.hidden) {
+            void showBrowserNotification(copy.notifyTitle, notifyBody)
+          }
         })
-        const notifyBody = assistantMessages.map((m) => m.content).join('\n')
-        if (!stopped && notifyBody && get().notifyEnabled && document.hidden) {
-          void showBrowserNotification(copy.notifyTitle, notifyBody)
-        }
+        if (!stopped) advanceTurn({ type: 'COMMIT' })
       }
     } catch (err) {
       console.error(err)
       cancelSpeech()
+      advanceTurn({ type: 'FAIL' })
       const partial = get().streaming.trim()
       const kept = get().messages
       const nextMessages: ChatMessage[] = partial
         ? [...kept, { id: newMessageId(), role: 'assistant' as const, content: partial }]
         : kept
-      saveMessages(nextMessages)
-      set({
-        messages: nextMessages,
-        pendingInner: '',
-        innerActive: false,
-        streaming: '',
-        genError: copy.errorGenerate,
-        status: copy.errorGenerate,
+      await commitTurn(turnId, () => {
+        saveMessages(nextMessages)
+        set({
+          messages: nextMessages,
+          pendingInner: '',
+          innerActive: false,
+          streaming: '',
+          genError: copy.errorGenerate,
+          status: copy.errorGenerate,
+        })
       })
     } finally {
+      const recentMetrics = getStreamMetrics().recent
+      set({ turnMetrics: recentMetrics[recentMetrics.length - 1] ?? null })
       stopRequested = false
       const next = queuedSend
       queuedSend = null
@@ -1758,7 +1812,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     stopRequested = false
     queuedSend = null
     cancelSpeech()
-    await engine?.reset()
+    chatClient?.cancelAll()
     clearMemoryStore()
     resetConversationState()
     predictedInput = ''
@@ -1874,7 +1928,7 @@ async function runProactive(): Promise<void> {
     state.busy ||
     state.modelUpdating ||
     !state.proactiveEnabled ||
-    !engine ||
+    !chatClient ||
     !tokenizer ||
     !state.manifest
   ) {
@@ -1943,22 +1997,25 @@ async function runProactive(): Promise<void> {
     content: finalText,
   }
   const nextMessages = [...current.messages, assistantMessage]
-  saveMessages(nextMessages)
-  observeAssistantTurn(finalText, true)
-  lastProactiveAt = Date.now()
-  lastActivityAt = Date.now()
-  useChatStore.setState({ messages: nextMessages, streaming: '', status: copy.statusReady })
-  clearBackgroundThought()
-  if (useChatStore.getState().autoSpeak) {
-    const speaker = createSpeechStream()
-    speechStream = speaker
-    speaker.push(finalText)
-    speaker.flush()
-    if (speechStream === speaker) speechStream = null
-  }
-  if (useChatStore.getState().notifyEnabled && document.hidden) {
-    void showBrowserNotification(copy.notifyTitle, finalText)
-  }
+  await commitTurn(assistantMessage.id, () => {
+    saveMessages(nextMessages)
+    observeAssistantTurn(finalText, true)
+    lastProactiveAt = Date.now()
+    lastActivityAt = Date.now()
+    useChatStore.setState({ messages: nextMessages, streaming: '', status: copy.statusReady })
+    clearBackgroundThought()
+    if (useChatStore.getState().autoSpeak) {
+      proactiveQueue.push({ text: finalText, at: performance.now() })
+      const speaker = createSpeechStream()
+      speechStream = speaker
+      for (let item = proactiveQueue.shift(); item; item = proactiveQueue.shift()) speaker.push(item.text)
+      speaker.flush()
+      if (speechStream === speaker) speechStream = null
+    }
+    if (useChatStore.getState().notifyEnabled && document.hidden) {
+      void showBrowserNotification(copy.notifyTitle, finalText)
+    }
+  })
   scheduleProactive()
   scheduleContinuous()
 }

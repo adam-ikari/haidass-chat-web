@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [interaction, ux, accessibility, onboarding, privacy]
 created: "2026-12-30T09:26:47"
-updated: "2026-12-30T10:02:44"
+updated: "2026-12-30T10:21:01"
 ---
 
 <!-- compiled_truth -->
@@ -83,4 +83,10 @@ updated: "2026-12-30T10:02:44"
   kind: note
   summary: "知识包数据不含 license 字段，界面与隐藏参考不显示许可，许可只在设置‘许可证说明’入口；移除 fast-worker 重复主模型，所有主引擎生成串行复用单一实例。"
   source: "2026-12-30 评审修正"
+  affects: [interaction-ux-standards]
+
+- time: 2026-12-30T10:21:01
+  kind: note
+  summary: "流式输出接入 turnPhase 状态机与幂等 commitTurn 单一提交点；TTS/主动消息使用有界背压队列；打断会向 worker 发送 cancel 并停止 forward loop，保留已显示文本；window.__smallTalkMetrics 记录首 token/取消确认/排队/内存/丢 token。"
+  source: "2026-12-30 全双工实现"
   affects: [interaction-ux-standards]

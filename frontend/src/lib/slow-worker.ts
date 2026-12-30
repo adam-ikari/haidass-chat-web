@@ -26,11 +26,13 @@ self.onmessage = (event: MessageEvent<SlowWorkerMessage>) => {
   if (msg.type !== 'generate') return
   queue = queue.then(async () => {
     const id = msg.id
+    const startedAt = Date.now()
     try {
       if (cancelled.has(id)) {
-        self.postMessage({ type: 'done', id, text: '', tokens: 0, device: 'wasm', cancelled: true })
+        self.postMessage({ type: 'cancelled', id, text: '', tokens: 0, device: 'webgpu', cancelLatencyMs: 0 })
         return
       }
+      self.postMessage({ type: 'started', id, startedAt })
       const result = await runSlowGeneration(msg.rootUrl || `${location.origin}/`, {
         system: msg.system ?? '',
         history: msg.history ?? [],
@@ -39,18 +41,28 @@ self.onmessage = (event: MessageEvent<SlowWorkerMessage>) => {
         topP: msg.topP,
         repetitionPenalty: msg.repetitionPenalty,
         shouldStop: () => cancelled.has(id),
-        onToken: (cumulative) => {
-          self.postMessage({ type: 'token', id, cumulative })
+        onToken: (delta) => {
+          self.postMessage({ type: 'token', id, deltaText: delta })
         },
       })
-      self.postMessage({
-        type: 'done',
-        id,
-        text: result.text,
-        tokens: result.tokens,
-        device: result.device,
-        cancelled: result.cancelled || cancelled.has(id),
-      })
+      if (result.cancelled || cancelled.has(id)) {
+        self.postMessage({
+          type: 'cancelled',
+          id,
+          text: result.text,
+          tokens: result.tokens,
+          device: result.device,
+          cancelLatencyMs: Math.max(0, Date.now() - startedAt),
+        })
+      } else {
+        self.postMessage({
+          type: 'done',
+          id,
+          text: result.text,
+          tokens: result.tokens,
+          device: result.device,
+        })
+      }
     } catch (err) {
       self.postMessage({
         type: 'error',

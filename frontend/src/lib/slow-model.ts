@@ -19,7 +19,7 @@ export interface SlowReplyOptions {
   topP?: number
   repetitionPenalty?: number
   shouldStop?: () => boolean
-  onToken?: (cumulative: string) => void
+  onToken?: (delta: string) => void
 }
 
 export interface SlowReplyResult {
@@ -34,6 +34,8 @@ interface SlowJob {
   resolve: (result: SlowReplyResult) => void
   reject: (err: Error) => void
   timer: number | null
+  text: string
+  stopSent: boolean
 }
 
 let worker: Worker | null = null
@@ -46,11 +48,9 @@ export function slowModelSupported(): boolean {
 }
 
 function settleStop(job: SlowJob): void {
-  if (job.timer !== null) window.clearInterval(job.timer)
-  job.timer = null
-  if (current === job) current = null
+  if (job.stopSent) return
+  job.stopSent = true
   worker?.postMessage({ type: 'cancel', id: job.id })
-  job.resolve({ text: '', tokens: 0, device: 'wasm' })
 }
 
 function ensureWorker(): Worker {
@@ -58,28 +58,27 @@ function ensureWorker(): Worker {
   const w = new Worker(new URL('./slow-worker.ts', import.meta.url), { type: 'module' })
   w.onmessage = (event: MessageEvent) => {
     const msg = event.data as
-      | { type: 'token'; id: number; cumulative: string }
-      | { type: 'done'; id: number; text: string; tokens: number; device: 'webgpu' | 'wasm'; cancelled: boolean }
+      | { type: 'started'; id: number }
+      | { type: 'token'; id: number; deltaText: string }
+      | { type: 'done'; id: number; text: string; tokens: number; device: 'webgpu' | 'wasm' }
+      | { type: 'cancelled'; id: number; text?: string; tokens: number; device?: 'webgpu' | 'wasm'; cancelLatencyMs: number }
       | { type: 'error'; id: number; message: string }
     const job = current
     if (!job || !msg || msg.id !== job.id) return
+    if (msg.type === 'started') return
     if (msg.type === 'token') {
-      if (job.opts.shouldStop?.()) {
-        settleStop(job)
-        return
-      }
-      job.opts.onToken?.(msg.cumulative)
+      if (job.opts.shouldStop?.()) settleStop(job)
+      job.text += msg.deltaText
+      job.opts.onToken?.(msg.deltaText)
       return
     }
     if (job.timer !== null) window.clearInterval(job.timer)
     job.timer = null
     current = null
     if (msg.type === 'done') {
-      if (msg.cancelled || job.opts.shouldStop?.()) {
-        job.resolve({ text: '', tokens: 0, device: msg.device })
-      } else {
-        job.resolve({ text: msg.text, tokens: msg.tokens, device: msg.device })
-      }
+      job.resolve({ text: msg.text, tokens: msg.tokens, device: msg.device })
+    } else if (msg.type === 'cancelled') {
+      job.resolve({ text: msg.text ?? job.text.trim(), tokens: msg.tokens, device: msg.device ?? 'webgpu' })
     } else {
       job.reject(new Error(msg.message))
     }
@@ -155,7 +154,8 @@ export async function disposeSlowModel(): Promise<void> {
     const job = current
     current = null
     if (job.timer !== null) window.clearInterval(job.timer)
-    job.resolve({ text: '', tokens: 0, device: 'wasm' })
+    worker?.postMessage({ type: 'cancel', id: job.id })
+    job.resolve({ text: job.text.trim(), tokens: 0, device: 'webgpu' })
   }
   if (worker) {
     worker.terminate()
@@ -173,15 +173,22 @@ export function generateSlowReply(opts: SlowReplyOptions): Promise<SlowReplyResu
   if (typeof Worker === 'undefined') {
     return Promise.reject(new Error('slow model worker unsupported'))
   }
-  if (current) settleStop(current)
+  if (current) {
+    const previous = current
+    if (previous.timer !== null) window.clearInterval(previous.timer)
+    previous.timer = null
+    current = null
+    worker?.postMessage({ type: 'cancel', id: previous.id })
+    previous.resolve({ text: previous.text.trim(), tokens: 0, device: 'webgpu' })
+  }
   const w = ensureWorker()
   const id = nextId++
   return new Promise<SlowReplyResult>((resolve, reject) => {
-    const job: SlowJob = { id, opts, resolve, reject, timer: null }
+    const job: SlowJob = { id, opts, resolve, reject, timer: null, text: '', stopSent: false }
     current = job
     job.timer = window.setInterval(() => {
       if (opts.shouldStop?.()) settleStop(job)
-    }, 100)
+    }, 50)
     w.postMessage({
       type: 'generate',
       id,
