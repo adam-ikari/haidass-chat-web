@@ -265,33 +265,15 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
       ? 'observe'
       : 'skip'
 
-  // Dynamic orchestration: decide how much model work this turn needs. Low
-  // confidence falls back to a fast draft followed by the complete reply; a
-  // story needs its private outline phase first, so it always takes the full
-  // path directly.
+  // The semantic model only reports its requested orchestration and confidence.
+  // Final policy (threshold fallback, route overrides, quick/story/executor
+  // choice) belongs to the runtime `turn_plan` module.
   const orchestrationRanked = Object.entries(orchestrationResult.raw).sort(
     (a, b) => b[1] - a[1],
   )
   const orchestrationMargin =
     (orchestrationRanked[0]?.[1] ?? 0) - (orchestrationRanked[1]?.[1] ?? 0)
-  let orchestration: OrchestrationMode =
-    orchestrationResult.confidence >= 0.55 && orchestrationMargin >= 0.02
-      ? orchestrationResult.choice
-      : 'quick_then_full'
-  if (route === 'story') {
-    orchestration = 'story_serial'
-  } else if (route === 'calc') {
-    // Deterministic calculation is settled before any draft; a quick guess
-    // followed by a full reply would be two generations for one fact.
-    orchestration = 'full_direct'
-  } else if (orchestration === 'story_serial') {
-    orchestration = 'full_direct'
-  } else if (orchestration === 'full_direct' && (useKnowledge || imageAction === 'observe')) {
-    // Knowledge retrieval and image observation run in the background while a
-    // fast answer is shown first. Deterministic calculation keeps full_direct:
-    // a draft before the verified result is ready is just a guess.
-    orchestration = 'quick_then_full'
-  }
+  const orchestration: OrchestrationMode = orchestrationResult.choice
 
   return {
     route,

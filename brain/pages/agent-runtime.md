@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [agent, runtime, rust, full-duplex, long-cot, prompts]
 created: "2026-12-30T13:03:45"
-updated: "2026-12-30T21:56:36"
+updated: "2026-12-30T22:12:24"
 ---
 
 <!-- compiled_truth -->
@@ -117,3 +117,9 @@ updated: "2026-12-30T21:56:36"
   summary: "agent_mode.prompt_for 改为序列化 PromptConfig 后按 key 动态取字段，新增 profile prompt key 无需改 Rust；TS 宿主移除重复的 mode 解析 fallback，保持单一事实来源。"
   source: agent-runtime/src/specialized.rs
   affects: [agent-runtime]
+
+- time: 2026-12-30T22:12:24
+  kind: decision
+  summary: "新增 turn_plan.compile 模块：按 route/mode/output/quick 能力/本地答案/知识图像工具与裁决置信度输出统一 TurnPlan（orchestration、executor、story、direct_answer、quick.enabled/keep_on_accept）；orchestration 兜底阈值与 route 覆盖从 decision.ts 移入运行时。"
+  source: "agent-runtime/src/specialized.rs, agent-runtime/src/runtime.rs, frontend/src/lib/turn-plan.ts"
+  affects: [agent-runtime, frontend-webgpu-duplex]

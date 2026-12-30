@@ -13,6 +13,7 @@ import {
 } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
 import { MODEL_PROMPT_PROFILE, PROMPTS, type ModePlan } from '@/lib/prompt-config'
+import { compileTurnPlan, type TurnPlan } from '@/lib/turn-plan'
 import {
   getAgentRuntime,
   type AgentAction,
@@ -1542,34 +1543,46 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         knowledgeEnabled,
       })
       if (turnEpoch !== conversationEpoch) return
+      const modePlan = await resolveModePlan(decision.route)
+      if (turnEpoch !== conversationEpoch) return
+      const localCalc =
+        decision.route === 'calc' || decision.route === 'code_calc'
+          ? evaluateMathRequest(content)
+          : null
+      const plan: TurnPlan = await compileTurnPlan({
+        route: decision.route,
+        modeModel: modePlan.model,
+        outputKind: modePlan.output.kind,
+        requestedOrchestration: decision.orchestration,
+        orchestrationConfidence: decision.orchestrationQuestion.confidence,
+        orchestrationMargin: decision.orchestrationQuestion.margin,
+        supportsQuickReply: MODEL_PROMPT_PROFILE.supports_quick_reply,
+        hasLocalAnswer: decision.route === 'calc' && !!localCalc,
+        useKnowledge: decision.useKnowledge,
+        imageObserve: decision.imageAction === 'observe',
+      })
+      if (turnEpoch !== conversationEpoch) return
       recordTrace(
         'jev',
         copy.traceJevTurnDecision,
         copy.traceDecision(
           decision.route,
-          decision.orchestration,
+          plan.orchestration,
           decision.useKnowledge ? copy.traceKnowledgeUse : copy.traceKnowledgeSkip,
           decision.imageAction,
           decision.complexity,
         ),
         `source=${decision.source} · route_conf=${decision.routeQuestion.confidence.toFixed(2)} · orchestration_conf=${decision.orchestrationQuestion.confidence.toFixed(2)}${decision.arbitrated ? ' · arbitrated' : ''}`,
       )
-      const modePlan = await resolveModePlan(decision.route)
-      if (turnEpoch !== conversationEpoch) return
       advanceTurn({ type: 'PHASE', phase: 'drafting' })
       let factsBlock = ''
       let referenceBlock = ''
       let observationBlock = ''
       let localAnswer = ''
-      let calcGrounded = false
       let calcTask: Promise<string> | null = null
       let knowledgeTask: Promise<string> | null = null
       let visionTask: Promise<string> | null = null
 
-      const localCalc =
-        decision.route === 'calc' || decision.route === 'code_calc'
-          ? evaluateMathRequest(content)
-          : null
       const needsCalcModel =
         decision.route === 'code_calc' || (decision.route === 'calc' && !localCalc)
       if (needsCalcModel) {
@@ -1614,10 +1627,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           // final reply are grounded in the same verified fact.
           const calcFact = await calcTask
           calcTask = null
-          if (calcFact) {
-            factsBlock = calcFact
-            calcGrounded = true
-          }
+          if (calcFact) factsBlock = calcFact
         }
       } else if (decision.route === 'calc') {
         if (localCalc) {
@@ -1649,7 +1659,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         })()
       }
       observeUserTurn(content)
-      const orchestration = decision.orchestration
       const replySystem = (): string => {
         const base = modePlan.reply_system || buildReplySystem()
         return supplementMode && PROMPTS.supplement_note
@@ -1680,9 +1689,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         runtimeRequests.quick = null
         return quick
       }
-      const skipQuick = !!localAnswer || calcGrounded
-      const useRuntime =
-        modePlan.model === 'chat' && !skipQuick && !cancelled() && !supplementMode
+      const useRuntime = plan.executor === 'runtime' && !cancelled()
 
       const queueRuntime = (
         event: AgentEvent,
@@ -1845,7 +1852,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
       if (runtimeClient) {
         const quickReq = takeRuntimeQuick()
-        if (modePlan.model !== 'chat') {
+        if (!plan.quick.enabled) {
           if (quickReq) {
             await queueRuntime({
               type: 'model_done',
@@ -1965,94 +1972,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             }
           }
         }
-      } else if (
-        !skipQuick &&
-        !cancelled() &&
-        modePlan.model === 'chat' &&
-        MODEL_PROMPT_PROFILE.supports_quick_reply
-      ) {
-        set({ status: copy.thinking })
-        const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
-        const quickNote = quickReplyNote()
-        const specInput = predictedInput
-        const specReply = predictedReply
-        predictedInput = ''
-        predictedReply = ''
-        if (
-          specInput &&
-          specReply &&
-          normalizedSpeech(content) === normalizedSpeech(specInput)
-        ) {
-          const specText = sanitizeAssistantReply(specReply)
-          if (specText) {
-            quickShown = specText
-            resetVisible()
-            setVisible(specText, copy.statusGenerating(0))
-            const specVerdict = await judgeAnswer(content, specText)
-            recordJevVerdict(
-              copy.traceJevQuickVerdict,
-              specVerdict,
-            )
-            if (!cancelled() && specVerdict.accepted) {
-              quickAccepted = true
-              quickAcceptedText = specText
-              quickTokens = 0
-            }
-          }
-        }
-        if (!quickShown && !cancelled()) {
-          resetVisible()
-          try {
-            const quickCtx = await buildContext({
-              tokenizer: tok,
-              embedder,
-              history: baseMessages,
-              settings: quickSettings,
-              maxSeq,
-              systemBlock: `${replySystem()}\n${quickNote}`,
-              identityBlock,
-              factsBlock: factsBlock || undefined,
-              referenceBlock: referenceBlock || undefined,
-              observationBlock: observationBlock || undefined,
-            })
-            memoryUsed = quickCtx.memoryUsed
-            memoryCount = quickCtx.memoryCount
-            await tick()
-            const res = await runMainTokens({
-              ids: quickCtx.ids,
-              settings: quickSettings,
-              maxNew: quickCtx.maxNew,
-              stopAtSentence: true,
-              shouldStop: () => cancelled(),
-              onToken: (text) => {
-                const partial = sanitizeAssistantReply(text.trim())
-                if (partial && partial !== quickShown) {
-                  quickShown = partial
-                  setVisible(partial, copy.statusGenerating(0))
-                }
-              },
-            })
-            const quickText = sanitizeAssistantReply(res.text.trim())
-            if (quickText && !res.stopped && !cancelled()) {
-              if (quickText !== quickShown) {
-                quickShown = quickText
-                setVisible(quickText, copy.statusGenerating(0))
-              }
-              const quickVerdict = await judgeAnswer(content, quickText)
-              recordJevVerdict(
-                copy.traceJevQuickVerdict,
-                quickVerdict,
-              )
-              if (quickVerdict.accepted) {
-                quickAccepted = true
-                quickAcceptedText = quickText
-                quickTokens = res.tokens
-              }
-            }
-          } catch (err) {
-            console.warn('quick draft failed', err)
-          }
-        }
       }
 
       const quickKeptText = (runtimeClient
@@ -2074,7 +1993,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       if (localAnswer && !cancelled()) {
         finalText = localAnswer
         skipSlow = true
-      } else if (orchestration === 'quick_only' && quickAccepted && !cancelled()) {
+      } else if (plan.quick.keep_on_accept && quickAccepted && !cancelled()) {
         finalText = quickAcceptedText
         gen.length = quickTokens
         skipSlow = true
@@ -2164,7 +2083,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // as multiple streamed assistant messages. Each part is interruptible.
       const precomputedAssistantMessages: ChatMessage[] = []
       let storySerial = false
-      if (!cancelled() && modePlan.model === 'story-expert' && modePlan.output.kind === 'segmented') {
+      if (!cancelled() && plan.story) {
         let storyReady = await isStoryModelCached()
         if (!storyReady) {
           if (await askStoryDownloadConfirm()) {

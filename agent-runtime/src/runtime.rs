@@ -6,7 +6,7 @@ use crate::module::AgentRuntime;
 use crate::session::{Action, HostEvent, Session, SessionSnapshot};
 use crate::specialized::{
     AgentModeModule, BackgroundMindModule, DuplexInputModule, ModuleRequest,
-    SegmentedGenerationModule, SpecializedRegistry,
+    SegmentedGenerationModule, SpecializedRegistry, TurnPlanModule,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +30,7 @@ impl Runtime {
         specialized.register(BackgroundMindModule);
         specialized.register(SegmentedGenerationModule);
         specialized.register(DuplexInputModule);
+        specialized.register(TurnPlanModule);
         Self {
             modules,
             sessions: HashMap::new(),

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-30T21:56:36"
+updated: "2026-12-30T22:12:24"
 ---
 
 <!-- compiled_truth -->
@@ -284,4 +284,10 @@ updated: "2026-12-30T21:56:36"
   kind: decision
   summary: "第一性原理解耦：前台回合取消归 TurnRun（halt/detached/epoch 三元状态，无全局 stopRequested），所有 shouldStop/setVisible/trace 均按当前回合裁决；busy 抢占 await 后重读最新 state 并直接传递 supplement；后台连续思考用 activeContinuousRun/runId 串行，pause 不再提前释放运行标志；新对话无论是否 busy 都重新调度；删除 TS fallbackModePlan，mode 只由 runtime agent_mode.resolve 解析。"
   source: "frontend/src/store/useChatStore.ts, frontend/src/lib/energy.ts"
+  affects: [frontend-webgpu-duplex, agent-runtime]
+
+- time: 2026-12-30T22:12:24
+  kind: decision
+  summary: "宿主消费 runtime TurnPlan 执行 quick/story/runtime 分支并删除 legacy 快速草稿重复引擎；decision.ts 仅返回语义原始裁决；calc 本地可答由 plan.direct_answer 驱动直接输出。"
+  source: "frontend/src/store/useChatStore.ts, frontend/src/lib/decision.ts"
   affects: [frontend-webgpu-duplex, agent-runtime]

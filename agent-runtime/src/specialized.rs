@@ -389,6 +389,102 @@ impl SpecializedModule for AgentModeModule {
     }
 }
 
+/// Turn execution policy. Converts the semantic decision's requested
+/// orchestration, the resolved mode and host capabilities into one plan the
+/// host executes: which executor runs the turn, whether quick draft/thinking
+/// run, and whether the turn is a direct answer or segmented story.
+pub struct TurnPlanModule;
+
+impl AgentModule for TurnPlanModule {
+    fn id(&self) -> &'static str {
+        "turn-plan-policy"
+    }
+}
+
+fn payload_str<'a>(payload: &'a Value, key: &str, default: &'a str) -> &'a str {
+    payload
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or(default)
+}
+
+fn payload_bool(payload: &Value, key: &str) -> bool {
+    payload.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn payload_f64(payload: &Value, key: &str, default: f64) -> f64 {
+    payload.get(key).and_then(Value::as_f64).unwrap_or(default)
+}
+
+impl SpecializedModule for TurnPlanModule {
+    fn capability(&self) -> &'static str {
+        "turn_plan"
+    }
+
+    fn handle(&self, action: &str, payload: &Value) -> Result<Value, String> {
+        match action {
+            "compile" => {
+                let route = payload_str(payload, "route", "chat");
+                let model = payload_str(payload, "mode_model", "chat");
+                let output_kind = payload_str(payload, "output_kind", "stream");
+                let requested = payload_str(payload, "requested_orchestration", "quick_then_full");
+                let confidence = payload_f64(payload, "orchestration_confidence", 1.0);
+                let margin = payload_f64(payload, "orchestration_margin", 1.0);
+                let supports_quick = payload_bool(payload, "supports_quick_reply");
+                let has_local_answer = payload_bool(payload, "has_local_answer");
+                let use_knowledge = payload_bool(payload, "use_knowledge");
+                let image_observe = payload_bool(payload, "image_observe");
+
+                let mut orchestration = if confidence >= 0.55 && margin >= 0.02 {
+                    requested
+                } else {
+                    "quick_then_full"
+                };
+                let story = route == "story" || (model == "story-expert" && output_kind == "segmented");
+                if story {
+                    orchestration = "story_serial";
+                } else if route == "calc" {
+                    // Deterministic calculation is settled before any draft.
+                    orchestration = "full_direct";
+                } else if orchestration == "story_serial" {
+                    orchestration = "full_direct";
+                } else if orchestration == "full_direct" && (use_knowledge || image_observe) {
+                    // Knowledge/image tools run in the background while a fast
+                    // answer is shown first.
+                    orchestration = "quick_then_full";
+                }
+
+                let story_executor = model == "story-expert" && output_kind == "segmented";
+                let direct_answer = has_local_answer;
+                let executor = if direct_answer || story_executor {
+                    "host"
+                } else if model == "chat" {
+                    "runtime"
+                } else {
+                    "host"
+                };
+                let quick_enabled = executor == "runtime"
+                    && supports_quick
+                    && !direct_answer
+                    && !story_executor
+                    && orchestration != "full_direct"
+                    && orchestration != "story_serial";
+                Ok(serde_json::json!({
+                    "orchestration": orchestration,
+                    "executor": executor,
+                    "story": story_executor,
+                    "direct_answer": direct_answer,
+                    "quick": {
+                        "enabled": quick_enabled,
+                        "keep_on_accept": orchestration == "quick_only",
+                    },
+                }))
+            }
+            _ => Err(format!("unknown turn_plan action: {action}")),
+        }
+    }
+}
+
 /// Full-duplex steering policy for input arriving while an answer is active:
 /// accept immediately, interrupt current generation, retain the unfinished
 /// partial text and mark the next turn to continue/supplement it.
@@ -445,6 +541,7 @@ mod tests {
             .with(SegmentedGenerationModule)
             .with(DuplexInputModule)
             .with(AgentModeModule)
+            .with(TurnPlanModule)
     }
 
     fn call(capability: &str, action: &str, payload: Value) -> Value {
@@ -466,7 +563,8 @@ mod tests {
                 "agent_mode",
                 "background_mind",
                 "duplex_input",
-                "segmented_generation"
+                "segmented_generation",
+                "turn_plan"
             ]
         );
         assert!(registry
@@ -597,6 +695,90 @@ mod tests {
         let plan = call("agent_mode", "resolve", fallback);
         assert_eq!(plan["model"], "chat");
         assert_eq!(plan["fallback_used"], true);
+    }
+
+    #[test]
+    fn turn_plan_resolves_execution_policy() {
+        let chat = call(
+            "turn_plan",
+            "compile",
+            json!({
+                "route": "chat",
+                "mode_model": "chat",
+                "output_kind": "stream",
+                "requested_orchestration": "quick_then_full",
+                "orchestration_confidence": 0.9,
+                "orchestration_margin": 0.2,
+                "supports_quick_reply": true
+            }),
+        );
+        assert_eq!(chat["orchestration"], "quick_then_full");
+        assert_eq!(chat["executor"], "runtime");
+        assert_eq!(chat["quick"]["enabled"], true);
+        assert_eq!(chat["quick"]["keep_on_accept"], false);
+        assert_eq!(chat["direct_answer"], false);
+
+        let direct = call(
+            "turn_plan",
+            "compile",
+            json!({
+                "route": "calc",
+                "mode_model": "chat",
+                "requested_orchestration": "quick_only",
+                "supports_quick_reply": true,
+                "has_local_answer": true
+            }),
+        );
+        assert_eq!(direct["orchestration"], "full_direct");
+        assert_eq!(direct["executor"], "host");
+        assert_eq!(direct["direct_answer"], true);
+        assert_eq!(direct["quick"]["enabled"], false);
+
+        let knowledge = call(
+            "turn_plan",
+            "compile",
+            json!({
+                "route": "chat",
+                "mode_model": "chat",
+                "requested_orchestration": "full_direct",
+                "orchestration_confidence": 0.9,
+                "orchestration_margin": 0.3,
+                "supports_quick_reply": true,
+                "use_knowledge": true
+            }),
+        );
+        assert_eq!(knowledge["orchestration"], "quick_then_full");
+        assert_eq!(knowledge["quick"]["enabled"], true);
+
+        let story = call(
+            "turn_plan",
+            "compile",
+            json!({
+                "route": "story",
+                "mode_model": "story-expert",
+                "output_kind": "segmented",
+                "requested_orchestration": "full_direct",
+                "supports_quick_reply": true
+            }),
+        );
+        assert_eq!(story["orchestration"], "story_serial");
+        assert_eq!(story["executor"], "host");
+        assert_eq!(story["story"], true);
+        assert_eq!(story["quick"]["enabled"], false);
+
+        let quick_only = call(
+            "turn_plan",
+            "compile",
+            json!({
+                "route": "chat",
+                "mode_model": "chat",
+                "requested_orchestration": "quick_only",
+                "orchestration_confidence": 0.9,
+                "orchestration_margin": 0.2,
+                "supports_quick_reply": true
+            }),
+        );
+        assert_eq!(quick_only["quick"]["keep_on_accept"], true);
     }
 
     #[test]
