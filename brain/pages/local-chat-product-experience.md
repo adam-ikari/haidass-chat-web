@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-30T13:04:22"
+updated: "2026-12-30T14:43:49"
 ---
 
 <!-- compiled_truth -->
@@ -35,7 +35,7 @@ updated: "2026-12-30T13:04:22"
 - **后台持续思考**：开启主动对话时，空闲/输入中由 fast Worker 预测用户下一句、预生成短回复（命中时复用）并生成候选主动消息；候选经提示词约束与 `sanitizeProactiveReply` 清洗（拒绝“发这句/直接发/这句话”等元话语与泄漏）。按最近消息与输入草稿组成上下文签名，签名未变化时不重复推理，只按 15 秒空闲间隔检查；消息/输入变化后重新运行。对话、主动对话、打断、下载结束后恢复调度；失败指数退避（上限 60 秒），不再连续两次失败永久停止。
 - **主动对话由 Jev 判断候选**：静默达到频率后，本地 Jev 语义判断器 `decideProactive(backgroundThought, 最近聊天)` 判断这个具体候选话术此刻是否适合发送；wait、无候选或判断不可用则保持安静并清空候选。不预设对话场景、固定方向或二次自由生成；`speak` 后直接发送清洗后的候选原文（仅做去重与安全检查）。设置说明已更新为“持续后台思考并根据当前想法判断是否适合主动开口”。
 - **已说出去的话不删除，只能接着说**：用户消息展示后不回滚；打断保留当前用户消息与已显示的部分回复；出错保留当前消息与已显示片段，不恢复输入框。快答被采纳后就是该轮助手回复前缀，完整回答必须从该前缀继续（历史含 assistant 快答 + 内部续写 cue），流式显示始终为“快答 + 新增内容”，最终合并为**一条**助手消息，不追加第二条重复回复；若快答续写未通过裁决也不再重生成覆盖；快答一旦显示就保留，完整回答若不以前缀开头则追加为第二条消息，不再删除快答；快答存在时不再显示“正在思考”。纠正/补充只能追加；计算模型未缓存时保留已发送用户消息，确认下载后用 `send(text, true)` 续跑不重复添加用户消息。
-- **调试开关**：`Settings.debugShowInner`（默认 false，持久化 `hd-settings-<key>`，设置“调试”区开关，zh “在时间线显示内心活动”，en “Show inner activity in timeline”）。打开后：ChatArea 在每条助手消息前按 `hd-inner-<key>` 映射（消息 id→内心活动，≤100 条）显示虚线“内心活动 · 调试”注记；生成时阶段1把内心活动逐 token 实时显示为独立注记，阶段2在下方再流式显示回复；关闭后隐藏所有内心注记。仍不进入聊天记录/提示词/通知/语音。
+- **调试开关与思维链时间线**：`Settings.debugShowInner`（默认 false，持久化 `hd-settings-<key>`，设置“调试”区开关）。打开后桌面右侧/移动端聊天下方显示独立时间线：`hd-debug-trace-<key>` 保存每个助手消息的 JEV 回合/快答/完整/修订/更正裁决与回答校验、私有思维链，全量保留不截断；新对话保留历史 trace 与旧 innerMap，侧栏按消息顺序合并 orphan trace，不依赖当前消息列表。时间线用分类型节点/连线/计数徽标/元数据条展示，待思考与 pending 裁决带脉冲状态；关闭后隐藏注记。内容不进入聊天记录/提示词/通知/语音。
 - `dialogue.ts` 清洗：`AI_SELF_RE` 过滤 AI 自我暴露；“`REPLY_ECHO_RE`”过滤提示词回声；`INNER_LEAK_RE` 过滤内心想法/上下文泄漏；空结果不显示、无兜底模板。
 - 纯 emoji：清洗保留 emoji；不按关键词映射；助手纯 emoji 保留上下文；ChatArea 44–48px 显示。
 - UI 交互约束：聊天区只在用户位于底部时跟随新内容；用户上翻历史时不被流式输出拉回，并显示“回到最新/跳转”按钮。下载/删除缓存有独立进度条与确认，删除失败使用独立文案；模型内容更新横幅的关闭状态按过期集合签名持久化，刷新不重置；“去更新”打开设置并定位首个过期项。引导“稍后设置”保存名字。错误面板不显示技术错误详情；语音识别缓存可在设置里查看/下载/删除；故事模型下载用确认对话框而非 `window.confirm`。
@@ -238,3 +238,15 @@ updated: "2026-12-30T13:04:22"
   summary: "同步身份回复保留、快答不删除/不显示思考、外部模型 prompt 配置"
   source: "frontend/src/lib/dialogue.ts, frontend/src/store/useChatStore.ts, agent-runtime/, frontend/config/models/"
   affects: [local-chat-product-experience]
+
+- time: 2026-12-30T14:43:49
+  kind: decision
+  summary: "可视化思维链时间线并修正调试 trace 保留与顺序"
+  source: "2026-12-30 思维链时间线与调试修复"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T14:43:49
+  kind: decision
+  summary: "调试思维链改为独立分类型时间线：全量持久化、新对话保留、按消息顺序合并 tmp trace，节点/连线/计数/元数据可视化"
+  source: "2026-12-30 思维链可视化"
+  affects: [local-chat-product-experience, frontend-webgpu-duplex]

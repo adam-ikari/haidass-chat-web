@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-30T06:07:10.321Z._
+_Auto-generated. Last updated 2026-12-30T06:43:49.352Z._
 
 - [agent-runtime](pages/agent-runtime.md) — category: decision | tags: [agent, runtime, rust, full-duplex, long-cot, prompts] | ## 已实现的运行时核心
 - [first-run-onboarding](pages/first-run-onboarding.md) — category: decision | tags: [onboarding, download, knowledge, permissions] | ## 首次下载

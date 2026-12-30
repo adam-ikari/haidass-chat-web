@@ -5,24 +5,23 @@ category: decision
 status: active
 tags: [reasoning, calculator, routing, jev]
 created: "2026-12-30T09:40:57"
-updated: "2026-12-30T09:44:14"
+updated: "2026-12-30T14:43:38"
 ---
 
 <!-- compiled_truth -->
 ## 结论
 
-- 不用字符/正则匹配关键词或句式处理数学、规则推理和自然语言理解。
-- `frontend/src/lib/calculator.ts` 使用正式 lexer + 递归下降数值 parser + 单变量多项式 parser/linear-quadratic solver；不做 word problem、单位、统计、真假话、物理公式启发式。
-- 支持算术、幂、阶乘、括号、隐函数乘法、函数、常量、一元负号、取模，以及一元一次/二次方程。
-- 解析覆盖不了的请求回退主模型；禁止恢复旧的正则分支或 `reasoning.ts` 启发式。
-- Jev 语义路由 `calc` 且本地 parser 成功时，`useChatStore` 直接以 `localAnswer` 作为可见回复，不再调用慢速/主模型生成，避免模型忽略计算结果答错；`code_calc` 小模型路径保留。
+- 不用字符/正则/关键词/句式匹配处理数学、规则推理、路由或校验；决策由本地 BGE 语义原型模型完成。
+- `frontend/src/lib/calculator.ts` 使用正式 lexer + 递归下降数值 parser + 单变量多项式 parser/linear-quadratic solver；不做 word problem、单位、统计、真假话、公式启发式。
+- Jev 原型 `DECISION_PROTOTYPE_TEXTS` 增加通用符号/自然算术例子（如 `3+5=?`、`2+5次方` 类），并用本地 BGE base 中英文模型重新生成 `DECISION_VECTORS`；`1+1=？` 与 `2的23次方是多少` 均判 `calc`，不靠主机侧强制改路由。
+- Jev 语义路由 `calc` 且本地 parser 成功时直接以 `localAnswer` 可见回复，不调用慢速/主模型；解析不了的 `calc` 请求走小型计算模型 + Lua 沙箱，在快答/完整生成前完成并把结果作为 verified fact 注入；`code_calc` 小模型路径保留。
+- `answer` / `verify` 原型包含正确/错误算术示例；`verify` 还保留基于已验证事实的数值矛盾检查；语义裁决与校验均由模型分数和已注入事实驱动，不使用正则/关键词兜底。
 - Jev 升级 BGE base 后，路由阈值从 0.68 校准为 0.57（`frontend/src/lib/decision.ts`），仍由模型分数仲裁，不引入规则匹配。
 
 ## 验证证据
 
-- Node（strip-types）实测：`计算 (5+7)*3`→36，`what is 68-19`→49，`解方程 2x+3=7`→x=2，`x^2-5x+6=0`→x=2 or 3，`sqrt(144)+2^3`→20，`-2^2`→-4，`2^3^2`→512，`10 % 3`→1，`5!`→120。
-- 非覆盖自然语言返回 null 回退主模型：`1,2,3,4的平均数`、`3km等于多少米`、`甲乙丙谁说谎`、`3乘5`。
-- 浏览器实测（新 bundle）：聊天输入上述三组直接显示 36、x=2、x=2 or 3；用时约 0.2s。
+- Node/Vite SSR + 本地 BGE 实测：`1+1=？`→`calc`、`2的23次方是多少`→`calc`、`你好呀`→`chat`；本地求值 `1+1=？`→2。
+- Node/Vite SSR 实测：`2的23次方是多少` + `2的23次方是56。` 被 `judgeAnswer` 返回 `revise / accepted=false`；带计算事实时 `verifyAnswer` 返回 `correct=false / incorrect`，正确答案 `8388608` 返回通过；`1+1=？` 的 `1+1=3` 被拒、`1+1=2` 通过。
 
 
 ## Timeline
@@ -50,3 +49,15 @@ updated: "2026-12-30T09:44:14"
   summary: "后续计划：加入逻辑推理专家；仍遵循第一性原理，不用正则/关键词规则，无法覆盖时回退主模型"
   source: "2026-12-30 用户后续要求"
   affects: [math-reasoning]
+
+- time: 2026-12-30T14:43:38
+  kind: decision
+  summary: calibrate JEV math prototypes and route unparsed calc through small calc model
+  source: "2026-12-30 计算路由与校验修复"
+  affects: [math-reasoning]
+
+- time: 2026-12-30T14:43:38
+  kind: reversal
+  summary: "反转旧结论：calc 解析失败不再回退主模型猜测，而走小型计算模型+Lua 沙箱；JEV 算术原型重新校准并生成 BGE 向量"
+  source: "2026-12-30 计算路由与校验修复"
+  affects: [math-reasoning, frontend-webgpu-duplex]
