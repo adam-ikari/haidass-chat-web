@@ -1256,11 +1256,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         if (visionTask) observationBlock = await visionTask
       }
 
-      // Phase 1: private inner reaction (or story outline) generated locally.
+      // Phase 1: private inner reaction (story waits for outline; chat runs in
+      // parallel on the stage lane while the visible reply uses the chat lane).
       let innerThought = ''
       const debugInner = settings.debugShowInner
-      if (!stopRequested && !skipSlow) {
-        set({ status: copy.thinking, innerActive: true, pendingInner: '' })
+      let innerTask: Promise<void> | null = null
+      const runInnerThought = async (): Promise<string> => {
         const innerSettings = {
           ...settings,
           maxNew: Math.min(settings.maxNew, isStory ? 180 : 120),
@@ -1282,6 +1283,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             ids: innerCtx.ids,
             settings: innerSettings,
             maxNew: innerCtx.maxNew,
+            lane: 'stage',
             shouldStop: () => stopRequested,
             onToken: debugInner
               ? (text) => set({ pendingInner: text.trimStart() })
@@ -1291,15 +1293,23 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         } catch (err) {
           console.warn('inner thought failed', err)
         }
-        if (!stopRequested) {
-          innerThought = isStory ? sanitizeStoryOutline(rawInner) : sanitizeAssistantReply(rawInner)
-          if (innerThought) observeInnerThought(innerThought)
-          set({
-            innerActive: false,
-            pendingInner: debugInner && innerThought ? innerThought : '',
-          })
+        if (stopRequested) return ''
+        const thought = isStory ? sanitizeStoryOutline(rawInner) : sanitizeAssistantReply(rawInner)
+        if (thought) observeInnerThought(thought)
+        set({
+          innerActive: false,
+          pendingInner: debugInner && thought ? thought : '',
+        })
+        return thought
+      }
+      if (!stopRequested && !skipSlow) {
+        set({ status: copy.thinking, innerActive: true, pendingInner: '' })
+        if (isStory) {
+          innerThought = await runInnerThought()
         } else {
-          set({ innerActive: false, pendingInner: '' })
+          innerTask = runInnerThought().then((thought) => {
+            innerThought = thought
+          })
         }
       } else {
         set({ innerActive: false, pendingInner: '' })
@@ -1667,6 +1677,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
       }
 
+      if (innerTask) await innerTask
       const stopped = stopRequested
       if (stopped) advanceTurn({ type: 'CANCEL' })
       else advanceTurn({ type: 'PHASE', phase: 'verifying' })

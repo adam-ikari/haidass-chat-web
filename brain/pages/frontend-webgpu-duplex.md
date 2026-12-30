@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-30T10:21:01"
+updated: "2026-12-30T10:28:27"
 ---
 
 <!-- compiled_truth -->
@@ -235,4 +235,10 @@ updated: "2026-12-30T10:21:01"
   kind: note
   summary: "全双工改造：主模型迁入 chat-worker 独占一份权重；WebGPU 拆 WebGpuModel(共享 w0/w1+pipelines)+WebGpuSession(独立 KV/act/位置)，WASM Rust 会话表共享权重区并新增 session ABI；chat/stage 两个独立队列/会话；slow-worker 改 delta token 与 cancel 取消确认；turn-state/commitTurn/input-session/stream-metrics 接入。"
   source: "2026-12-30 全双工实现"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-30T10:28:27
+  kind: note
+  summary: "方向：升级为可组合通用本地推理运行时，统一 Engine/Model/Session/Lane/StreamProtocol 与能力协商；权重共享、独立 KV、至少双 lane，慢模型独立权重/队列；下一步优先在真实 GPU 验证共享权重双 session 并发与长思考策略，再按需推进 MTP/投机解码、TTS 全链路背压。"
+  source: "2026-12-30 用户方向总结"
   affects: [frontend-webgpu-duplex]

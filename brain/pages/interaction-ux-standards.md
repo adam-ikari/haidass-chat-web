@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [interaction, ux, accessibility, onboarding, privacy]
 created: "2026-12-30T09:26:47"
-updated: "2026-12-30T10:21:01"
+updated: "2026-12-30T10:28:27"
 ---
 
 <!-- compiled_truth -->
@@ -89,4 +89,10 @@ updated: "2026-12-30T10:21:01"
   kind: note
   summary: "流式输出接入 turnPhase 状态机与幂等 commitTurn 单一提交点；TTS/主动消息使用有界背压队列；打断会向 worker 发送 cancel 并停止 forward loop，保留已显示文本；window.__smallTalkMetrics 记录首 token/取消确认/排队/内存/丢 token。"
   source: "2026-12-30 全双工实现"
+  affects: [interaction-ux-standards]
+
+- time: 2026-12-30T10:28:27
+  kind: note
+  summary: "长思考链路：非故事轮私密内心活动改在 stage lane 与 chat lane 可见回复并行；实测 WASM 路径 stage concurrent:true，回复与内心均保存无重复。"
+  source: "2026-12-30 长思考并行"
   affects: [interaction-ux-standards]
