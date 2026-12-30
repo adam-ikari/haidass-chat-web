@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-30T11:11:46"
+updated: "2026-12-30T11:50:40"
 ---
 
 <!-- compiled_truth -->
@@ -253,4 +253,22 @@ updated: "2026-12-30T11:11:46"
   kind: decision
   summary: "浏览器侧收口：可见流式只暴露稳定片段并保持 append-only，草稿不入 store/DOM；engine/backend.ts 以 EngineRegistry 按 WebGPU→WASM 顺序加载，worker 无后端分支；输入/语音草稿经 inputSession.updateDraft 记录修订；无 WebGPU 时回退 WASM 正常生成。TTS utterance 队列下沉到语音流并有界。"
   source: "frontend/src/lib/stable-stream.ts, engine/backend.ts, speech.ts, store/useChatStore.ts"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-30T11:50:39
+  kind: decision
+  summary: "慢模型 KV 增量复用：engine Rust/WebGPU 会话新增 32 个 checkpoint（每 64 token 及请求完成保存 seq_pos/seg_start/prev_token/prev2_token/hist 快照，不复制权重/KV）；chat-worker 维护前缀元数据并选最长匹配恢复；输入草稿 600ms 防抖后只读预热，started 返回 reusedTokens，浏览器实测 chat lane 复用 64 token。"
+  source: "2026-12-30 KV checkpoint 与草稿预热"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-30T11:50:40
+  kind: decision
+  summary: "慢模型 MTP 投机解码接入：主模型 ONNX 动态追加 final-norm hidden 输出，独立 WebGPU ORT 会话加载 Apache-2.0 Qwen3.5-0.8B MTP 头（并入慢模型下载/状态/删除与总大小）；每轮最多草拟 3 token、主模型批量验证并残差重采样，失败/无缓存自动回退普通解码；无 WebGPU 环境未真实运行 GPU MTP，仅完成 protobuf 补丁字节验证与 tsc/lint/build。"
+  source: "frontend/src/lib/slow-mtp.ts, slow-speculative.ts, slow-runtime.ts"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-30T11:50:40
+  kind: note
+  summary: "设置弹窗改为外层 overflow-hidden 保圆角/高度、内层滚动；非停止聊天轮始终生成 stage inner 以支持调试时间线显示（skipSlow 不再跳过），真实设置开关与 DOM 已验证。"
+  source: "SettingsDialog.tsx, useChatStore.ts"
   affects: [frontend-webgpu-duplex]

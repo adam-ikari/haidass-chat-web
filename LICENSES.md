@@ -14,6 +14,8 @@ MIT License，Copyright (c) 2026 Small Talk contributors。完整文本见 [LICE
 - **BAAI bge-base-zh-v1.5 / bge-base-en-v1.5**（经 `Xenova` 转换为浏览器格式）：MIT License。
 - **SmolLM2-135M-Instruct**（`HuggingFaceTB/SmolLM2-135M-Instruct`，int8 ONNX，小型计算模型）：Apache License 2.0。
 - **SmolVLM-256M-Instruct**（`HuggingFaceTB/SmolVLM-256M-Instruct`，q4f16 ONNX，可选视觉模型）：Apache License 2.0。
+- **Qwen3.5-0.8B MTP ONNX WebGPU**（`danyalmalik/Qwen3.5-0.8B-MTP-ONNX-WebGPU`，可选慢模型投机解码头）：Apache License 2.0。
+- **ONNX Runtime Web**（`onnxruntime-web`，慢模型 MTP 推理运行时）：MIT License。
 - 模型输出不代表维护者、模型作者或原模型仓库的观点。
 
 ## 开源组件与字体

@@ -15,6 +15,8 @@ export interface ContextInput {
   factsBlock?: string
   referenceBlock?: string
   observationBlock?: string
+  /** Build the prompt without evicting history into memory; return empty ids if it would. */
+  readOnly?: boolean
 }
 
 export interface ContextResult {
@@ -168,6 +170,17 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
 
   let memory = await retrieveRelevantMemory(query, memoryBudget, countTokens)
   let keepFrom = fitKeepFrom(memory.text)
+  if (input.readOnly && keepFrom > 0) {
+    return {
+      ids: [],
+      maxNew: Math.max(1, settings.maxNew),
+      promptTokens: 0,
+      keptMessages: 0,
+      compressedMessages: 0,
+      memoryUsed: memory.tokens,
+      memoryCount: getMemoryCount(),
+    }
+  }
   let addedUpTo = 0
   let compressedMessages = 0
 
@@ -192,6 +205,17 @@ export async function buildContext(input: ContextInput): Promise<ContextResult> 
     memory: memory.text,
   })
   let ids = renderPrompt(tok, kept, systemText)
+  if (input.readOnly && ids.length > promptBudget && kept.length > 1) {
+    return {
+      ids: [],
+      maxNew: Math.max(1, settings.maxNew),
+      promptTokens: 0,
+      keptMessages: 0,
+      compressedMessages: 0,
+      memoryUsed: memory.tokens,
+      memoryCount: getMemoryCount(),
+    }
+  }
 
   while (ids.length > promptBudget && kept.length > 1) {
     await addMessagesToMemory(kept.slice(0, 1))

@@ -17,10 +17,20 @@ export interface CancelRequest {
   id: string
 }
 
-export type WorkerCommand = StreamRequest | CancelRequest
+export interface PrefillRequest {
+  type: 'prefill'
+  id: string
+  inputIds: number[]
+}
+
+export interface CancelDraftRequest {
+  type: 'cancel-draft'
+}
+
+export type WorkerCommand = StreamRequest | CancelRequest | PrefillRequest | CancelDraftRequest
 
 export type StreamEvent =
-  | { type: 'started'; id: string; lane: GenerationLane; startedAt: number }
+  | { type: 'started'; id: string; lane: GenerationLane; startedAt: number; reusedTokens?: number }
   | { type: 'token'; id: string; lane: GenerationLane; index: number; tokenId?: number; deltaText?: string }
   | {
       type: 'done'

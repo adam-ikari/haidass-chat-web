@@ -14,7 +14,7 @@ import { COPY } from '@/lib/i18n'
 import { loadIdentity } from '@/lib/identity'
 import { isSpeechRecognitionSupported, SPEECH_MODEL } from '@/lib/speech'
 import { CALC_MODEL } from '@/lib/small-model'
-import { SLOW_MODEL } from '@/lib/slow-model'
+import { SLOW_MODEL_TOTAL_BYTES } from '@/lib/slow-model'
 import { STORY_MODEL } from '@/lib/story-model'
 import { VISION_MODEL } from '@/lib/vision'
 import type { ProactiveFrequency } from '@/lib/proactive'
@@ -288,7 +288,7 @@ export function OnboardingDialog() {
                 <li className="rounded-md border p-2.5">
                   <p className="text-sm font-medium">{copy.onboardModelSlowTitle}</p>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    {copy.onboardModelSlowDesc(sizeMb(SLOW_MODEL.totalBytes))}
+                    {copy.onboardModelSlowDesc(sizeMb(SLOW_MODEL_TOTAL_BYTES))}
                   </p>
                 </li>
               ) : null}

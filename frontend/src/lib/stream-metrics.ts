@@ -8,6 +8,7 @@ export interface StreamMetric {
   concurrent: boolean
   heapMB: number | null
   droppedTokens: number
+  reusedTokens: number
 }
 
 const MAX_METRICS = 100
@@ -15,7 +16,10 @@ const MAX_METRICS = 100
 interface MetricsState {
   recent: StreamMetric[]
   droppedTokens: number
-  active: Map<string, { startedAt: number; firstTokenAt: number | null; queueWaitMs: number }>
+  active: Map<
+    string,
+    { startedAt: number; firstTokenAt: number | null; queueWaitMs: number; reusedTokens: number }
+  >
 }
 
 const state: MetricsState = {
@@ -31,12 +35,16 @@ export function markRequestQueued(id: string, queuedAt: number, startedAt: numbe
     startedAt,
     firstTokenAt: null,
     queueWaitMs: Math.max(0, startedAt - queuedAt),
+    reusedTokens: 0,
   })
 }
 
-export function markRequestStarted(id: string, queuedAt: number): void {
+export function markRequestStarted(id: string, queuedAt: number, reusedTokens = 0): void {
   const entry = state.active.get(id)
-  if (entry) entry.queueWaitMs = Math.max(0, performance.now() - queuedAt)
+  if (entry) {
+    entry.queueWaitMs = Math.max(0, performance.now() - queuedAt)
+    entry.reusedTokens = reusedTokens
+  }
 }
 
 export function markFirstToken(id: string, at = performance.now()): void {
@@ -71,6 +79,7 @@ export function finishStreamMetric(args: {
     concurrent: args.concurrent ?? inFlight > 0,
     heapMB: perf.memory ? perf.memory.usedJSHeapSize / (1024 * 1024) : null,
     droppedTokens: state.droppedTokens,
+    reusedTokens: entry?.reusedTokens ?? 0,
   }
   state.recent.push(metric)
   if (state.recent.length > MAX_METRICS) state.recent.shift()

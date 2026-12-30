@@ -29,7 +29,12 @@ import {
   getSmallModelStatus,
   type SmallModelStatus,
 } from '@/lib/small-model'
-import { SLOW_MODEL, deleteSlowModel, downloadSlowModel, getSlowModelStatus } from '@/lib/slow-model'
+import {
+  SLOW_MODEL_TOTAL_BYTES,
+  deleteSlowModel,
+  downloadSlowModel,
+  getSlowModelStatus,
+} from '@/lib/slow-model'
 import {
   SPEECH_MODEL,
   deleteLocalSpeech,
@@ -561,7 +566,7 @@ function SlowModelSection() {
     }
   }
 
-  const mb = `${(SLOW_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+  const mb = `${(SLOW_MODEL_TOTAL_BYTES / 1e6).toFixed(0)} MB`
   const slowSupported = useChatStore((s) => s.backend === 'webgpu')
   const cached = !!status?.cached
   const outdated = slowSupported && !cached && !!status?.outdated
@@ -1461,8 +1466,12 @@ export function SettingsDialog() {
 
   return (
     <Dialog open={open} onOpenChange={openSettings}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-3 overflow-y-auto overscroll-contain sm:max-h-[85dvh] sm:gap-4 sm:max-w-lg">
-        <SettingsForm />
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-h-[85dvh] sm:max-w-lg">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 [scrollbar-gutter:stable]">
+          <div className="flex flex-col gap-3 sm:gap-4">
+            <SettingsForm />
+          </div>
+        </div>
       </DialogContent>
     </Dialog>
   )

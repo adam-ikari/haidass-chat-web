@@ -6,10 +6,10 @@ import {
   type SmallModelDownloadCallbacks,
   type SmallModelStatus,
 } from './small-model'
-import { LEGACY_SLOW_MODELS, SLOW_MODEL } from './slow-spec'
+import { LEGACY_SLOW_MODELS, SLOW_MODEL, SLOW_MTP_MODEL, SLOW_MODEL_TOTAL_BYTES } from './slow-spec'
 import type { ChatMessage } from './inference'
 
-export { SLOW_MODEL } from './slow-spec'
+export { SLOW_MODEL, SLOW_MTP_MODEL, SLOW_MODEL_TOTAL_BYTES } from './slow-spec'
 
 export interface SlowReplyOptions {
   system: string
@@ -123,24 +123,38 @@ export async function getSlowModelStatus(): Promise<SmallModelStatus> {
       cached: false,
       outdated: false,
       cachedFiles: 0,
-      totalFiles: SLOW_MODEL.files.length,
-      totalBytes: SLOW_MODEL.totalBytes,
+      totalFiles: SLOW_MODEL.files.length + SLOW_MTP_MODEL.files.length,
+      totalBytes: SLOW_MODEL_TOTAL_BYTES,
     }
   }
-  const [status, legacy] = await Promise.all([
+  const [status, mtpStatus, legacy] = await Promise.all([
     getSmallModelStatus(SLOW_MODEL),
+    getSmallModelStatus(SLOW_MTP_MODEL),
     hasLegacySlowModelCache(),
   ])
-  if (status.cached) {
-    if (legacy) void cleanupLegacySlowModels()
-    return status
+  const combined: SmallModelStatus = {
+    cached: status.cached && mtpStatus.cached,
+    outdated: status.outdated || mtpStatus.outdated || legacy,
+    cachedFiles: status.cachedFiles + mtpStatus.cachedFiles,
+    totalFiles: status.totalFiles + mtpStatus.totalFiles,
+    totalBytes: SLOW_MODEL_TOTAL_BYTES,
   }
-  return { ...status, outdated: legacy }
+  if (combined.cached) {
+    if (legacy) void cleanupLegacySlowModels()
+    return { ...combined, outdated: status.outdated || mtpStatus.outdated }
+  }
+  return combined
 }
 
 export async function downloadSlowModel(callbacks?: SmallModelDownloadCallbacks): Promise<void> {
   if (!slowModelSupported()) throw new Error('slow model requires WebGPU')
-  await downloadSmallModel(SLOW_MODEL, callbacks)
+  const total = SLOW_MODEL_TOTAL_BYTES
+  await downloadSmallModel(SLOW_MODEL, {
+    onProgress: (got) => callbacks?.onProgress?.(got, total),
+  })
+  await downloadSmallModel(SLOW_MTP_MODEL, {
+    onProgress: (got) => callbacks?.onProgress?.(SLOW_MODEL.totalBytes + got, total),
+  })
   await cleanupLegacySlowModels()
 }
 
@@ -166,6 +180,7 @@ export async function disposeSlowModel(): Promise<void> {
 export async function deleteSlowModel(): Promise<void> {
   await disposeSlowModel()
   await deleteSmallModel(SLOW_MODEL)
+  await deleteSmallModel(SLOW_MTP_MODEL)
   await cleanupLegacySlowModels()
 }
 

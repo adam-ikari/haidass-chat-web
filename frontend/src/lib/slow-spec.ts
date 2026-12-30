@@ -4,9 +4,10 @@ import type { SmallModelSpec } from './small-model'
  * Optional slower chat model for full replies. Qwen3.5-0.8B ONNX q4f16
  * (Apache-2.0, ~604 MB): 0.8B hybrid linear/full attention model trained with
  * an MTP head (mtp_num_hidden_layers=1), q4 weights with fp16 activations on
- * WebGPU. MTP speculative decoding needs the model's final hidden state, which
- * the stock Transformers.js ONNX export does not expose; the q4f16 hybrid
- * runtime is used now and the MTP head can be wired once exported.
+ * WebGPU. The runtime adds the model's final hidden state as an extra ONNX
+ * output and pairs it with the Apache-2.0 MTP layer below to draft tokens;
+ * every draft is verified by the main model, with automatic fallback to the
+ * stock Transformers.js pipeline when the MTP head or layout is unavailable.
  */
 const SLOW_MODEL_FILES = [
   { path: 'config.json', bytes: 2849 },
@@ -33,6 +34,31 @@ export const SLOW_MODEL: SmallModelSpec = {
   maxNewTokens: 256,
   timeoutMs: 120000,
 }
+
+/** Qwen3.5-0.8B MTP layer exported to ONNX for WebGPU speculative drafting. */
+const SLOW_MTP_FILES = [
+  { path: 'mtp.json', bytes: 62 },
+  { path: 'model.onnx', bytes: 12756 },
+  { path: 'model.onnx.data', bytes: 94087168 },
+]
+
+export const SLOW_MTP_MODEL: SmallModelSpec = {
+  id: 'qwen3.5-0.8b-mtp-onnx-webgpu',
+  repo: 'danyalmalik/Qwen3.5-0.8B-MTP-ONNX-WebGPU',
+  downloadBase:
+    'https://huggingface.co/danyalmalik/Qwen3.5-0.8B-MTP-ONNX-WebGPU/resolve/main/',
+  rangeChunkBytes: 8 * 1024 * 1024,
+  displayName: 'Qwen3.5-0.8B MTP',
+  license: 'Apache-2.0',
+  task: 'text-generation',
+  dtype: 'q4f16',
+  files: SLOW_MTP_FILES,
+  totalBytes: SLOW_MTP_FILES.reduce((sum, file) => sum + file.bytes, 0),
+  maxNewTokens: 256,
+  timeoutMs: 120000,
+}
+
+export const SLOW_MODEL_TOTAL_BYTES = SLOW_MODEL.totalBytes + SLOW_MTP_MODEL.totalBytes
 
 const LEGACY_QWEN3_FILES = [
   { path: 'config.json', bytes: 912 },

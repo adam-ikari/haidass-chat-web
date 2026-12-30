@@ -12,6 +12,8 @@ interface WasmExports {
   haidass_session_reset(session: number): void
   haidass_session_forward(session: number, token: number): number
   haidass_session_logits_ptr(session: number): number
+  haidass_session_checkpoint_save(session: number, slot: number): number
+  haidass_session_checkpoint_restore(session: number, slot: number): number
 }
 
 export async function loadWasmExports(wasmUrl = 'haidass_engine.wasm'): Promise<WasmExports> {
@@ -115,10 +117,15 @@ export class WasmEngine implements InferenceEngine {
     return this.readLogits()
   }
 
-  async prefill(tokens: number[], shouldStop?: () => boolean): Promise<Float32Array | null> {
+  async prefill(
+    tokens: number[],
+    shouldStop?: () => boolean,
+    onToken?: (index: number) => void,
+  ): Promise<Float32Array | null> {
     for (let i = 0; i < tokens.length; i++) {
       if (shouldStop?.()) return null
       this.forwardRaw(tokens[i])
+      onToken?.(i)
       if ((i & 7) === 7) await new Promise((r) => setTimeout(r, 0))
     }
     return this.readLogits()
@@ -126,5 +133,13 @@ export class WasmEngine implements InferenceEngine {
 
   async reset(): Promise<void> {
     this.wasm.haidass_session_reset(this.sessionId)
+  }
+
+  saveCheckpoint(slot: number): void {
+    this.wasm.haidass_session_checkpoint_save(this.sessionId, slot)
+  }
+
+  restoreCheckpoint(slot: number): boolean {
+    return this.wasm.haidass_session_checkpoint_restore(this.sessionId, slot) === 1
   }
 }

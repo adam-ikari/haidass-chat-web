@@ -2,9 +2,39 @@ import { defaultSettings, type Settings } from './config'
 import { engineRegistry } from './engine/backend'
 import type { BackendKind, InferenceEngine } from './engine/types'
 import { isStopToken, sampleNext } from './inference'
-import type { StreamRequest, WorkerCommand, WorkerEvent } from './stream-protocol'
+import type { PrefillRequest, StreamRequest, WorkerCommand, WorkerEvent } from './stream-protocol'
 
 const STAGE_MAX_SEQ = 512
+const CHECKPOINT_STRIDE = 64
+const MAX_CHECKPOINTS = 32
+const LATEST_CHECKPOINT_SLOT = MAX_CHECKPOINTS - 1
+const checkpointMeta: Record<'chat' | 'stage', Array<number[] | null>> = {
+  chat: Array<number[] | null>(MAX_CHECKPOINTS).fill(null),
+  stage: Array<number[] | null>(MAX_CHECKPOINTS).fill(null),
+}
+
+function matchPrefix(tokens: number[], ids: number[]): boolean {
+  if (!tokens.length || tokens.length >= ids.length) return false
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] !== ids[i]) return false
+  }
+  return true
+}
+
+function findReusableCheckpoint(
+  meta: Array<number[] | null>,
+  ids: number[],
+): { slot: number; length: number } {
+  let bestSlot = -1
+  let bestLength = -1
+  for (let slot = MAX_CHECKPOINTS - 1; slot >= 1; slot--) {
+    const tokens = meta[slot]
+    if (!tokens || tokens.length <= bestLength || !matchPrefix(tokens, ids)) continue
+    bestSlot = slot
+    bestLength = tokens.length
+  }
+  return { slot: bestSlot, length: bestLength }
+}
 
 interface ActiveRequest {
   req: StreamRequest
@@ -16,6 +46,7 @@ interface ActiveRequest {
 
 let chatSession: InferenceEngine | null = null
 let stageSession: InferenceEngine | null = null
+let draftEpoch = 0
 let kind: BackendKind = 'wasm'
 let fallbackReason: string | null = null
 let initPromise: Promise<void> | null = null
@@ -27,6 +58,51 @@ const active = new Map<string, ActiveRequest>()
 
 function post(event: WorkerEvent) {
   self.postMessage(event)
+}
+
+function saveProgressCheckpoint(
+  session: InferenceEngine,
+  meta: Array<number[] | null>,
+  tokens: number[],
+  position: number,
+): void {
+  if (position % CHECKPOINT_STRIDE !== 0) return
+  const slot = position / CHECKPOINT_STRIDE
+  if (slot < 1 || slot >= LATEST_CHECKPOINT_SLOT) return
+  session.saveCheckpoint(slot)
+  meta[slot] = tokens.slice(0, position)
+}
+
+async function runPrefill(req: PrefillRequest, epoch: number): Promise<void> {
+  if (epoch !== draftEpoch || !chatSession) return
+  const target = req.inputIds.slice(0, -1)
+  if (target.length === 0) return
+  const session = chatSession
+  const meta = checkpointMeta.chat
+  const shouldStop = () => epoch !== draftEpoch
+  const reusable = findReusableCheckpoint(meta, target)
+  let startPos = 0
+  let restored = false
+  if (reusable.slot >= 0) {
+    restored = session.restoreCheckpoint(reusable.slot)
+    if (restored) {
+      startPos = reusable.length
+      for (let slot = reusable.slot + 1; slot < MAX_CHECKPOINTS; slot++) meta[slot] = null
+    }
+  }
+  if (!restored) {
+    await session.reset()
+    meta.fill(null)
+    startPos = 0
+  }
+  if (shouldStop()) return
+  const suffix = startPos ? target.slice(startPos) : target
+  await session.prefill(suffix, shouldStop, (index) => {
+    saveProgressCheckpoint(session, meta, target, startPos + index + 1)
+  })
+  if (shouldStop()) return
+  session.saveCheckpoint(LATEST_CHECKPOINT_SLOT)
+  meta[LATEST_CHECKPOINT_SLOT] = target
 }
 
 function makeSettings(req: StreamRequest): Settings {
@@ -64,20 +140,50 @@ async function runRequest(req: StreamRequest): Promise<void> {
     return
   }
   const startedAt = Date.now()
-  post({ type: 'started', id: req.id, lane: req.lane, startedAt })
+  const meta = checkpointMeta[req.lane]
+  const reusable = findReusableCheckpoint(meta, req.inputIds)
+  let startPos = 0
+  let restored = false
+  if (reusable.slot >= 0) {
+    restored = session.restoreCheckpoint(reusable.slot)
+    if (restored) {
+      startPos = reusable.length
+      for (let slot = reusable.slot + 1; slot < MAX_CHECKPOINTS; slot++) meta[slot] = null
+    }
+  }
+  if (!restored) {
+    await session.reset()
+    meta.fill(null)
+    startPos = 0
+  }
+  post({
+    type: 'started',
+    id: req.id,
+    lane: req.lane,
+    startedAt,
+    reusedTokens: startPos,
+  })
   record.started = true
   const tokenIds: number[] = []
   try {
-    await session.reset()
     if (record.cancelled) {
       postCancelled(record, tokenIds)
       return
     }
-    let logits = await session.prefill(req.inputIds, () => record.cancelled)
+    const suffix = startPos ? req.inputIds.slice(startPos) : req.inputIds
+    let logits = await session.prefill(
+      suffix,
+      () => record.cancelled,
+      (index) => {
+        saveProgressCheckpoint(session, meta, req.inputIds, startPos + index + 1)
+      },
+    )
     if (!logits) {
       postCancelled(record, tokenIds)
       return
     }
+    session.saveCheckpoint(LATEST_CHECKPOINT_SLOT)
+    meta[LATEST_CHECKPOINT_SLOT] = req.inputIds.slice()
     const settings = makeSettings(req)
     let reason: 'stop' | 'max' | 'sentence' = 'max'
     for (let step = 0; step < req.maxNewTokens; step++) {
@@ -160,7 +266,17 @@ self.onmessage = (event: MessageEvent<WorkerCommand | { type: 'init'; weights: A
     }
     return
   }
+  if (msg.type === 'cancel-draft') {
+    draftEpoch += 1
+    return
+  }
+  if (msg.type === 'prefill') {
+    const epoch = ++draftEpoch
+    queues.chat = queues.chat.then(() => runPrefill(msg, epoch)).catch(() => undefined)
+    return
+  }
   if (msg.type !== 'generate') return
+  if (msg.lane === 'chat') draftEpoch += 1
   const record: ActiveRequest = {
     req: msg,
     cancelled: false,

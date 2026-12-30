@@ -133,6 +133,82 @@ let lastActivityAt = Date.now()
 let lastProactiveAt = 0
 let modelUpdateDepth = 0
 let activeTurn: TurnState = initialTurn('')
+let draftWarmTimer: number | null = null
+let draftWarmEpoch = 0
+
+function quickReplyNote(): string {
+  return LANG === 'zh'
+    ? '只回应用户最后这一句话，给出一到两句简短、直接、自然的回应；不要复述或回应之前的想法，不要提到草稿、初步回答或内部流程。'
+    : 'Respond only to the user\'s latest message with one or two short, direct, natural sentences; do not restate or react to earlier thoughts, and do not mention a draft, preliminary reply, or internal process.'
+}
+
+function cancelDraftWarm(): void {
+  draftWarmEpoch += 1
+  if (draftWarmTimer !== null) {
+    window.clearTimeout(draftWarmTimer)
+    draftWarmTimer = null
+  }
+  chatClient?.cancelDraft()
+}
+
+async function warmDraftPrefix(value: string, epoch: number): Promise<void> {
+  const state = useChatStore.getState()
+  const text = value.trim()
+  if (
+    epoch !== draftWarmEpoch ||
+    !text ||
+    state.phase !== 'ready' ||
+    state.busy ||
+    state.modelUpdating ||
+    state.onboardOpen ||
+    !chatClient ||
+    !tokenizer ||
+    !state.manifest
+  )
+    return
+  const draftMessage: ChatMessage = { id: 'draft', role: 'user', content: text }
+  try {
+    const ctx = await buildContext({
+      tokenizer,
+      embedder,
+      history: [...state.messages, draftMessage],
+      settings: { ...state.settings, maxNew: Math.min(state.settings.maxNew, 28) },
+      maxSeq: state.manifest.maxSeq || 2048,
+      systemBlock: `${buildReplySystem()}\n${quickReplyNote()}`,
+      identityBlock: buildIdentityBlock(loadIdentity()),
+      readOnly: true,
+    })
+    const now = useChatStore.getState()
+    if (
+      epoch !== draftWarmEpoch ||
+      now.busy ||
+      now.phase !== 'ready' ||
+      now.modelUpdating ||
+      now.input.trim() !== text ||
+      ctx.ids.length < 2
+    )
+      return
+    chatClient?.prefetchDraft(ctx.ids)
+  } catch (err) {
+    console.warn('draft prefix warm failed', err)
+  }
+}
+
+function scheduleDraftWarm(value: string): void {
+  if (draftWarmTimer !== null) {
+    window.clearTimeout(draftWarmTimer)
+    draftWarmTimer = null
+  }
+  const epoch = ++draftWarmEpoch
+  if (!value.trim()) {
+    chatClient?.cancelDraft()
+    return
+  }
+  draftWarmTimer = window.setTimeout(() => {
+    draftWarmTimer = null
+    void warmDraftPrefix(value, epoch)
+  }, 600)
+}
 
 interface MainGenerationOptions {
   ids: number[]
@@ -881,6 +957,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     inputSession.updateDraft(value)
     noteUserActivity()
     set({ input: value, genError: null })
+    scheduleDraftWarm(value)
   },
  
   bargeIn: () => {
@@ -1033,6 +1110,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       set({ turnPhase: activeTurn.phase })
     }
     inputSession.clear()
+    cancelDraftWarm()
 
     cancelSpeech()
     stopRequested = false
@@ -1187,10 +1265,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       if (!localAnswer && !stopRequested && orchestration !== 'full_direct' && orchestration !== 'story_serial') {
         set({ status: copy.thinking })
         const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
-        const quickNote =
-          LANG === 'zh'
-            ? '只回应用户最后这一句话，给出一到两句简短、直接、自然的回应；不要复述或回应之前的想法，不要提到草稿、初步回答或内部流程。'
-            : 'Respond only to the user\'s latest message with one or two short, direct, natural sentences; do not restate or react to earlier thoughts, and do not mention a draft, preliminary reply, or internal process.'
+        const quickNote = quickReplyNote()
         let quickShown = ''
         const specInput = predictedInput
         const specReply = predictedReply
@@ -1324,7 +1399,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         })
         return thought
       }
-      if (!stopRequested && !skipSlow) {
+      if (!stopRequested) {
         set({ status: copy.thinking, innerActive: true, pendingInner: '' })
         if (isStory) {
           innerThought = await runInnerThought()

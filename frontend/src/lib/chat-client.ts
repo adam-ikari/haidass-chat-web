@@ -146,7 +146,7 @@ export class ChatClient {
       return
     }
     if (msg.type === 'started') {
-      markRequestStarted(msg.id, pending.queuedAt)
+      markRequestStarted(msg.id, pending.queuedAt, msg.reusedTokens ?? 0)
       return
     }
     if (msg.type === 'token') {
@@ -190,6 +190,16 @@ export class ChatClient {
     this.pending.delete(pending.id)
     finishStreamMetric({ id: pending.id, lane: pending.lane, cancelAckMs })
     deliver()
+  }
+
+  /** Warm the chat KV prefix for the current input draft without generating. */
+  prefetchDraft(inputIds: number[]): void {
+    if (!this.worker || inputIds.length < 2) return
+    this.worker.postMessage({ type: 'prefill', id: `draft-${this.nextId++}`, inputIds })
+  }
+
+  cancelDraft(): void {
+    this.worker?.postMessage({ type: 'cancel-draft' })
   }
 
   cancelAll(): void {

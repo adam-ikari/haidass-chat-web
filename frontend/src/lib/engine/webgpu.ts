@@ -558,6 +558,13 @@ export class WebGpuEngine implements InferenceEngine {
   private segStart: number = 0
   private prevToken: number = ARCH.EOS
   private prev2Token: number = ARCH.EOS
+  private checkpoints: Array<{
+    seqPos: number
+    segStart: number
+    prevToken: number
+    prev2Token: number
+    hist: GPUBuffer
+  } | null> = []
 
   constructor(shared: WebGpuShared, maxSeq: number) {
     this.device = shared.device
@@ -892,15 +899,60 @@ export class WebGpuEngine implements InferenceEngine {
     return res
   }
 
-  async prefill(tokens: number[], shouldStop?: () => boolean): Promise<Float32Array | null> {
+  async prefill(
+    tokens: number[],
+    shouldStop?: () => boolean,
+    onToken?: (index: number) => void,
+  ): Promise<Float32Array | null> {
     let res: Promise<Float32Array> | null = null
     for (let i = 0; i < tokens.length; i++) {
       if (shouldStop?.()) return null
       res = this.runToken(tokens[i], i === tokens.length - 1)
+      onToken?.(i)
       if ((i & 15) === 15) await new Promise((r) => setTimeout(r, 0))
     }
     if (!res) throw new Error('empty prompt')
     return res
+  }
+
+  saveCheckpoint(slot: number): void {
+    if (slot < 0 || slot >= 32) return
+    const bytes = ARCH.L * 2 * ARCH.C * 4
+    let entry = this.checkpoints[slot]
+    if (!entry) {
+      const hist = this.device.createBuffer({
+        size: bytes,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+      })
+      entry = { seqPos: 0, segStart: 0, prevToken: ARCH.EOS, prev2Token: ARCH.EOS, hist }
+      this.checkpoints[slot] = entry
+    }
+    entry.seqPos = this.seqPos
+    entry.segStart = this.segStart
+    entry.prevToken = this.prevToken
+    entry.prev2Token = this.prev2Token
+    const encoder = this.device.createCommandEncoder()
+    encoder.copyBufferToBuffer(this.act, ACT.HIST * 4, entry.hist, 0, bytes)
+    this.device.queue.submit([encoder.finish()])
+  }
+
+  restoreCheckpoint(slot: number): boolean {
+    if (slot < 0 || slot >= 32) return false
+    const entry = this.checkpoints[slot]
+    if (!entry) return false
+    this.seqPos = entry.seqPos
+    this.segStart = entry.segStart
+    this.prevToken = entry.prevToken
+    this.prev2Token = entry.prev2Token
+    const bytes = ARCH.L * 2 * ARCH.C * 4
+    const encoder = this.device.createCommandEncoder()
+    encoder.copyBufferToBuffer(entry.hist, 0, this.act, ACT.HIST * 4, bytes)
+    this.device.queue.submit([encoder.finish()])
+    for (let i = slot + 1; i < this.checkpoints.length; i++) {
+      this.checkpoints[i]?.hist.destroy()
+      this.checkpoints[i] = null
+    }
+    return true
   }
 
   async reset(): Promise<void> {
@@ -908,6 +960,8 @@ export class WebGpuEngine implements InferenceEngine {
     this.segStart = 0
     this.prevToken = ARCH.EOS
     this.prev2Token = ARCH.EOS
+    for (const entry of this.checkpoints) entry?.hist.destroy()
+    this.checkpoints = []
     this.device.queue.writeBuffer(this.act, ACT.HIST * 4, new Float32Array(ARCH.L * 2 * ARCH.C))
   }
 }

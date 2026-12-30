@@ -282,11 +282,23 @@ impl Weights {
 // Engine state
 // ---------------------------------------------------------------------------
 
+const MAX_CHECKPOINTS: usize = 32;
+
+#[derive(Clone)]
+struct EngineSnapshot {
+    seq_pos: usize,
+    seg_start: usize,
+    prev_token: u32,
+    prev2_token: u32,
+    hist: Vec<f32>,
+}
+
 struct Engine {
     w: Weights,
     max_seq: usize,
     // BF16 KV cache: [layer][0=k/1=v][head][pos][HD]
     kv: Vec<u16>,
+    checkpoints: Vec<Option<EngineSnapshot>>,
     // Last two raw QKV vectors per layer for the 3-tap Canon convolution:
     // [layer][0=older,1=newer][C]
     hist: Vec<f32>,
@@ -332,6 +344,7 @@ impl Engine {
             w,
             max_seq,
             kv: vec![0u16; L * 2 * NH * max_seq * HD],
+            checkpoints: vec![None; MAX_CHECKPOINTS],
             hist: vec![0.0f32; L * 2 * C],
             rope_cos,
             rope_sin,
@@ -363,6 +376,38 @@ impl Engine {
         self.prev_token = EOS;
         self.prev2_token = EOS;
         self.hist.fill(0.0);
+        for slot in self.checkpoints.iter_mut() {
+            *slot = None;
+        }
+    }
+
+    fn save_checkpoint(&mut self, slot: usize) {
+        if slot >= MAX_CHECKPOINTS {
+            return;
+        }
+        self.checkpoints[slot] = Some(EngineSnapshot {
+            seq_pos: self.seq_pos,
+            seg_start: self.seg_start,
+            prev_token: self.prev_token,
+            prev2_token: self.prev2_token,
+            hist: self.hist.clone(),
+        });
+    }
+
+    fn restore_checkpoint(&mut self, slot: usize) -> bool {
+        let Some(snapshot) = self.checkpoints.get(slot).and_then(|entry| entry.clone()) else {
+            return false;
+        };
+        self.seq_pos = snapshot.seq_pos;
+        self.seg_start = snapshot.seg_start;
+        self.prev_token = snapshot.prev_token;
+        self.prev2_token = snapshot.prev2_token;
+        self.hist.copy_from_slice(&snapshot.hist);
+        // Any later checkpoint belongs to a longer old prefix; invalidate it.
+        for entry in self.checkpoints.iter_mut().skip(slot + 1) {
+            *entry = None;
+        }
+        true
     }
 
     fn lookup(&self, keys: *const i64, rows: *const i32, n: usize, q: i64) -> i32 {
@@ -765,6 +810,31 @@ pub extern "C" fn haidass_session_logits_ptr(session_id: i32) -> *const f32 {
     match session(session_id) {
         Some(eng) => eng.logits.as_ptr(),
         None => ptr::null(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn haidass_session_checkpoint_save(session_id: i32, slot: i32) -> i32 {
+    if slot < 0 || slot as usize >= MAX_CHECKPOINTS {
+        return -1;
+    }
+    match session(session_id) {
+        Some(eng) => {
+            eng.save_checkpoint(slot as usize);
+            0
+        }
+        None => -1,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn haidass_session_checkpoint_restore(session_id: i32, slot: i32) -> i32 {
+    if slot < 0 || slot as usize >= MAX_CHECKPOINTS {
+        return -1;
+    }
+    match session(session_id) {
+        Some(eng) => i32::from(eng.restore_checkpoint(slot as usize)),
+        None => -1,
     }
 }
 
