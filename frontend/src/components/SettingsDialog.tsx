@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { Database, Download, RefreshCw, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -52,7 +52,6 @@ import {
 } from '@/lib/vision'
 import type { ProactiveFrequency } from '@/lib/proactive'
 import { useChatStore } from '@/store/useChatStore'
-import { ProjectSection } from '@/components/ProjectSection'
 
 const copy = COPY[LANG]
 
@@ -71,6 +70,21 @@ const FREQUENCIES: { value: ProactiveFrequency; label: string }[] = [
   { value: 'medium', label: copy.freqMedium },
   { value: 'low', label: copy.freqLow },
 ]
+
+function ModelSectionTitle({ title, outdated }: { title: string; outdated: boolean }) {
+  return (
+    <h3 className="flex items-center gap-1.5 text-sm font-medium">
+      {title}
+      {outdated ? (
+        <span
+          className="size-2 shrink-0 rounded-full bg-destructive"
+          aria-hidden="true"
+          data-model-update-dot
+        />
+      ) : null}
+    </h3>
+  )
+}
 
 function ModelProgress({ pct, label }: { pct: number; label: string }) {
   const width = Math.max(0, Math.min(100, pct))
@@ -337,6 +351,7 @@ function KnowledgeSection() {
 }
 
 function SmallModelSection() {
+  const modelCacheEpoch = useChatStore((s) => s.modelCacheEpoch)
   const [status, setStatus] = useState<SmallModelStatus | null>(null)
   const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -364,7 +379,7 @@ function SmallModelSection() {
     return () => {
       alive = false
     }
-  }, [])
+  }, [modelCacheEpoch])
 
   const download = async () => {
     setBusyAction('download')
@@ -413,7 +428,7 @@ function SmallModelSection() {
     busyAction === 'download' ? copy.smallModelDownloading(progress) : copy.modelDeleting
   return (
     <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
-      <h3 className="text-sm font-medium">{copy.smallModelSectionTitle}</h3>
+      <ModelSectionTitle title={copy.smallModelSectionTitle} outdated={outdated} />
       <p className="text-xs leading-relaxed text-muted-foreground">
         {copy.smallModelDesc(mb)}
       </p>
@@ -499,6 +514,7 @@ function SmallModelSection() {
 }
 
 function SlowModelSection() {
+  const modelCacheEpoch = useChatStore((s) => s.modelCacheEpoch)
   const [status, setStatus] = useState<SmallModelStatus | null>(null)
   const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -526,7 +542,7 @@ function SlowModelSection() {
     return () => {
       alive = false
     }
-  }, [])
+  }, [modelCacheEpoch])
 
   const download = async () => {
     setBusyAction('download')
@@ -577,7 +593,7 @@ function SlowModelSection() {
     busyAction === 'download' ? copy.slowModelDownloading(progress) : copy.modelDeleting
   return (
     <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
-      <h3 className="text-sm font-medium">{copy.slowModelSectionTitle}</h3>
+      <ModelSectionTitle title={copy.slowModelSectionTitle} outdated={outdated} />
       <p className="text-xs leading-relaxed text-muted-foreground">
         {copy.slowModelDesc(mb)}
       </p>
@@ -663,6 +679,7 @@ function SlowModelSection() {
 }
 
 function StoryModelSection() {
+  const modelCacheEpoch = useChatStore((s) => s.modelCacheEpoch)
   const [status, setStatus] = useState<SmallModelStatus | null>(null)
   const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -690,7 +707,7 @@ function StoryModelSection() {
     return () => {
       alive = false
     }
-  }, [])
+  }, [modelCacheEpoch])
 
   const download = async () => {
     setBusyAction('download')
@@ -739,7 +756,7 @@ function StoryModelSection() {
     busyAction === 'download' ? copy.storyModelDownloading(progress) : copy.modelDeleting
   return (
     <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
-      <h3 className="text-sm font-medium">{copy.storyModelSectionTitle}</h3>
+      <ModelSectionTitle title={copy.storyModelSectionTitle} outdated={outdated} />
       <p className="text-xs leading-relaxed text-muted-foreground">
         {copy.storyModelDesc(mb)}
       </p>
@@ -825,6 +842,7 @@ function StoryModelSection() {
 }
 
 function VisionSection() {
+  const modelCacheEpoch = useChatStore((s) => s.modelCacheEpoch)
   const [status, setStatus] = useState<VisionStatus | null>(null)
   const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -852,7 +870,7 @@ function VisionSection() {
     return () => {
       alive = false
     }
-  }, [])
+  }, [modelCacheEpoch])
 
   const download = async () => {
     setBusyAction('download')
@@ -907,7 +925,7 @@ function VisionSection() {
     busyAction === 'download' ? copy.visionDownloading(progress) : copy.modelDeleting
   return (
     <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
-      <h3 className="text-sm font-medium">{copy.visionSectionTitle}</h3>
+      <ModelSectionTitle title={copy.visionSectionTitle} outdated={outdated} />
       <p className="text-xs leading-relaxed text-muted-foreground">
         {copy.visionDesc(mb)}
       </p>
@@ -1006,6 +1024,7 @@ function VisionSection() {
 }
 
 function SpeechSection() {
+  const modelCacheEpoch = useChatStore((s) => s.modelCacheEpoch)
   const [unsupported] = useState(() => !isSpeechRecognitionSupported())
   const [status, setStatus] = useState<SmallModelStatus | null>(null)
   const [busyAction, setBusyAction] = useState<'download' | 'delete' | null>(null)
@@ -1038,7 +1057,7 @@ function SpeechSection() {
     return () => {
       alive = false
     }
-  }, [unsupported])
+  }, [unsupported, modelCacheEpoch])
 
   const download = async () => {
     setBusyAction('download')
@@ -1088,7 +1107,7 @@ function SpeechSection() {
     busyAction === 'download' ? copy.speechSectionDownloading(progress) : copy.modelDeleting
   return (
     <div ref={scrollRef} data-outdated={outdated} className="flex flex-col gap-2 border-t pt-4">
-      <h3 className="text-sm font-medium">{copy.speechSectionTitle}</h3>
+      <ModelSectionTitle title={copy.speechSectionTitle} outdated={outdated} />
       {unsupported ? (
         <p className="text-xs leading-relaxed text-muted-foreground">
           {copy.speechSectionUnsupported}
@@ -1222,7 +1241,26 @@ function SettingsForm() {
   const openSettings = useChatStore((s) => s.openSettings)
   const openAlert = useChatStore((s) => s.openAlert)
   const openInfo = useChatStore((s) => s.openInfo)
+  const settingsTab = useChatStore((s) => s.settingsTab)
+  const setSettingsTab = useChatStore((s) => s.setSettingsTab)
+  const modelUpdatesPending = useChatStore((s) => s.modelUpdatesPending)
   const [identity, setIdentity] = useState<IdentitySettings>(() => loadIdentity())
+  const tabs: Array<{ id: 'chat' | 'models' | 'about'; label: string }> = [
+    { id: 'chat', label: copy.settingsTabChat },
+    { id: 'models', label: copy.settingsTabModels },
+    { id: 'about', label: copy.settingsTabAbout },
+  ]
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    let next = index
+    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length
+    if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length
+    if (event.key === 'Home') next = 0
+    if (event.key === 'End') next = tabs.length - 1
+    setSettingsTab(tabs[next].id)
+    document.getElementById(`settings-tab-${tabs[next].id}`)?.focus()
+  }
 
   const updateIdentity = (patch: Partial<IdentitySettings>) => {
     setIdentity((prev) => saveIdentity({ ...prev, ...patch }))
@@ -1230,13 +1268,55 @@ function SettingsForm() {
 
   return (
     <>
-       <DialogHeader>
-         <DialogTitle>{copy.settingsTitle}</DialogTitle>
-         <DialogDescription>{copy.settingsDesc}</DialogDescription>
-       </DialogHeader>
- 
-       <div className="flex flex-col gap-2">
-         <h3 className="text-sm font-medium">{copy.identitySectionTitle}</h3>
+      <DialogHeader>
+        <DialogTitle>{copy.settingsTitle}</DialogTitle>
+        <DialogDescription>{copy.settingsDesc}</DialogDescription>
+      </DialogHeader>
+
+      <div
+        role="tablist"
+        aria-label={copy.settingsTabLabel}
+        className="sticky -top-4 z-10 -mx-4 flex flex-wrap gap-1 border-b bg-popover px-4 pb-2 pt-1"
+      >
+        {tabs.map((tab, index) => {
+          const active = settingsTab === tab.id
+          return (
+            <Button
+              key={tab.id}
+              id={`settings-tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls={`settings-panel-${tab.id}`}
+              tabIndex={active ? 0 : -1}
+              variant={active ? 'secondary' : 'ghost'}
+              size="sm"
+              className="h-11 shrink-0 gap-1.5 px-3 text-xs sm:h-9"
+              onClick={() => setSettingsTab(tab.id)}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+            >
+              {tab.label}
+              {tab.id === 'models' && modelUpdatesPending ? (
+                <span
+                  className="size-2 rounded-full bg-destructive"
+                  aria-hidden="true"
+                  data-settings-tab-update-dot
+                />
+              ) : null}
+            </Button>
+          )
+        })}
+      </div>
+
+      <div
+        id={`settings-panel-${settingsTab}`}
+        role="tabpanel"
+        aria-labelledby={`settings-tab-${settingsTab}`}
+        className="flex flex-col gap-3 sm:gap-4"
+      >
+      {settingsTab === 'chat' ? (
+      <div className="flex flex-col gap-2">
+        <h3 className="text-sm font-medium">{copy.identitySectionTitle}</h3>
          <div className="grid gap-3 sm:grid-cols-2">
            <div className="flex flex-col gap-1.5">
              <Label htmlFor="identity-ai">{copy.identityAiLabel}</Label>
@@ -1261,11 +1341,13 @@ function SettingsForm() {
              />
            </div>
          </div>
-         <p className="text-xs leading-relaxed text-muted-foreground">{copy.identityHint}</p>
-       </div>
- 
-       <div className="flex flex-col gap-2 border-t pt-4">
-         <h3 className="text-sm font-medium">{copy.proactiveSectionTitle}</h3>
+        <p className="text-xs leading-relaxed text-muted-foreground">{copy.identityHint}</p>
+      </div>
+      ) : null}
+
+      {settingsTab === 'chat' ? (
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <h3 className="text-sm font-medium">{copy.proactiveSectionTitle}</h3>
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm">{copy.proactiveLabel}</p>
@@ -1335,7 +1417,9 @@ function SettingsForm() {
           </Button>
         </div>
       </div>
+      ) : null}
 
+      {settingsTab === 'chat' ? (
       <div className="flex flex-col gap-2 border-t pt-4">
         <h3 className="text-sm font-medium">{copy.memorySectionTitle}</h3>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1360,7 +1444,10 @@ function SettingsForm() {
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">{copy.memoryHint}</p>
       </div>
+      ) : null}
 
+      {settingsTab === 'models' ? (
+      <>
       <div className="flex flex-col gap-2 border-t pt-4">
         <h3 className="text-sm font-medium">{copy.cacheSectionTitle}</h3>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1382,15 +1469,16 @@ function SettingsForm() {
           ) : null}
         </div>
       </div>
-
-      <ProjectSection />
       <KnowledgeSection />
       <SpeechSection />
       <SmallModelSection />
       <SlowModelSection />
       {LANG === 'zh' ? <StoryModelSection /> : null}
       <VisionSection />
+      </>
+      ) : null}
 
+      {settingsTab === 'chat' ? (
       <div className="flex flex-col gap-2 border-t pt-4">
         <h3 className="text-sm font-medium">{copy.debugSectionTitle}</h3>
         <div className="flex items-center justify-between gap-3">
@@ -1412,7 +1500,9 @@ function SettingsForm() {
           </Button>
         </div>
       </div>
+      ) : null}
 
+      {settingsTab === 'about' ? (
       <div className="flex flex-col gap-2 border-t pt-4">
         <h3 className="text-sm font-medium">{copy.legalSectionTitle}</h3>
         <p className="text-xs leading-relaxed text-muted-foreground">{copy.legalHint}</p>
@@ -1445,6 +1535,8 @@ function SettingsForm() {
             {copy.legalLicense}
           </Button>
         </div>
+      </div>
+      ) : null}
       </div>
 
       <div className="sticky bottom-0 -mx-4 -mb-4 mt-1 flex items-center justify-end border-t bg-popover px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">

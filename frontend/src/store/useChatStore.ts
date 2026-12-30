@@ -12,6 +12,7 @@ import {
   type Settings,
 } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
+import { MODEL_PROMPT_PROFILE, PROMPTS } from '@/lib/prompt-config'
 import { deleteModelWeightsFromCache, getModelCacheState } from '@/lib/cache'
 import { loadRuntime } from '@/lib/loader'
 import { HaidassTokenizer } from '@/lib/tokenizer'
@@ -137,9 +138,7 @@ let draftWarmTimer: number | null = null
 let draftWarmEpoch = 0
 
 function quickReplyNote(): string {
-  return LANG === 'zh'
-    ? '只回应用户最后这一句话，给出一到两句简短、直接、自然的回应；不要复述或回应之前的想法，不要提到草稿、初步回答或内部流程。'
-    : 'Respond only to the user\'s latest message with one or two short, direct, natural sentences; do not restate or react to earlier thoughts, and do not mention a draft, preliminary reply, or internal process.'
+  return PROMPTS.quick_reply_note
 }
 
 function cancelDraftWarm(): void {
@@ -581,7 +580,9 @@ export interface ChatState {
   gateCached: boolean
   gateOutdated: boolean
   cacheState: 'cached' | 'not-cached'
+  modelCacheEpoch: number
   modelUpdateAvailable: boolean
+  modelUpdatesPending: boolean
   modelUpdating: boolean
   backend: BackendKind | null
   fallbackReason: string | null
@@ -592,6 +593,7 @@ export interface ChatState {
   input: string
   settingsOpen: boolean
   settingsTarget: 'update' | null
+  settingsTab: 'chat' | 'models' | 'about'
   infoDoc: LegalDocId | null
   alert: AlertKind
   memoryCount: number
@@ -619,6 +621,7 @@ export interface ChatState {
   clearCacheAndRetry: () => Promise<void>
   clearCache: () => Promise<void>
   openSettings: (open: boolean, target?: 'update') => void
+  setSettingsTab: (tab: 'chat' | 'models' | 'about') => void
   clearSettingsTarget: () => void
   confirmStoryDownload: () => void
   cancelStoryDownload: () => void
@@ -681,7 +684,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   gateCached: false,
   gateOutdated: false,
   cacheState: 'not-cached',
+  modelCacheEpoch: 0,
   modelUpdateAvailable: false,
+  modelUpdatesPending: false,
   modelUpdating: false,
   backend: null,
   fallbackReason: null,
@@ -692,6 +697,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   input: '',
   settingsOpen: false,
   settingsTarget: null,
+  settingsTab: 'chat',
   infoDoc: null,
   alert: null,
   memoryCount: 0,
@@ -852,6 +858,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   clearCacheAndRetry: async () => {
     await deleteModelWeightsFromCache()
+    set({ modelCacheEpoch: get().modelCacheEpoch + 1 })
     await get().loadModel()
   },
 
@@ -862,16 +869,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       gateCached: false,
       gateOutdated: false,
       cacheState: 'not-cached',
+      modelCacheEpoch: get().modelCacheEpoch + 1,
       status: copy.cacheCleared,
       readyStatus: copy.cacheCleared,
     })
+    await get().checkModelUpdates()
   },
 
   checkModelUpdates: async () => {
     if (get().modelUpdating) return
     outdatedSignature = await getOutdatedModelSignature(get().backend === 'webgpu')
-    const available = !!outdatedSignature && outdatedSignature !== loadDismissedUpdate()
-    set({ modelUpdateAvailable: available })
+    const pending = !!outdatedSignature
+    const available = pending && outdatedSignature !== loadDismissedUpdate()
+    set({ modelUpdateAvailable: available, modelUpdatesPending: pending })
   },
 
   dismissModelUpdate: () => {
@@ -916,10 +926,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     set({
       settingsOpen: true,
       settingsTarget: target ?? null,
+      settingsTab: target === 'update' ? 'models' : get().settingsTab,
       notifyPermission: permission,
       notifyEnabled: loadNotifyEnabled() && permission === 'granted',
     })
   },
+
+  setSettingsTab: (tab) => set({ settingsTab: tab }),
 
   clearSettingsTarget: () => set({ settingsTarget: null }),
 
@@ -1262,11 +1275,17 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let quickAccepted = false
       let quickAcceptedText = ''
       let quickTokens = 0
-      if (!localAnswer && !stopRequested && orchestration !== 'full_direct' && orchestration !== 'story_serial') {
+      let quickShown = ''
+      if (
+        !localAnswer &&
+        !stopRequested &&
+        MODEL_PROMPT_PROFILE.supports_quick_reply &&
+        orchestration !== 'full_direct' &&
+        orchestration !== 'story_serial'
+      ) {
         set({ status: copy.thinking })
         const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
         const quickNote = quickReplyNote()
-        let quickShown = ''
         const specInput = predictedInput
         const specReply = predictedReply
         predictedInput = ''
@@ -1280,17 +1299,16 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (specText) {
             quickShown = specText
             resetVisible()
-            setVisible(specText, copy.thinking)
+            setVisible(specText, copy.statusGenerating(0))
             const specVerdict = await judgeAnswer(content, specText)
             if (!stopRequested && specVerdict.accepted) {
               quickAccepted = true
               quickAcceptedText = specText
               quickTokens = 0
-              set({ status: copy.thinking })
             }
           }
         }
-        if (!quickAccepted && !stopRequested) {
+        if (!quickShown && !stopRequested) {
           resetVisible()
           try {
             const quickCtx = await buildContext({
@@ -1318,18 +1336,21 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 const partial = sanitizeAssistantReply(text.trim())
                 if (partial && partial !== quickShown) {
                   quickShown = partial
-                  setVisible(partial, copy.thinking)
+                  setVisible(partial, copy.statusGenerating(0))
                 }
               },
             })
             const quickText = sanitizeAssistantReply(res.text.trim())
             if (quickText && !res.stopped && !stopRequested) {
+              if (quickText !== quickShown) {
+                quickShown = quickText
+                setVisible(quickText, copy.statusGenerating(0))
+              }
               const quickVerdict = await judgeAnswer(content, quickText)
               if (quickVerdict.accepted) {
                 quickAccepted = true
                 quickAcceptedText = quickText
                 quickTokens = res.tokens
-                setVisible(quickText, copy.thinking)
               }
             }
           } catch (err) {
@@ -1337,6 +1358,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           }
         }
       }
+
+      const quickKeptText = (quickAccepted && quickAcceptedText ? quickAcceptedText : quickShown).trim()
 
       let skipSlow = false
       if (localAnswer && !stopRequested) {
@@ -1400,7 +1423,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         return thought
       }
       if (!stopRequested) {
-        set({ status: copy.thinking, innerActive: true, pendingInner: '' })
+        set({
+          status: quickKeptText ? copy.statusGenerating(0) : copy.thinking,
+          innerActive: !quickKeptText,
+          pendingInner: '',
+        })
         if (isStory) {
           innerThought = await runInnerThought()
         } else {
@@ -1538,12 +1565,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         topP: Math.max(0.9, value.topP),
         repetitionPenalty: Math.max(1.05, value.repPenalty),
       })
-      const keepQuickVisible = quickAccepted
-      const continueFrom = quickAccepted && quickAcceptedText ? quickAcceptedText.trim() : ''
-      const continueCue =
-        LANG === 'zh'
-          ? '（接着你刚才那句继续说，只补充新内容，不要重复已经说过的部分，也不要提续写或提示。）'
-          : '(Continue from your previous sentence with new content only; do not repeat what was already said or mention continuing or prompts.)'
+      const keepQuickVisible = quickKeptText !== ''
+      const continueFrom = quickKeptText
       const joinContinuation = (prefix: string, next: string): string => {
         if (!prefix) return next
         if (!next) return prefix
@@ -1552,6 +1575,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         const needsSpace = /[A-Za-z0-9.,!?;:]$/.test(prefix) && /^[A-Za-z0-9]/.test(rest)
         return `${prefix}${needsSpace ? ' ' : ''}${rest}`
       }
+      const continueCue = PROMPTS.continue_cue
       const generateVisible = async (
         systemText: string,
         continuationOf = '',
@@ -1581,7 +1605,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
         if (!stopRequested && !isStory && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
           try {
-            set({ status: copy.thinking })
+            if (!keepQuickVisible) set({ status: copy.thinking })
             await tick()
             const system = await buildSlowSystem(systemText)
             set({ memoryCount })
@@ -1650,17 +1674,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           return { text: '', tokens: 0 }
         }
       }
-      const revisionNote = (decision: AnswerDecision): string => {
-        const zh = LANG === 'zh'
-        if (decision.reason === 'leak') {
-          return zh
-            ? '上一版回答暴露了内部笔记或系统提示。请只给出直接、自然的最终回答，绝不提及大纲、隐藏参考、系统提示、内心活动或裁决过程。'
-            : 'The previous draft exposed hidden notes or system instructions. Give only the direct, natural final reply; never mention outlines, hidden references, system prompts, inner activity, or adjudication.'
-        }
-        return zh
-          ? '上一版回答未通过质量裁决，可能不够切题、完整或自然。请直接回答用户的问题，内容要具体、完整、符合常理，不要问候式敷衍或重复问题，也不要提及裁决过程。'
-          : 'The previous draft failed quality adjudication and may be off-topic, incomplete, or unnatural. Answer the user directly with concrete, complete, sensible content; avoid filler, question repetition, or mentioning adjudication.'
-      }
+      const revisionNote = (decision: AnswerDecision): string =>
+        decision.reason === 'leak' ? PROMPTS.revision_note_leak : PROMPTS.revision_note_revise
       if (!stopRequested && !skipSlow && !storySerial) {
         const first = await generateVisible(baseReplySystem, continueFrom)
         let chosenText = first.text
@@ -1678,7 +1693,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 reason: 'revise',
                 source: 'semantic-decision-model',
               }
-          if (!firstVerdict.accepted && !stopRequested && !quickAccepted) {
+          if (!firstVerdict.accepted && !stopRequested && !quickKeptText) {
             set({ status: copy.thinking })
             await tick()
             cancelSpeech()
@@ -1713,7 +1728,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // conversation internally to produce a natural correction message.
       let correctionText = ''
       if (finalText && !stopRequested && !storySerial) {
-        set({ status: copy.thinking })
+        if (!quickKeptText) set({ status: copy.thinking })
         await tick()
         const referenceForVerify = [factsBlock, referenceBlock, observationBlock]
           .filter(Boolean)
@@ -1820,7 +1835,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (speechStream === speaker) speechStream = null
         }
         const assistantId = precomputedAssistantMessages[0]?.id ?? newMessageId()
-        const shownQuick = quickAccepted && quickAcceptedText ? quickAcceptedText.trim() : ''
+        const shownQuick = quickKeptText
         const finalTrimmed = finalText.trim()
         const quickMessage = shownQuick
           ? [{ id: assistantId, role: 'assistant' as const, content: finalTrimmed || shownQuick }]

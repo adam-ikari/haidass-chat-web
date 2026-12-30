@@ -335,20 +335,13 @@ export async function deleteModelWeightsFromCache(): Promise<boolean> {
   if (!cache) return false
   let removed = false
   try {
-    const base = weightsBaseUrl()
-    const embed = embedBaseUrl()
-    const modelBase = new URL(MODEL_BASE, window.location.href).href
+    // `haidass-model-v1` is a dedicated model cache: main weights, embeddings,
+    // optional models, resumable chunks, metadata and external mirror URLs.
+    // Clear every entry so cache-clear also covers localBase story assets and
+    // all configured download hosts (hf-mirror, Hugging Face, ModelScope).
     for (const req of await cache.keys()) {
-      if (
-        req.url === base ||
-        req.url.startsWith(`${base}?`) ||
-        req.url.startsWith(modelBase) ||
-        req.url.startsWith(embed) ||
-        req.url.startsWith('https://huggingface.co/') || req.url.startsWith('https://hf-mirror.com/')
-      ) {
-        await cache.delete(req)
-        removed = true
-      }
+      await cache.delete(req)
+      removed = true
     }
   } catch {
     // ignore cache access failures

@@ -1,4 +1,5 @@
-import { LANG, MODEL_KEY } from './config'
+import { MODEL_KEY } from './config'
+import { PROMPTS, renderStoryReplyPrompt } from './prompt-config'
 
 export type TurnIntent =
   | 'greeting'
@@ -279,16 +280,12 @@ export function observeBackgroundThought(text: string): void {
 
 /** Shared conversational style for the local model; no canned replies. */
 export function buildChatSystem(): string {
-  return LANG === 'zh'
-    ? '像平时聊天那样自然接话，像熟人发消息一样口语化，直接回应对方最后一条消息。通常说一到三句，给出具体、新的内容；不要复述或改写对方的话，不要重复自己说过的句子，不说客服套话，不列清单、不总结，也不编造对方没说过的话。'
-    : 'Reply like everyday conversation: natural, casual, and direct to the last message. Usually one to three sentences with concrete, new content; do not repeat or paraphrase the other person, do not repeat your own earlier sentences, and skip customer-service clichés, lists, summaries, or invented details.'
+  return PROMPTS.reply_system
 }
 
 /** Private inner-activity instruction: the model thinks before replying. */
 export function buildInnerSystem(): string {
-  return LANG === 'zh'
-    ? '先在心里用第一人称冒出一两句真实反应和想法，想想对方这句话让你在意什么、想追问什么；只写内心想法，不对对方说话。'
-    : 'First let one or two real reactions or thoughts arise in first person about what the other person said and what you want to ask; write only your private thoughts, not a reply.'
+  return PROMPTS.inner_system
 }
 
 /**
@@ -302,24 +299,17 @@ export function buildReplySystem(): string {
 
 /** Jev-routed story phase 1: outline and setting only, shown as inner activity by default hidden. */
 export function buildStoryOutlineSystem(): string {
-  return LANG === 'zh'
-    ? '请用中文写一个故事的开头，必须以“从前”开头，第一句直接进入情节，像给小朋友讲故事那样自然、具体，不超过 45 字；只写故事开头，不要标题、大纲、设定、解释或引号。'
-    : 'Write the opening of a story: one or two sentences that enter the action directly, natural and concrete, under 30 words. Start with "Once upon a time". Write only the opening, with no title, outline, notes, explanation, or quotation marks.'
+  return PROMPTS.story_outline_system
 }
 
 /** Story phase 2: stream the actual story from the private outline. */
 export function buildStoryReplySystem(outline: string): string {
-  const base = buildChatSystem()
-  return LANG === 'zh'
-    ? `${base}\n下面是刚才想好的故事大纲和设定，请据此用自然口语把故事讲完整；讲得具体、有画面感，结尾自然收住，不要提到大纲、设定、内心活动或提示词：\n${outline}`
-    : `${base}\nHere is the story outline and setting you just sketched. Use it to tell the whole story naturally and vividly, then end it cleanly. Do not mention the outline, setting, inner activity, or prompts:\n${outline}`
+  return renderStoryReplyPrompt(outline)
 }
 
 /** Background candidate generation: say one natural opening line, no preset scene. */
 export function buildProactiveCandidateSystem(): string {
-  return LANG === 'zh'
-    ? '你是“闲聊”，此刻正在和对方聊天。你想主动说点什么，就直接用日常口语说出那句消息，像平时发消息一样；不要解释、不要评价、不要提到“发消息”“发这句”“句子”“开口”或“想法”，不要写角色名、引号或换行。'
-    : 'You are Small Talk chatting with someone. If you want to speak first, write the exact message you would send in everyday language; do not explain, comment, or mention sending, a message, a sentence, speaking up, or a thought, and do not include a speaker label, quotes, or line breaks.'
+  return PROMPTS.proactive_candidate_system
 }
 
 /** Clear the consumed background thought after a proactive message. */

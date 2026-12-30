@@ -11,6 +11,7 @@ export function Header() {
   const busy = useChatStore((s) => s.busy)
   const messages = useChatStore((s) => s.messages)
   const settingsOpen = useChatStore((s) => s.settingsOpen)
+  const modelUpdatesPending = useChatStore((s) => s.modelUpdatesPending)
   const openSettings = useChatStore((s) => s.openSettings)
   const requestNewChat = useChatStore((s) => s.requestNewChat)
 
@@ -57,7 +58,16 @@ export function Header() {
               aria-label={copy.settings}
               aria-expanded={settingsOpen}
             >
-              <Settings2 className="size-4" aria-hidden="true" />
+              <span className="relative inline-flex">
+                <Settings2 className="size-4" aria-hidden="true" />
+                {modelUpdatesPending ? (
+                  <span
+                    className="absolute -top-1 -right-1 size-2 rounded-full bg-destructive ring-2 ring-background"
+                    aria-hidden="true"
+                    data-settings-update-dot
+                  />
+                ) : null}
+              </span>
               <span className="hidden sm:inline">{copy.settings}</span>
             </Button>
           </div>

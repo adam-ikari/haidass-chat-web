@@ -12,3 +12,5 @@ frontend/public/model/
 frontend/public/model-zh/
 frontend/public/model-embed-zh/
 frontend/public/model-embed-en/
+
+agent-runtime/target/

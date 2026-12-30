@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-30T07:59:18"
+updated: "2026-12-30T13:04:22"
 ---
 
 <!-- compiled_truth -->
@@ -34,7 +34,7 @@ updated: "2026-12-30T07:59:18"
 - **真实内心活动（与可见对话隔离）**：每轮先用 `buildInnerSystem()` 生成私密第一人称内心反应，最多 120 tokens，存 `hd-convo-<key>` 的 `innerThought` / `innerThoughts`（≤5）。**默认完全隐藏：不显示、不写聊天记录/记忆、不注入普通回复/通知**；可见回复用干净的 `buildReplySystem()` 生成。例外：后台持续思考产生的 `backgroundThought` 是候选主动消息（不是内心独白），只交给 Jev 判断是否发送，不直接展示；消费或否决后清空。`INNER_LEAK_RE` 过滤“内心想法/思考过程/提示词/上下文”等泄漏句。
 - **后台持续思考**：开启主动对话时，空闲/输入中由 fast Worker 预测用户下一句、预生成短回复（命中时复用）并生成候选主动消息；候选经提示词约束与 `sanitizeProactiveReply` 清洗（拒绝“发这句/直接发/这句话”等元话语与泄漏）。按最近消息与输入草稿组成上下文签名，签名未变化时不重复推理，只按 15 秒空闲间隔检查；消息/输入变化后重新运行。对话、主动对话、打断、下载结束后恢复调度；失败指数退避（上限 60 秒），不再连续两次失败永久停止。
 - **主动对话由 Jev 判断候选**：静默达到频率后，本地 Jev 语义判断器 `decideProactive(backgroundThought, 最近聊天)` 判断这个具体候选话术此刻是否适合发送；wait、无候选或判断不可用则保持安静并清空候选。不预设对话场景、固定方向或二次自由生成；`speak` 后直接发送清洗后的候选原文（仅做去重与安全检查）。设置说明已更新为“持续后台思考并根据当前想法判断是否适合主动开口”。
-- **已说出去的话不删除，只能接着说**：用户消息展示后不回滚；打断保留当前用户消息与已显示的部分回复；出错保留当前消息与已显示片段，不恢复输入框。快答被采纳后就是该轮助手回复前缀，完整回答必须从该前缀继续（历史含 assistant 快答 + 内部续写 cue），流式显示始终为“快答 + 新增内容”，最终合并为**一条**助手消息，不追加第二条重复回复；若快答续写未通过裁决也不再重生成覆盖。纠正/补充只能追加；计算模型未缓存时保留已发送用户消息，确认下载后用 `send(text, true)` 续跑不重复添加用户消息。
+- **已说出去的话不删除，只能接着说**：用户消息展示后不回滚；打断保留当前用户消息与已显示的部分回复；出错保留当前消息与已显示片段，不恢复输入框。快答被采纳后就是该轮助手回复前缀，完整回答必须从该前缀继续（历史含 assistant 快答 + 内部续写 cue），流式显示始终为“快答 + 新增内容”，最终合并为**一条**助手消息，不追加第二条重复回复；若快答续写未通过裁决也不再重生成覆盖；快答一旦显示就保留，完整回答若不以前缀开头则追加为第二条消息，不再删除快答；快答存在时不再显示“正在思考”。纠正/补充只能追加；计算模型未缓存时保留已发送用户消息，确认下载后用 `send(text, true)` 续跑不重复添加用户消息。
 - **调试开关**：`Settings.debugShowInner`（默认 false，持久化 `hd-settings-<key>`，设置“调试”区开关，zh “在时间线显示内心活动”，en “Show inner activity in timeline”）。打开后：ChatArea 在每条助手消息前按 `hd-inner-<key>` 映射（消息 id→内心活动，≤100 条）显示虚线“内心活动 · 调试”注记；生成时阶段1把内心活动逐 token 实时显示为独立注记，阶段2在下方再流式显示回复；关闭后隐藏所有内心注记。仍不进入聊天记录/提示词/通知/语音。
 - `dialogue.ts` 清洗：`AI_SELF_RE` 过滤 AI 自我暴露；“`REPLY_ECHO_RE`”过滤提示词回声；`INNER_LEAK_RE` 过滤内心想法/上下文泄漏；空结果不显示、无兜底模板。
 - 纯 emoji：清洗保留 emoji；不按关键词映射；助手纯 emoji 保留上下文；ChatArea 44–48px 显示。
@@ -225,4 +225,16 @@ updated: "2026-12-30T07:59:18"
   kind: decision
   summary: "同步模型大小与缓存说明按配置动态计算（中文 254 MB / 英文 262 MB）"
   source: "2026-12-30 BGE base 升级"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T13:00:48
+  kind: reversal
+  summary: "用户报“你是谁”回复被改写两次后删除、有快答后仍显示正在思考：已从正常回复清理移除 AI_SELF_RE（保留主动消息过滤），快答一旦显示即保留且跳过重复重写，快答存在时不再显示正在思考；本地/外部模型 prompt 改为按模型档案外置。对应 Rust agent-runtime crate 已拆分。"
+  source: "frontend/src/lib/dialogue.ts, frontend/src/store/useChatStore.ts, agent-runtime/, frontend/config/models/"
+  affects: [local-chat-product-experience]
+
+- time: 2026-12-30T13:04:22
+  kind: decision
+  summary: "同步身份回复保留、快答不删除/不显示思考、外部模型 prompt 配置"
+  source: "frontend/src/lib/dialogue.ts, frontend/src/store/useChatStore.ts, agent-runtime/, frontend/config/models/"
   affects: [local-chat-product-experience]

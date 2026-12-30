@@ -2,6 +2,8 @@
 
 在浏览器里聊天：中文/英文各用一套本地对话模型，加上本地 BGE 记忆检索模型；不用注册，聊天记录、记忆和设置保存在浏览器里。
 
+本项目是**通用全双工异步实时长思维链 agent 运行时的外壳**：`agent-runtime/` 是 Rust 运行时本体，当前这个“闲聊”浏览器应用是外壳的实验宿主；后续路线图以 agent 运行时为主，见 [docs/agent-runtime-roadmap.md](docs/agent-runtime-roadmap.md)。
+
 - 英文对话模型：`DALabCommunity/Haidass-Chat-2.0-146M`
 - 中文对话模型：`DALabCommunity/Haidass-Chat-2.0-146M-zh`
 - 记忆与路由模型：`Xenova/bge-base-zh-v1.5`（768 维）/ `Xenova/bge-base-en-v1.5`（768 维）
@@ -26,7 +28,7 @@
 - **浏览器通知**：需用户授权；页面在后台时对新回复或主动消息显示系统通知。仅页面打开时可用，关闭页面后不会推送或主动发起（纯静态站无服务端推送）。存 `hd-notify-<key>`。
   - 主动计时与频率：高 30 秒 / 中 2 分钟 / 低 10 分钟；开启后无用户输入会持续积累新想法并重置间隔，发送消息重置计时。
 - **本地计算**：`calculator.ts` 使用正式 lexer、递归下降数值 parser 和单变量多项式 linear/quadratic solver，不使用正则关键词/句式匹配，也不使用 `eval` / `Function`；支持算术、幂、阶乘、括号、隐式乘法、常见数学函数、常量、取模和一元一次/二次方程。Jev `calc` 路由且本地解析成功时直接以计算结果作为可见回复，不写入记忆、内心活动或聊天记录；解析器覆盖不了的自然语言问题回退主模型。`code_calc` 路由仍按需使用小型计算模型与 Lua 沙箱。
-- **去 AI 味与连续对话**：`buildChatSystem` 不再使用第二人称角色设定，改为“像平时聊天一样，短句具体、只回应最后一条消息、记得刚聊过的内容、不说客服套话、不列清单/总结、不编造对方没说过的话”；`sanitizeAssistantReply` 除原有泄漏/AI 自述/提示词回声过滤外，新增删除“刚才那版/上一版/草稿/没看到之前/你记混了/补一下刚才”以及“希望这对你有帮助、很高兴为您服务”等套话（只删句子，不生成或替换成固定回答；所有回复仍由模型生成）。Jev `answer` 原型加入这类指代错乱/归咎用户的失败样例，触发重写；首候选为空或被过滤空时也会重写。
+- **去 AI 味与连续对话**：`buildChatSystem` 不再使用第二人称角色设定，改为“像平时聊天一样，短句具体、只回应最后一条消息、记得刚聊过的内容、不说客服套话、不列清单/总结、不编造对方没说过的话”；`sanitizeAssistantReply` 去掉对正常回复的 AI 自述过滤（用户问“你是谁”时保留真实回答），保留泄漏/提示词回声过滤，并删除“刚才那版/上一版/草稿/没看到之前/你记混了/补一下刚才”以及“希望这对你有帮助、很高兴为您服务”等套话（只删句子，不生成或替换成固定回答；所有回复仍由模型生成）。Jev `answer` 原型加入这类指代错乱/归咎用户的失败样例，触发重写；首候选为空或被过滤空时也会重写；不再因为“我是 AI 助手”这类身份回答把整条回复删空。
 - **类 Jev 语义路由**：`decision.ts` 复用本地 BGE 嵌入，对离线生成的多组原型句向量（`decision-vectors.ts`）做余弦打分，一次回答多个结构化问题：路由 `chat|calc|story|code_calc`、是否使用知识包、是否观察图片、复杂度 1–5，并给出各项概率/置信度与原始分差；低置信度时仲裁回退到聊天。生成前还输出动态编排 `orchestration`：`quick_only|quick_then_full|full_direct`（低置信度保守回退 `quick_then_full`；故事固定 `story_serial`，涉及计算/知识检索/图片观察时至少 `quick_then_full`）。`quick_only` 且快回答通过裁决时直接作为最终回答；`quick_then_full` 先展示通过裁决的快回答，再生成完整回答并替换；快回答由大模型先生成短候选（≤36 token），Jev 对（用户问题、候选）做 `accept|revise|leak` 裁决后才展示，未通过不展示。计算求值/小型代码模型沙箱、知识库检索、图片观察作为后台任务与快回答并行，进入完整回答前汇合结果；不再阻塞首屏。完整回答生成后同样经 Jev 裁决，不通过则用隐藏指令重写一次并二次裁决，两个候选都未通过时按接受概率减泄漏风险分择优。回答保存前再经 Jev `verify` 判断正确性（`correct|incorrect`；含数值事实与计算结果的数字一致性兜底）；判定错误时内部追加一轮“上一版回答 + 隐藏纠错提示”的对话继续生成修正，把修正作为后续助手消息追加到时间线，再次经回答裁决后保存；整个过程不在界面暴露技术细节或裁决过程。没有关键词、正则或字符匹配路由；没有网络请求或云端模型。`decision-vectors.ts` 按 BGE 模型分别保存 int8 量化原型向量；没有 BGE 时回退到 token embedding 运行时生成原型向量。
 - **故事流程**：路由为 `story` 时由 Jev 给出 `story_serial` 编排。中文优先使用独立的故事小模型 TinyStoriesAdv_92M（本地 int8 ONNX，约 96 MB，按需确认下载并缓存，与慢速聊天模型分离；可在设置里删除）；先用基础模型生成以“从前”开头的短开头，再由故事模型在独立 Web Worker 中分段流式续写为多条助手消息（不阻塞界面与语音），每段可被说话或输入打断，最终正文逐条保存并写入故事记忆。未下载或英文场景回退基础引擎单段生成。标题、大纲/设定与提示词不进入可见回复。`INNER_LEAK_RE` 过滤泄漏句。
 - **本地知识包**：`frontend/public/knowledge/manifest.json` 列出可安装包（`guide-zh` / `guide-en` 标记 `essential: true`，JSONL 每条含 `id/title/text/source/version` 字段，不含许可字段），当前语言必要包显示为“基础知识库”/“Basic knowledge base”，首次加载时自动安装，完成后写 `hd-essential-knowledge-<lang>` 标记；之后加载时若已安装版本与 manifest 版本不同会自动更新并保留原启用状态，用户删除后不会因标记而静默重装；任何 guide 内容或字节数变化都必须同步提升 manifest 与 JSONL 行的版本号。下载后正文与 BGE 向量存入 IndexedDB `haidass-knowledge-v1`，其他知识包可在设置里安装、启用/停用、更新、删除；只在路由判断为需要知识时检索 top-3（BGE 余弦阈值 0.42），带标题/来源/版本作为隐藏参考注入 system，不写记忆、内心活动或聊天记录。许可信息不在知识包内容或界面中展示，只在设置的“许可证说明”入口查看。字节数与字段校验失败不会写入；删除会移除包与条目。
@@ -35,13 +37,13 @@
 - **全双工本地生成**：主模型由 `chat-worker` 独占一份权重；`engine/backend.ts` 用能力协商注册表按 WebGPU→WASM 顺序加载 `EngineModel`，worker 不再含后端硬分支。WebGPU 用 `WebGpuModel` 共享 `w0/w1` 权重与 compute pipelines，创建 `chat`/`stage` 两个 `WebGpuSession`（各自持有 KV、激活、scores、readback、位置）；WASM 由 Rust 会话表共享同一线性内存权重区，只为每个会话分配 KV/scratch/位置。`chat` 与 `stage` 是独立队列与独立会话，主线程通过增量 token（token id）和 `cancel` 消息驱动；非故事轮的私密内心活动在 `stage` lane 与 `chat` lane 的可见回复并行生成，故事大纲仍等待后再续写；`slow-worker` 独立持有慢模型权重与 KV，token 改为 delta 文本并返回 `cancelled` 与取消延迟。可见流式文本仅渲染稳定片段（句末或较长分句）并保持 append-only，未稳定草稿不显示；TTS 在语音流内部维护最多 3 条 utterance 的有界队列，按 `onend` 串行播放，超限丢弃最旧并在打断时清空。引擎 prefill 周期性让出事件循环以响应取消；取消会停在 tokens 之间并重置当前会话，不是只隐藏输出。`turn-state.ts` 维护显式阶段与 append-only 已显示文本，`turn-commit.ts` 以 turn id 幂等串行提交聊天记录/内心活动/记忆/通知；`input-session.ts` 记录输入/语音草稿修订；`stream-metrics.ts` 记录首 token 延迟、总耗时、取消确认延迟、排队等待、并发标记、堆内存和丢弃 token 数（`window.__smallTalkMetrics()`）。
 - **按需小型计算模型与 Lua 沙箱**：只有语义路由为 `code_calc` 且模型已缓存时，才单轮运行 `SmolLM2-135M-Instruct`（int8，约 139 MB，限制最多 24 个新 token、20 秒超时，调用后立即释放 pipeline）。模型按 few-shot 写一小段 Lua 代码，经清洗后交给 wasmoon Lua 5.4 WASM 沙箱（`public/lua/glue.wasm`，约 272 KB；总包约 423 KB）执行：沙箱环境只暴露数学/字符串/表/基础函数与 `print` 捕获，不提供 `os`、`io`、`debug`、`package`、`require`、`dofile` 或宿主 JS 桥；用调试钩子限制约 300 万条指令、输出 600 字符、外层 2 秒超时，每次创建并关闭引擎。用户输入的文字只作为题目，不当作代码执行；沙箱结果作为隐藏事实，若失败则回退本地求值器。选 Lua 而非 QuickJS 的依据：wasmoon 解包约 459 KB（wasm 272 KB + JS 152 KB），小于 quickjs-emscripten-core 795 KB + wasmfile 650 KB 等组合；亦评估过“只会 JS/Lua”的轻量模型：JS 微调（SmolLM2-135M JS，269 MB safetensors、无明确许可）与 Lua/Luau 模型（`rohinp/lua-codegen-model` 359 MB+，Luau 0.5B–30B）都不满足 <151 MB 且非合规 ONNX；通用小模型 LaMini-T5-77M 与 SmolLM2-135M 生成 Lua 不可靠，浏览器 WASM 兼容性最终决定选型：`Falcon-H1-Tiny-Coder-90M` 的 q4f16 在浏览器 WASM 下报 `Kernel not found`，q4 在 WASM 下报缺少 `GatherBlockQuantized`，WebGPU 在无头 SwiftShader 下也因 buffer map 失败；因此改用标准算子、能在浏览器 WASM 运行的 `SmolLM2-135M-Instruct` int8（约 139 MB，Apache-2.0，仍小于主模型 151 MB），对直接算式可生成合法 Lua，复杂题失败时由本地求值器兜底。
 - **图片与可选视觉观察**：Composer 可添加最多 4 张图片（单张 ≤12 MB），仅发图片也可发送；Blob 存 IndexedDB `haidass-attachments-v1`，消息与最近 100 条聊天记录只保存附件元数据并在时间线显示缩略图。未下载/未启用视觉模型时不会自动下载，只提示大小；首次在设置点击确认后下载 `SmolVLM-256M-Instruct` q4f16（约 194 MB），启用状态存 `hd-vision-enabled-<key>`。只有启用且已缓存时才观察第一张图，生成短观察/OCR 文本作为隐藏参考，不写入记忆或内心活动，限制 64 token/25 秒并释放模型。评估过的替代：SmolVLM-500M 体积约 357 MB+，Moondream2 无合适轻量 ONNX（社区 ONNX 更大），均未采用。
-- **下载与流量提示**：首次必需内容只需确认页一次点击；主模型权重和嵌入大文件按 8 MB Range 分块写入 Cache Storage，中断后下次只请求缺失分块（静态服务不支持 Range 时回退普通流式下载）。额外模型下载由用户点击触发并显示 MB/进度/网络流量提示；小型/视觉模型来自 `https://hf-mirror.com/`（CORS 已验证），缓存键存于 `haidass-model-v1`，清除模型缓存会同时清除 HF 与 hf-mirror 缓存项；知识包随站点静态文件分发。无后台自动更新，下载失败/缓存不完整提示重试，不自动回退云端模型。
+- **下载与流量提示**：首次必需内容只需确认页一次点击；主模型权重和嵌入大文件按 8 MB Range 分块写入 Cache Storage，中断后下次只请求缺失分块（静态服务不支持 Range 时回退普通流式下载）。额外模型下载由用户点击触发并显示 MB/进度/网络流量提示；小型/视觉模型来自 `https://hf-mirror.com/`（CORS 已验证），缓存键存于 `haidass-model-v1`，清除模型缓存会清空整个 `haidass-model-v1`（主模型、嵌入、全部可选模型及 Hugging Face/hf-mirror/ModelScope 下载项），不删除 `haidass-shell-*`、知识包、图片附件或聊天/设置；缓存与存储边界见 [docs/browser-cache-boundaries.md](docs/browser-cache-boundaries.md)。知识包随站点静态文件分发。无后台自动更新，下载失败/缓存不完整提示重试，不自动回退云端模型。
 - **本地模型 token 预算**：不按云端成本压缩回复；默认 `maxNew` 为 512（上限 1024），上下文上限 2048，记忆检索预算提升到 prompt 预算的 25%（上限 480 tokens），让本地模型有足够空间生成完整、自然的多句回复。
 - **纯 emoji 回复**：不使用关键词到 emoji 的映射，也不自动追加表情或表情包；纯 emoji 输出允许，清洗不会丢弃 emoji，ChatArea 以 44–48px 显示独立 emoji 消息，助手 emoji 消息保留在模型上下文中。
 - **离线语音**：语音输入使用本地 Whisper-Tiny 量化 ONNX 模型（Transformers.js WASM，约 43.6 MB，首次确认后下载并缓存；不调用浏览器 SpeechRecognition，也不回退云端）。麦克风以回声消除/降噪/自动增益持续采集，16 kHz 重采样、RMS VAD 分段；说话中约每 900ms 用滑动缓冲产出临时识别并写入输入框，静音 750ms 提交最终识别并自动发送；最长 12 秒强制提交。助手朗读时麦克风保持开启，按文本重叠过滤朗读回声；用户真实说话/输入可打断生成与朗读。朗读仍用 speechSynthesis 按句流式播放；设置与提示文案只描述容量/流量与缓存，不暴露模型名或实现细节。
-- **可信项目组（浏览器本地）**：设置里的“可信项目组”用本地口令加密项目数据并保存到 `localStorage`（`hd-trust-vault-v1`），支持创建项目、成员身份、成员公钥包、白名单增删、ECDH 封装 epoch 密钥与轮换、AES-GCM 加密记录、离线同步包导入/合并、加密备份导出与恢复。私钥只存在加密 vault 和加密备份中，不联网；同步包只含清单、密文、按成员封装的密钥，不含私钥。权限模型为 owner 单签名者，仅当前活跃成员可写入，撤销成员无法解密新 epoch 或把离线新记录合并进新状态。仅本地浏览器/手工复制同步，尚未提供自动网络传输或桌面 owner 服务；路线图与门槛见 [docs/trusted-compute-roadmap.md](docs/trusted-compute-roadmap.md)，阶段 1 审计见 [docs/stage-1-local-audit.md](docs/stage-1-local-audit.md)。
 - **可安装 PWA 与离线**：Service Worker 预缓存应用壳、图标与本地 `ort/` 资产（ONNX Runtime Web）；`/model*` 请求不进入 SW 缓存，由应用自己的 Cache Storage 管理；manifest、tokenizer 也缓存并支持离线回退；已加载模型离线可用。
-- **设置与界面**：设置包含身份、后台主动对话、浏览器通知、对话记忆、可信项目组、下载与缓存、隐私/使用声明/许可；不显示温度、Top-P、生成长度、重复惩罚、后端等技术项（默认温度中文 0.3 / 英文 0.4）。聊天/记忆/设置使用“保存”，下载内容使用“缓存”。支持中英文文案、深浅色、移动端安全区、触控目标 ≥ 44px、可滚动弹窗与吸底操作栏。
+- **Agent 运行时与外部 prompt**：`agent-runtime/` 是通用全双工异步实时长思维链运行时的 Rust 核心，提供可插拔模块（`OutputPolicy`、`QuickReplyPolicy`、`PromptProvider`、`AgentRuntime`）；与具体 agent 无关的 prompt 不写在运行时或 UI 代码里，按模型档案放在 `frontend/config/models/*.json`（含 `model_id`、语言、`supports_quick_reply` 与各阶段 prompt），实验宿主按当前模型加载对应档案。
+- **设置与界面**：设置分为“对话”“模型与下载”“关于”分页（支持键盘方向键切换）；“对话”包含身份、后台主动对话、浏览器通知、对话记忆与调试，“模型与下载”包含下载缓存、知识库、语音与各可选模型（需要更新的模型在设置按钮、分页与模型标题处显示小红点提示），“关于”包含隐私政策、使用声明与许可。不显示温度、Top-P、生成长度、重复惩罚、后端等技术项（默认温度中文 0.3 / 英文 0.4）。聊天/记忆/设置使用“保存”，下载内容使用“缓存”。支持中英文文案、深浅色、移动端安全区、触控目标 ≥ 44px、可滚动弹窗与吸底操作栏。
 - **隐私与合规文案**：应用内弹窗与仓库文档包含隐私政策（GDPR/UK GDPR/瑞士 FADP/加州 CCPA-CPRA/巴西 LGPD/中国 PIPL 权利说明）、使用声明与许可证说明；模型/组件许可见 [LICENSES.md](LICENSES.md)。
 
 ## 演进与形态约束
@@ -109,7 +111,9 @@ cd frontend && npm run dev
 ```
 engine/                  Rust 推理引擎 crate（wasm32 SIMD128）
   src/lib.rs             Haidass 前向推理
-runtime-core/            平台无关 Rust 运行时核心（协议/trait/turn 状态/提交/指标）
+runtime-core/            平台无关 Rust 推理核心（协议/trait/turn 状态/提交/指标）
+agent-runtime/           Rust 通用 agent 运行时（可插拔模块、外部 prompt 配置、对话清理/快答策略）
+frontend/config/models/  按模型配置的外部 prompt 档案（不同模型可独立配置）
 frontend/                React + Vite + Tailwind + shadcn/ui 前端
   public/haidass_engine.wasm   WASM 构建产物
   public/manifest.webmanifest  PWA manifest（图标在 public/icons/）

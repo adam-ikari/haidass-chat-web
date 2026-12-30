@@ -11,6 +11,10 @@ export interface Copy {
   settings: string
   settingsTitle: string
   settingsDesc: string
+  settingsTabLabel: string
+  settingsTabChat: string
+  settingsTabModels: string
+  settingsTabAbout: string
   cacheSectionTitle: string
   cacheCached: (mb: number) => string
   cacheNone: string
@@ -285,7 +289,11 @@ const zh: Copy = {
   newChat: '新对话',
   settings: '设置',
   settingsTitle: '设置',
-  settingsDesc: '管理主动对话、记忆与下载内容。',
+  settingsDesc: '管理对话、模型下载与隐私设置。',
+  settingsTabLabel: '设置分类',
+  settingsTabChat: '对话',
+  settingsTabModels: '模型与下载',
+  settingsTabAbout: '关于',
   cacheSectionTitle: '下载与缓存',
   cacheCached: (mb) => `已缓存（约 ${mb} MB），下次不用重新下载`,
   cacheNone: '未缓存',
@@ -574,7 +582,11 @@ const en: Copy = {
   newChat: 'New chat',
   settings: 'Settings',
   settingsTitle: 'Settings',
-  settingsDesc: 'Manage proactive chat, memory and downloaded content.',
+  settingsDesc: 'Manage conversation, model downloads and privacy settings.',
+  settingsTabLabel: 'Settings sections',
+  settingsTabChat: 'Chat',
+  settingsTabModels: 'Models & downloads',
+  settingsTabAbout: 'About',
   cacheSectionTitle: 'Downloads & cache',
   cacheCached: (mb) => `Cached (about ${mb} MB) for next time`,
   cacheNone: 'Not cached',

@@ -1,0 +1,55 @@
+# 通用全双工异步实时长思维链 Agent Runtime 路线图
+
+日期：2026-12-30
+
+## 第一性原理
+
+- **项目定位**：本项目是**通用全双工异步实时长思维链 agent 运行时的外壳**；运行时本体在 `agent-runtime/`，当前 `frontend`（闲聊 / Small Talk）是外壳的实验宿主。
+- **全双工异步实时**：运行时不假设“用户问完再想再答”的同步回合；它要同时接收流式输入、语音/文本事件、打断、后台推理与新消息排队，在异步事件循环中维护可取消、可续接的回合与多 lane（对话/舞台/工具）执行。
+- **长思维链**：私密思考、裁决、校验与最终可见回复分离；长 CoT 状态可持久化/恢复/压缩，但默认不泄漏到可见回复、记忆或通知；策略由可插拔模块与外部配置决定。
+- **运行时要通用**：agent runtime 负责与平台无关的回合策略、输出清理、快答续写、模块编排；不依赖 React、浏览器 `localStorage`、具体 UI 或某个模型。
+- **Rust 是运行时实现语言**：`agent-runtime/` 为 Rust crate，目标同时编译到原生桌面与 wasm；`runtime-core/` 继续提供平台无关的推理协议、trait、turn 状态与指标，`engine/` 是具体推理引擎。
+- **Prompt 外部配置**：与具体 agent 无关的 prompt 不写死在运行时或 UI 代码；按模型档案外置为 JSON，由宿主按当前模型加载。不同模型有不同的 prompt 需求，不假设所有模型共用同一套文案。
+- **模块可插拔**：输出清理、快答策略、prompt 来源通过 trait 注册到 `AgentRuntime`；后续模型适配、裁决/校验、记忆、工具等也以模块接入，运行时只编排标准接口。
+
+## 已拆分（当前）
+
+`agent-runtime/`（Rust）：
+
+- `language.rs`：`Language`（zh/en）。
+- `dialogue.rs`：回复/主动消息清理；正常回复保留“我是 AI 助手”等身份回答，不因问“你是谁”删除整条回复；主动消息仍过滤 AI 自述/元话语。
+- `quick_reply.rs`：快答保留与续写拼接规则。
+- `prompts.rs`：`PromptConfig`、`ModelPromptProfile` 外部配置解析；包含 `supports_quick_reply` 等模型能力字段。
+- `module.rs`：可插拔 `AgentModule`、`OutputPolicy`、`QuickReplyPolicy`、`PromptProvider` 与 `AgentRuntime` 注册/编排；内置 `DialogueSanitizer`、`PrefixQuickReplyPolicy`、`ProfileRegistry`。
+
+外部配置：
+
+- `frontend/config/models/haidass-chat-2.0-146m-zh.json`
+- `frontend/config/models/haidass-chat-2.0-146m-en.json`
+
+实验宿主当前状态：`frontend` 已从这些外部档案加载 prompt，并按 `model_id`/模型键选择；但完整回合编排（模型调用、记忆、裁决、工具）仍在浏览器 TypeScript store 中，下一阶段通过 wasm/原生绑定迁入 `AgentRuntime`。
+
+## 后续阶段
+
+### 阶段 A：运行时边界稳定
+
+- 用外部配置覆盖 prompt、模型能力与阶段策略；实验宿主不再内嵌 agent 无关 prompt。
+- 明确插件接口：模型适配、输出策略、快答策略、裁决/校验、记忆/检索、工具调用；每个模块独立注册，可替换、可组合。
+- 明确异步事件与 lane 接口：流式输入、打断/取消、新消息排队、stage/chat 并发、长思维链状态恢复；运行时不含 UI/存储/网络依赖，宿主注入平台能力。
+
+### 阶段 B：实验宿主接入 Rust 运行时
+
+- 将 `agent-runtime` 编译为 wasm，实验浏览器宿主通过绑定调用 Rust 的回合策略/清理/快答/异步事件模块。
+- 桌面宿主复用同一 crate；模型与存储通过适配器注入，外壳只负责呈现与平台能力。
+- 移除浏览器端重复实现，保留可观察的流式事件、打断/续接与可验证的边界测试。
+
+### 阶段 C：多模型档案与能力协商
+
+- 每个模型档案独立描述 prompt、语言、快答/内心活动/故事等能力与采样约束。
+- 运行时根据模型能力选择策略，而不是全局假设；模型更新时档案可独立演进。
+- 增加真实模型对照测试（同一问题不同模型档案的输出/清理/续写一致性）。
+
+### 阶段 D：通用 agent 模块
+
+- 记忆、身份、知识、工具、裁决/校验模块化；默认本地、可插拔、可审计。
+- 同一 runtime 服务多个宿主/人格；私密状态由宿主存储适配器提供。

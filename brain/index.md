@@ -1,7 +1,8 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-30T04:32:05.327Z._
+_Auto-generated. Last updated 2026-12-30T05:04:22.257Z._
 
+- [agent-runtime](pages/agent-runtime.md) — category: decision | tags: [agent, runtime, rust, full-duplex, long-cot, prompts] | ## 定位
 - [first-run-onboarding](pages/first-run-onboarding.md) — category: decision | tags: [onboarding, download, knowledge, permissions] | ## 首次下载
 - [frontend-webgpu-duplex](pages/frontend-webgpu-duplex.md) — category: decision | tags: [react, webgpu, zustand, duplex, persistence] | ## 前端架构与界面
 - [github-pages-deploy](pages/github-pages-deploy.md) — category: decision | tags: [deploy, github-pages, ci] | ## 部署方式
@@ -12,5 +13,4 @@ _Auto-generated. Last updated 2026-12-30T04:32:05.327Z._
 - [p2p-open-infrastructure](pages/p2p-open-infrastructure.md) — category: decision | tags: [p2p, webrtc, decentralization, serverless, privacy] | ## 结论
 - [pwa-offline-shell](pages/pwa-offline-shell.md) — category: decision | tags: [pwa, service-worker, offline, manifest, install] | ## 决策
 - [streaming-voice-duplex](pages/streaming-voice-duplex.md) — category: decision | tags: [speech, tts, asr, duplex, web-speech] | ## 需求与实现
-- [trusted-local-compute-roadmap](pages/trusted-local-compute-roadmap.md) — category: decision | tags: [roadmap, local-first, privacy, p2p, compute, governance] | ## 目标
 - [wasm-browser-engine](pages/wasm-browser-engine.md) — category: decision | tags: [wasm, rust, quantization, haidass] | ## 部署方案

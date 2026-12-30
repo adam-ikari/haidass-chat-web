@@ -76,7 +76,7 @@ export function sanitizeProactiveReply(text: string): string {
   return /[A-Za-z\u4e00-\u9fff0-9]{2,}|\p{Extended_Pictographic}/u.test(result) ? result : ''
 }
 
-/** Clean normal replies: strip template tags, role labels and self-descriptions as an AI. */
+/** Clean normal replies: strip template tags, role labels, prompt echoes and leaks; keep identity answers. */
 export function sanitizeAssistantReply(text: string): string {
   const cleaned = text
     .replace(/<\|[^>]*\|>/g, '')
@@ -89,7 +89,6 @@ export function sanitizeAssistantReply(text: string): string {
     .filter(
       (s) =>
         s.length > 0 &&
-        !AI_SELF_RE.test(s) &&
         !REPLY_ECHO_RE.test(s) &&
         !INNER_LEAK_RE.test(s) &&
         !META_HISTORY_RE.test(s) &&
