@@ -21,7 +21,6 @@ import {
   type AgentRuntimeClient,
 } from '@/lib/agent-runtime'
 import {
-  clearDebugTraces,
   loadDebugTraceMap,
   makeTraceEntry,
   saveDebugTrace,
@@ -1274,6 +1273,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         `source=${verdict.source} · confidence=${verdict.confidence.toFixed(2)} · margin=${verdict.margin.toFixed(3)}`,
       )
     }
+    const persistTrace = (messageId: string): Record<string, DebugTraceEntry[]> => {
+      const liveThought = get().pendingInner.trim()
+      if (liveThought && !turnTrace.some((entry) => entry.kind === 'thought')) {
+        turnTrace.push(makeTraceEntry('thought', copy.tracePrivateThought, liveThought))
+      }
+      if (turnTrace.length > 0) {
+        const nextTraceMap = saveDebugTrace(messageId, turnTrace)
+        set({ debugTraceMap: nextTraceMap, pendingTrace: [] })
+        return nextTraceMap
+      }
+      set({ pendingTrace: [] })
+      return get().debugTraceMap
+    }
 
     set({
       pendingTrace: [],
@@ -2293,17 +2305,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         cancelSpeech()
         const partial = get().streaming.trim()
         const kept = get().messages
+        const partialId = newMessageId()
         const nextMessages: ChatMessage[] = partial
           ? [
               ...kept,
-              { id: newMessageId(), role: 'assistant' as const, content: partial },
+              { id: partialId, role: 'assistant' as const, content: partial },
             ]
           : kept
         await commitTurn(turnId, () => {
           saveMessages(nextMessages)
+          persistTrace(partialId)
           set({
             messages: nextMessages,
-            pendingTrace: [],
             pendingInner: '',
             innerActive: false,
             streaming: '',
@@ -2366,8 +2379,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               ),
             )
           }
-          const nextDebugTraceMap = saveDebugTrace(assistantId, turnTrace)
-          set({ debugTraceMap: nextDebugTraceMap })
+          persistTrace(assistantId)
           if (isStory && finalText && assistantMessages.length > 0) {
             try {
               await addMessagesToMemory(assistantMessages)
@@ -2409,11 +2421,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       advanceTurn({ type: 'FAIL' })
       const partial = get().streaming.trim()
       const kept = get().messages
+      const partialId = newMessageId()
       const nextMessages: ChatMessage[] = partial
-        ? [...kept, { id: newMessageId(), role: 'assistant' as const, content: partial }]
+        ? [...kept, { id: partialId, role: 'assistant' as const, content: partial }]
         : kept
       await commitTurn(turnId, () => {
         saveMessages(nextMessages)
+        persistTrace(partialId)
         set({
           messages: nextMessages,
           pendingInner: '',
@@ -2466,7 +2480,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     chatClient?.cancelAll()
     clearMemoryStore()
     resetConversationState()
-    clearDebugTraces()
     await resetAgentRuntimeSession()
     predictedInput = ''
     predictedReply = ''
@@ -2478,8 +2491,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       attachmentError: null,
       calcPrompt: null,
       calcPromptBusy: false,
-      innerMap: {},
-      debugTraceMap: {},
+      innerMap: state.innerMap,
+      debugTraceMap: state.debugTraceMap,
       pendingTrace: [],
       pendingInner: '',
       innerActive: false,

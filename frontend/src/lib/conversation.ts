@@ -116,7 +116,6 @@ function saveConversationState(state: ConversationState): void {
 export function resetConversationState(): void {
   try {
     localStorage.removeItem(STORAGE_KEY)
-    localStorage.removeItem(INNER_MAP_KEY)
   } catch {
     // ignore
   }

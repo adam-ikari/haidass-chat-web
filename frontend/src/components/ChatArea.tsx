@@ -234,18 +234,17 @@ export function ThoughtSidebar({ className }: { className?: string }) {
   const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
   if (!debugShowInner) return null
   const thoughts: ThoughtEntry[] = [
+    ...Object.values(debugTraceMap).flatMap((trace) =>
+      trace.map((entry) => ({
+        id: entry.id,
+        kind: entry.kind,
+        label: entry.label,
+        text: entry.text,
+        meta: entry.meta,
+      })),
+    ),
     ...messages.flatMap((m): ThoughtEntry[] => {
-      if (m.role !== 'assistant') return []
-      const trace = debugTraceMap[m.id]
-      if (trace?.length) {
-        return trace.map((entry) => ({
-          id: entry.id,
-          kind: entry.kind,
-          label: entry.label,
-          text: entry.text,
-          meta: entry.meta,
-        }))
-      }
+      if (m.role !== 'assistant' || debugTraceMap[m.id]) return []
       return innerMap[m.id]
         ? [{ id: `inner-${m.id}`, kind: 'thought', label: copy.innerActivityLabel, text: innerMap[m.id] }]
         : []
