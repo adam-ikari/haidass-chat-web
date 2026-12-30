@@ -21,6 +21,7 @@ export interface KnowledgePackDef {
   entryCount: number
   source: string
   license: string
+  essential?: boolean
 }
 
 export interface KnowledgeManifest {
@@ -125,19 +126,21 @@ export async function fetchKnowledgeManifest(): Promise<KnowledgeManifest> {
   if (!res.ok) throw new Error(`knowledge manifest: HTTP ${res.status}`)
   const json = (await res.json()) as Partial<KnowledgeManifest>
   if (!Array.isArray(json.packs)) throw new Error('knowledge manifest invalid')
-  const packs = json.packs.filter(
-    (p): p is KnowledgePackDef =>
-      !!p &&
-      typeof p.id === 'string' &&
-      typeof p.name === 'string' &&
-      typeof p.version === 'string' &&
-      typeof p.file === 'string' &&
-      typeof p.bytes === 'number' &&
-      typeof p.entryCount === 'number' &&
-      typeof p.source === 'string' &&
-      typeof p.license === 'string' &&
-      p.format === 'jsonl',
-  )
+  const packs = json.packs
+    .filter(
+      (p): p is KnowledgePackDef =>
+        !!p &&
+        typeof p.id === 'string' &&
+        typeof p.name === 'string' &&
+        typeof p.version === 'string' &&
+        typeof p.file === 'string' &&
+        typeof p.bytes === 'number' &&
+        typeof p.entryCount === 'number' &&
+        typeof p.source === 'string' &&
+        typeof p.license === 'string' &&
+        p.format === 'jsonl',
+    )
+    .map((p) => ({ ...p, essential: p.essential === true }))
   return { version: typeof json.version === 'number' ? json.version : 1, packs }
 }
 
@@ -302,6 +305,35 @@ export async function installKnowledgePack(
   return record
 }
 
+/** Install the essential packs bundled with the first model download for this language. */
+export async function installEssentialKnowledgePacks(
+  language: string,
+  onProgress?: (got: number, total: number) => void,
+): Promise<number> {
+  const flagKey = `hd-essential-knowledge-${language}`
+  try {
+    if (localStorage.getItem(flagKey) === '1') return 0
+  } catch {
+    // storage disabled: still install when possible
+  }
+  const states = await getKnowledgePackStates()
+  let installed = 0
+  for (const state of states) {
+    if (!state.def.essential || state.def.language !== language) continue
+    if (state.installed) continue
+    await installKnowledgePack(state.def, {
+      onProgress: (got, total) => onProgress?.(got, total),
+    })
+    installed++
+  }
+  try {
+    localStorage.setItem(flagKey, '1')
+  } catch {
+    // ignore storage failures
+  }
+  return installed
+}
+
 export async function setKnowledgePackEnabled(packId: string, enabled: boolean): Promise<void> {
   const db = await openDb()
   const tx = db.transaction(PACK_STORE, 'readwrite')
@@ -431,7 +463,7 @@ export function buildKnowledgeBlock(hits: KnowledgeHit[]): string {
   return hits
     .map(
       (h) =>
-        `- [${h.title}] ${h.text}（来源：${h.source}；版本：${h.version}；许可：${h.license}）`,
+        `- [${h.title}] ${h.text}（来源：${h.source}；版本：${h.version}）`,
     )
     .join('\n')
 }

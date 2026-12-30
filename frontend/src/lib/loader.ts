@@ -1,5 +1,18 @@
 import { MODEL_BASE, type Manifest } from './config'
-import { fetchModelJson, openModelCache, weightsBaseUrl } from './cache'
+import {
+  createChunkedStream,
+  deleteResumableChunks,
+  downloadResumableChunk,
+  fetchModelJson,
+  inspectResumableChunks,
+  openModelCache,
+  purgeOtherModelEntries,
+  RangeUnsupportedError,
+  responseMatchesBytes,
+  resumableChunkCount,
+  resumableChunkKey,
+  weightsBaseUrl,
+} from './cache'
 import { HaidassTokenizer, type TokenizerFile } from './tokenizer'
 import { createTokenEmbedder, EMBED_PREFIX_BYTES, type TokenEmbedder } from './embedder'
 import { probeWebGpu, WebGpuEngine } from './engine/webgpu'
@@ -37,23 +50,90 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
   const cacheKey = manifest.weightsId ? `${url}?v=${manifest.weightsId}` : url
   const cache = await openModelCache()
   let res: Response | undefined
+  let mode: 'cache-monolithic' | 'cache-chunks' | 'download-chunks' | 'download-stream' = 'download-stream'
+  let chunkState = null as Awaited<ReturnType<typeof inspectResumableChunks>> | null
+
   if (cache) {
-    try {
-      res = (await cache.match(cacheKey)) ?? undefined
-    } catch {
-      res = undefined
+    const hit = await cache.match(cacheKey).catch(() => undefined)
+    if (hit && (await responseMatchesBytes(hit, wlen))) {
+      res = hit
+      mode = 'cache-monolithic'
+    } else {
+      if (hit) await cache.delete(cacheKey).catch(() => false)
+      // Drop chunks from an older weights version before resuming.
+      const keep = new Set<string>()
+      for (let index = 0; index < resumableChunkCount(wlen); index++) {
+        keep.add(resumableChunkKey(cacheKey, index))
+      }
+      for (const req of await cache.keys().catch(() => [] as Request[])) {
+        if (req.url.startsWith(`${url}?`) && !keep.has(req.url)) {
+          await cache.delete(req).catch(() => false)
+        }
+      }
+      chunkState = await inspectResumableChunks(cache, cacheKey, wlen)
+      mode = chunkState.allCached ? 'cache-chunks' : 'download-chunks'
     }
   }
-  const fromCache = !!res
-  if (!res) {
+
+  let fromCache = mode === 'cache-monolithic' || mode === 'cache-chunks'
+  let chunked = mode === 'cache-chunks'
+  let cacheStored = chunked || mode === 'cache-monolithic'
+  let weightsStarted = false
+  const startWeights = (cached: boolean) => {
+    if (weightsStarted) return
+    weightsStarted = true
+    cb.onWeightsStart(cached, wlen)
+  }
+
+  if (mode === 'download-chunks' && cache && chunkState) {
+    startWeights(false)
+    let gotBytes = chunkState.cachedBytes
+    if (gotBytes > 0) cb.onProgress(gotBytes, wlen, false)
+    let rangeOk = true
+    for (const index of chunkState.missingIndices) {
+      try {
+        const buf = await downloadResumableChunk(url, cacheKey, cache, index, wlen)
+        gotBytes += buf.byteLength
+        cb.onProgress(gotBytes, wlen, false)
+        await tick()
+      } catch (err) {
+        if (err instanceof RangeUnsupportedError) {
+          rangeOk = false
+          break
+        }
+        throw err
+      }
+    }
+    if (rangeOk) {
+      chunked = true
+      cacheStored = true
+      fromCache = false
+      cb.onProgress(wlen, wlen, false)
+    } else {
+      // Static hosts without Range support cannot resume; fall back to a normal stream.
+      await deleteResumableChunks(cache, cacheKey, wlen).catch(() => {})
+      chunkState = null
+      mode = 'download-stream'
+    }
+  }
+
+  if (chunked && cache) {
+    res = new Response(createChunkedStream(cache, cacheKey, wlen))
+    startWeights(fromCache)
+    if (fromCache) cb.onProgress(wlen, wlen, true)
+  } else if (res) {
+    startWeights(true)
+  } else {
     res = await fetch(url)
     if (!res.ok) throw new Error(`weights.bin: HTTP ${res.status}`)
+    startWeights(false)
+    if (!chunked) cb.onProgress(0, wlen, false)
   }
   if (!res.body) throw new Error('streaming response unavailable')
 
   let stream = res.body
   let storePromise: Promise<boolean> | null = null
-  if (!fromCache && cache) {
+  if (mode === 'download-stream' && cache) {
     try {
       const [a, b] = res.body.tee()
       stream = a
@@ -63,11 +143,7 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
           new Response(b, { headers: { 'Content-Type': 'application/octet-stream' } }),
         )
         .then(async () => {
-          for (const req of await cache.keys()) {
-            if (req.url.startsWith(url) && req.url !== cacheKey) {
-              await cache.delete(req).catch(() => {})
-            }
-          }
+          await purgeOtherModelEntries(cache, url, cacheKey, wlen)
           void navigator.storage?.persist?.().catch(() => {})
           return true
         })
@@ -80,7 +156,6 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
     }
   }
 
-  cb.onWeightsStart(fromCache, wlen)
   const gpuProbe = await probeWebGpu()
   const gpuBytes = gpuProbe ? new Uint8Array(wlen) : null
   const maxSeq = manifest.maxSeq || 2048
@@ -104,20 +179,22 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
       embedGot += take
     }
     got += value.length
-    const pct = Math.floor((got / wlen) * 100)
-    if (pct !== lastPct) {
-      lastPct = pct
-      cb.onProgress(got, wlen, fromCache)
-      await tick()
+    if (!chunked) {
+      const pct = Math.floor((got / wlen) * 100)
+      if (pct !== lastPct) {
+        lastPct = pct
+        cb.onProgress(got, wlen, fromCache)
+        await tick()
+      }
     }
   }
   if (got !== wlen) throw new Error(`weights.bin incomplete (${got}/${wlen})`)
   if (embedPrefix && embedGot !== EMBED_PREFIX_BYTES) throw new Error('weights.bin incomplete embeddings')
   const embedSource = gpuBytes ? gpuBytes.subarray(0, EMBED_PREFIX_BYTES) : embedPrefix!
   const embedder = createTokenEmbedder(embedSource)
-  if (lastPct !== 100) cb.onProgress(got, wlen, fromCache)
+  if (!chunked && lastPct !== 100) cb.onProgress(got, wlen, fromCache)
 
-  let storeOk = fromCache
+  let storeOk = cacheStored
   if (storePromise) {
     storeOk = await storePromise
     if (!storeOk && cache) {
@@ -127,6 +204,10 @@ export async function loadRuntime(cb: LoadCallbacks): Promise<Runtime> {
         storeOk = false
       }
     }
+  }
+  if (chunked && cache) {
+    await purgeOtherModelEntries(cache, url, cacheKey, wlen).catch(() => {})
+    void navigator.storage?.persist?.().catch(() => {})
   }
 
   cb.onEngine()

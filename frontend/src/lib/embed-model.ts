@@ -1,7 +1,19 @@
 import { Embeddings } from '@langchain/core/embeddings'
 import { z } from 'zod'
 import { EMBED_BASE } from './config'
-import { embedBaseUrl, embedMetaUrl, fetchModelJson, openModelCache } from './cache'
+import {
+  deleteResumableChunks,
+  downloadResumableChunk,
+  embedBaseUrl,
+  embedMetaUrl,
+  fetchModelJson,
+  inspectResumableChunks,
+  materializeResumableChunks,
+  openModelCache,
+  RangeUnsupportedError,
+  RESUME_CHUNK_BYTES,
+  responseMatchesBytes,
+} from './cache'
 
 export interface EmbedManifest {
   version: number
@@ -124,6 +136,74 @@ class BgeEmbeddings extends Embeddings {
   }
 }
 
+async function cacheEmbedFile(
+  file: { path: string; bytes: number },
+  url: string,
+  cache: Cache | null,
+  onBytes: (fileGot: number) => void,
+): Promise<void> {
+  if (cache) {
+    const hit = await cache.match(url).catch(() => undefined)
+    if (hit && (await responseMatchesBytes(hit, file.bytes))) return
+    if (hit) await cache.delete(url).catch(() => false)
+    if (file.bytes >= RESUME_CHUNK_BYTES) {
+      const state = await inspectResumableChunks(cache, url, file.bytes)
+      if (state.allCached) {
+        onBytes(state.cachedBytes)
+        await materializeResumableChunks(cache, url, file.bytes)
+        return
+      }
+      let fileGot = state.cachedBytes
+      if (fileGot > 0) onBytes(fileGot)
+      let rangeOk = true
+      for (const index of state.missingIndices) {
+        try {
+          const buf = await downloadResumableChunk(url, url, cache, index, file.bytes)
+          fileGot += buf.byteLength
+          onBytes(fileGot)
+        } catch (err) {
+          if (err instanceof RangeUnsupportedError) {
+            rangeOk = false
+            break
+          }
+          throw err
+        }
+      }
+      if (rangeOk) {
+        await materializeResumableChunks(cache, url, file.bytes)
+        return
+      }
+      await deleteResumableChunks(cache, url, file.bytes).catch(() => {})
+    }
+  }
+
+  const res = await fetch(url, { cache: 'reload' })
+  if (!res.ok) throw new Error(`${file.path}: HTTP ${res.status}`)
+  if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
+  const [streamA, streamB] = res.body.tee()
+  const putPromise = cache
+    ? cache
+        .put(
+          new Request(url),
+          new Response(streamB, { headers: { 'Content-Type': 'application/octet-stream' } }),
+        )
+        .catch((err) => console.warn('embedding cache put failed', err))
+    : Promise.resolve()
+  const reader = streamA.getReader()
+  let fileGot = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    fileGot += value.length
+    onBytes(fileGot)
+  }
+  if (fileGot !== file.bytes) {
+    throw new Error(`${file.path} incomplete (${fileGot}/${file.bytes})`)
+  }
+  await putPromise
+  onBytes(fileGot)
+}
+
 /** Download/cache the embedding files and return a lazy Transformers.js embedder. */
 export async function loadMemoryEmbedder(
   cb?: EmbedCallbacks,
@@ -131,70 +211,74 @@ export async function loadMemoryEmbedder(
   const manifest = await fetchEmbedManifest()
   const cache = await openModelCache()
   const urls = manifest.files.map((f) => fileUrl(f.path))
-  let missing: number[] = []
   if (cache) {
-    let stale = true
+    const base = embedBaseUrl()
     const metaHit = await cache.match(embedMetaUrl()).catch(() => undefined)
-    if (metaHit?.ok) {
-      const meta = (await metaHit.json().catch(() => null)) as { sourceId?: string } | null
-      stale = meta?.sourceId !== manifest.sourceId
-    }
+    const meta = metaHit?.ok
+      ? ((await metaHit.json().catch(() => null)) as { sourceId?: string } | null)
+      : null
+    const existing = (await cache.keys().catch(() => [] as Request[])).filter(
+      (req) => req.url.startsWith(base) && req.url !== embedMetaUrl(),
+    )
+    const stale =
+      meta && typeof meta.sourceId === 'string'
+        ? meta.sourceId !== manifest.sourceId
+        : !meta && existing.length > 0
     if (stale) {
-      const base = embedBaseUrl()
       for (const req of await cache.keys().catch(() => [] as Request[])) {
         if (req.url.startsWith(base)) await cache.delete(req).catch(() => false)
       }
-      missing = urls.map((_, i) => i)
-    } else {
-      for (let i = 0; i < urls.length; i++) {
-        const hit = await cache.match(urls[i]).catch(() => undefined)
-        if (!hit) missing.push(i)
-      }
     }
-  } else {
-    missing = urls.map((_, i) => i)
+    // Mark the download as in progress so an interrupted first run keeps its chunks.
+    await cache
+      .put(
+        embedMetaUrl(),
+        new Response(JSON.stringify({ sourceId: manifest.sourceId, dim: manifest.dim, partial: true }), {
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .catch(() => {})
   }
 
   const total = manifest.totalBytes || manifest.files.reduce((n, f) => n + f.bytes, 0)
-  const fromCache = missing.length === 0
-  cb?.onStart(fromCache, total)
-  if (fromCache) {
-    cb?.onProgress(total, total, true)
-  } else {
-    let done = 0
-    for (const i of missing) {
+  let fromCache = !!cache
+  if (cache) {
+    for (let i = 0; i < manifest.files.length; i++) {
       const file = manifest.files[i]
-      const res = await fetch(urls[i], { cache: 'reload' })
-      if (!res.ok) throw new Error(`${file.path}: HTTP ${res.status}`)
-      if (!res.body) throw new Error(`${file.path}: streaming response unavailable`)
-      const [streamA, streamB] = res.body.tee()
-      const putPromise = cache
-        ? cache
-            .put(
-              new Request(urls[i]),
-              new Response(streamB, { headers: { 'Content-Type': 'application/octet-stream' } }),
-            )
-            .catch((err) => console.warn('embedding cache put failed', err))
-        : Promise.resolve()
-      const reader = streamA.getReader()
-      let fileGot = 0
-      for (;;) {
-        const { done: end, value } = await reader.read()
-        if (end) break
-        fileGot += value.length
-        cb?.onProgress(done + fileGot, total, false)
+      const hit = await cache.match(urls[i]).catch(() => undefined)
+      if (hit && (await responseMatchesBytes(hit, file.bytes))) continue
+      if (file.bytes >= RESUME_CHUNK_BYTES) {
+        const state = await inspectResumableChunks(cache, urls[i], file.bytes)
+        if (state.allCached) continue
       }
-      if (fileGot !== file.bytes) {
-        throw new Error(`${file.path} incomplete (${fileGot}/${file.bytes})`)
-      }
-      await putPromise
-      done += fileGot
-      cb?.onProgress(done, total, false)
+      fromCache = false
+      break
     }
-    void navigator.storage?.persist?.().catch(() => {})
+  } else {
+    fromCache = false
+  }
+  cb?.onStart(fromCache, total)
+  if (fromCache) cb?.onProgress(total, total, true)
+
+  let done = 0
+  for (let i = 0; i < manifest.files.length; i++) {
+    const file = manifest.files[i]
+    let fileDone = 0
+    await cacheEmbedFile(file, urls[i], cache, (got) => {
+      fileDone = got
+      cb?.onProgress(done + fileDone, total, fromCache)
+    })
+    if (fileDone === 0) {
+      // Already cached as a complete entry; cacheEmbedFile returned without reporting bytes.
+      const hit = cache ? await cache.match(urls[i]).catch(() => undefined) : undefined
+      if (hit && (await responseMatchesBytes(hit, file.bytes))) fileDone = file.bytes
+    }
+    done += fileDone
+    cb?.onProgress(done, total, fromCache)
   }
 
   if (cache) {
+    void navigator.storage?.persist?.().catch(() => {})
     await cache
       .put(
         embedMetaUrl(),

@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/card'
 import { APPROX_MODEL_MB, LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
+import { hasSeenOnboarding } from '@/lib/onboarding'
 import { useChatStore } from '@/store/useChatStore'
 
 const copy = COPY[LANG]
@@ -20,6 +21,7 @@ export function ModelGate() {
   const gateOutdated = useChatStore((s) => s.gateOutdated)
   const confirmDownload = useChatStore((s) => s.confirmDownload)
   const openInfo = useChatStore((s) => s.openInfo)
+  const firstRun = !hasSeenOnboarding()
 
   return (
     <Card className="w-full max-w-xl shadow-sm">
@@ -27,6 +29,9 @@ export function ModelGate() {
         <div className="mb-1 flex size-11 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
           <ShieldCheck className="size-5" aria-hidden="true" />
         </div>
+        {firstRun ? (
+          <p className="text-xs font-medium text-muted-foreground">{copy.gateFirstStep}</p>
+        ) : null}
         <CardTitle className="text-xl leading-snug">{copy.gateTitle(copy.modelLabel)}</CardTitle>
         <CardDescription className="text-[15px]">{copy.modelDesc}</CardDescription>
       </CardHeader>
@@ -52,6 +57,12 @@ export function ModelGate() {
               ? copy.gateOutdatedBody(APPROX_MODEL_MB)
               : copy.gateBody(APPROX_MODEL_MB)}
         </p>
+        {firstRun ? (
+          <>
+            <p className="text-xs leading-relaxed text-muted-foreground">{copy.gateFirstNote}</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{copy.gatePerfNote}</p>
+          </>
+        ) : null}
         <Button
           type="button"
           size="lg"

@@ -41,6 +41,22 @@ export function isSpeechRecognitionSupported(): boolean {
   return typeof w.AudioContext !== 'undefined' || typeof w.webkitAudioContext !== 'undefined'
 }
 
+export type MicrophonePermissionState = 'granted' | 'denied' | 'unsupported'
+
+/** Ask for microphone access during an explicit user gesture, then release it. */
+export async function requestMicrophonePermission(): Promise<MicrophonePermissionState> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    return 'unsupported'
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    for (const track of stream.getTracks()) track.stop()
+    return 'granted'
+  } catch {
+    return 'denied'
+  }
+}
+
 export async function getLocalSpeechState(): Promise<LocalSpeechState> {
   if (!isSpeechRecognitionSupported()) return 'unavailable'
   if (asrDownloading) return 'downloading'

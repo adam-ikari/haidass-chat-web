@@ -238,7 +238,7 @@ function KnowledgeSection() {
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">{def.description}</p>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                {copy.knowledgeSource(def.source, def.license)}
+               {copy.knowledgeSource(def.source)}
               </p>
               {installed ? (
                 <p className="text-[11px] leading-relaxed text-muted-foreground">

@@ -30,6 +30,7 @@ import {
 import {
   buildKnowledgeBlock,
   hasEnabledKnowledgePacks,
+  installEssentialKnowledgePacks,
   refreshKnowledgeEmbeddings,
   retrieveKnowledge,
 } from '@/lib/knowledge'
@@ -105,6 +106,7 @@ import {
 import {
   createSpeechStream,
   loadAutoSpeak,
+  requestMicrophonePermission,
   saveAutoSpeak,
   stopAllSpeech,
   type SpeechStream,
@@ -479,6 +481,8 @@ export interface ChatState {
     proactive: boolean
     frequency: ProactiveFrequency
     notify: boolean
+    autoSpeak?: boolean
+    voice?: boolean
   }) => Promise<void>
   skipOnboarding: (name?: string) => void
 }
@@ -620,6 +624,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         await refreshKnowledgeEmbeddings()
       } catch (err) {
         console.warn('knowledge embedding migration failed', err)
+      }
+      try {
+        set({ loadText: copy.loadingKnowledge })
+        await installEssentialKnowledgePacks(LANG)
+      } catch (err) {
+        console.warn('basic knowledge install failed', err)
       }
       const settings = clampSettings(loadSavedSettings() ?? {}, defaultSettings(rt.manifest))
       const readyStatus = copy.statusReady
@@ -964,6 +974,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let factsBlock = ''
       let referenceBlock = ''
       let observationBlock = ''
+      let localAnswer = ''
       let calcTask: Promise<string> | null = null
       let knowledgeTask: Promise<string> | null = null
       let visionTask: Promise<string> | null = null
@@ -1008,7 +1019,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           }
         })()
       } else if (decision.route === 'calc') {
-        if (localCalc) factsBlock = buildCalculationBlock(localCalc)
+        if (localCalc) {
+          factsBlock = buildCalculationBlock(localCalc)
+          localAnswer = localCalc.result
+        }
       }
       if (decision.useKnowledge) {
         // Knowledge retrieval runs in parallel with the fast reply.
@@ -1045,7 +1059,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let quickAccepted = false
       let quickAcceptedText = ''
       let quickTokens = 0
-      if (!stopRequested && orchestration !== 'full_direct' && orchestration !== 'story_serial') {
+      if (!localAnswer && !stopRequested && orchestration !== 'full_direct' && orchestration !== 'story_serial') {
         set({ status: copy.thinking })
         const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
         const quickNote =
@@ -1166,7 +1180,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
 
       let skipSlow = false
-      if (orchestration === 'quick_only' && quickAccepted && !stopRequested) {
+      if (localAnswer && !stopRequested) {
+        finalText = localAnswer
+        skipSlow = true
+      } else if (orchestration === 'quick_only' && quickAccepted && !stopRequested) {
         finalText = quickAcceptedText
         gen.length = quickTokens
         skipSlow = true
@@ -1845,16 +1862,26 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (get().proactiveEnabled) noteUserActivity()
   },
 
-  finishOnboarding: async ({ name, proactive, frequency, notify }) => {
+  finishOnboarding: async ({ name, proactive, frequency, notify, autoSpeak, voice }) => {
+    // Start both permission prompts while the click gesture is still active.
+    const micPromise = voice
+      ? requestMicrophonePermission()
+      : Promise.resolve<'granted' | 'denied' | 'unsupported' | null>(null)
+    const notifyPromise = notify
+      ? get().setNotifyEnabled(true)
+      : Promise.resolve()
     markOnboardingSeen()
     const currentIdentity = loadIdentity()
     const trimmedName = name.trim()
     if (trimmedName) saveIdentity({ ...currentIdentity, ai: trimmedName })
     set({ onboardOpen: false })
+    if (autoSpeak !== undefined) get().setAutoSpeak(autoSpeak)
     get().setProactiveEnabled(proactive)
     get().setProactiveFrequency(frequency)
-    if (notify) await get().setNotifyEnabled(true)
-    else if (get().notifyEnabled) await get().setNotifyEnabled(false)
+    if (!notify && get().notifyEnabled) await get().setNotifyEnabled(false)
+    const [, mic] = await Promise.all([notifyPromise, micPromise])
+    if (mic === 'denied') set({ status: copy.onboardMicDenied })
+    else if (mic === 'unsupported') set({ status: copy.onboardMicUnsupported })
     scheduleProactive()
     scheduleContinuous(1500)
   },

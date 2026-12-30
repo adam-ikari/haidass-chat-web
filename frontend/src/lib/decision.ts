@@ -239,7 +239,9 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
   const rawRanked = Object.entries(routeResult.raw).sort((a, b) => b[1] - a[1])
   const topRaw = rawRanked[0]?.[1] ?? 0
   const secondRaw = rawRanked[1]?.[1] ?? 0
-  if (route !== 'chat' && (topRaw < 0.68 || topRaw - secondRaw < 0.02)) {
+  // Threshold calibrated for the bundled BGE base embeddings; below it a
+  // specialized route is too weak and arbitrates back to chat.
+  if (route !== 'chat' && (topRaw < 0.57 || topRaw - secondRaw < 0.02)) {
     // Too little evidence for a specialized route: arbitrate to the safest route.
     const safer = rawRanked.find(([label]) => label !== route)?.[0] as Route | undefined
     route = safer === 'chat' || !safer ? 'chat' : 'chat'

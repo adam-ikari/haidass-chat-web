@@ -31,12 +31,16 @@ export interface Copy {
   gateConfirmUpdate: (label: string, mb: number) => string
   gateConfirmCached: (label: string) => string
   gateNote: string
+  gateFirstStep: string
+  gateFirstNote: string
+  gatePerfNote: string
   modelLabel: string
   modelDesc: string
   loadingTokenizer: string
   loadingWeights: (fromCache: boolean, gotMb: number, totalMb: number) => string
   loadingEmbed: (fromCache: boolean, gotMb: number, totalMb: number) => string
   loadingEngine: string
+  loadingKnowledge: string
   loadingPreparing: string
   welcomeTitle: string
   welcomeBody: string
@@ -96,6 +100,35 @@ export interface Copy {
   onboardNameHint: string
   onboardNamePlaceholder: string
   onboardRandom: string
+  onboardStepLabel: (step: number, total: number) => string
+  onboardProfileTitle: string
+  onboardProfileDesc: string
+  onboardModelsTitle: string
+  onboardModelsDesc: string
+  onboardModelCoreTitle: string
+  onboardModelCoreDesc: (mb: number) => string
+  onboardModelOptionalTitle: string
+  onboardModelStoryTitle: string
+  onboardModelCalcTitle: string
+  onboardModelVisionTitle: string
+  onboardModelSlowTitle: string
+  onboardModelSpeechTitle: string
+  onboardModelStoryDesc: (mb: string) => string
+  onboardModelCalcDesc: (mb: string, secs: number) => string
+  onboardModelVisionDesc: (mb: string) => string
+  onboardModelSlowDesc: (mb: string) => string
+  onboardModelSpeechDesc: (mb: string) => string
+  onboardModelPerfHint: string
+  onboardKnowledgePrepared: string
+  onboardPermissionsTitle: string
+  onboardPermissionsDesc: string
+  onboardMicLabel: string
+  onboardMicDesc: (mb: string) => string
+  onboardPermissionsHint: string
+  onboardMicDenied: string
+  onboardMicUnsupported: string
+  onboardBack: string
+  onboardNext: string
   micStart: string
   micStop: string
   listening: string
@@ -210,7 +243,7 @@ export interface Copy {
   knowledgeSectionTitle: string
   knowledgeHint: string
   knowledgeMeta: (version: string, size: string) => string
-  knowledgeSource: (source: string, license: string) => string
+  knowledgeSource: (source: string) => string
   knowledgeInstall: (size: string) => string
   knowledgeUpdate: (size: string) => string
   knowledgeDelete: string
@@ -275,6 +308,9 @@ const zh: Copy = {
   gateConfirmUpdate: (_label, mb) => `更新并开始聊天（约 ${mb} MB）`,
   gateConfirmCached: (_label) => '开始聊天',
   gateNote: '下载完成后会缓存在这台设备上；聊天记录和记忆会另行保存在本机。',
+  gateFirstStep: '首次使用 · 第 1 步 / 共 4 步：下载本地内容',
+  gateFirstNote: '包含基础知识库；中断后会接着下载。',
+  gatePerfNote: '支持硬件加速的设备回复更快；不支持时会使用普通计算，速度较慢但仍可使用。',
   modelLabel: '中文聊天',
   modelDesc: '聊天记录保存在这个浏览器里。',
   loadingTokenizer: '正在准备…',
@@ -283,6 +319,7 @@ const zh: Copy = {
   loadingEmbed: (fromCache, got, total) =>
     fromCache ? '正在准备记忆…' : `正在准备记忆 ${got.toFixed(1)} / ${total.toFixed(1)} MB`,
   loadingEngine: '马上就好…',
+  loadingKnowledge: '正在准备基础知识库…',
   loadingPreparing: '正在准备…',
   welcomeTitle: '开始聊天',
   welcomeBody: '消息只保存在这个浏览器里。',
@@ -330,8 +367,8 @@ const zh: Copy = {
   notifyUnsupported: '当前浏览器不支持通知。',
   notifyDenied: '通知权限被拒绝，请在浏览器的站点设置中允许通知。',
   notifyTitle: '闲聊',
-  onboardTitle: '让闲聊主动找你',
-  onboardDesc: '第一次使用，可以先选好这两项；之后都能在设置里改。',
+  onboardTitle: '接下来几步，先选好怎么聊',
+  onboardDesc: '这些都可以在设置里随时修改。',
   onboardProactiveLabel: '主动对话',
   onboardProactiveDesc: '页面打开时，静默一段时间后它会主动接话或提问。',
   onboardFreqLabel: '主动频率',
@@ -343,6 +380,44 @@ const zh: Copy = {
   onboardNameHint: '可以自己写，点预设或随机选一个；之后在设置里还能改。',
   onboardNamePlaceholder: '输入名字',
   onboardRandom: '随机',
+  onboardStepLabel: (step, total) => `第 ${step} 步 / 共 ${total} 步`,
+  onboardProfileTitle: '聊天方式',
+  onboardProfileDesc: '先给对话起个名字，再决定它是否主动开口、是否朗读回复。',
+  onboardModelsTitle: '本地内容与设备要求',
+  onboardModelsDesc:
+    '不同功能用到不同的本地模型，用到时才下载；先看它们做什么、占多大空间、对设备有什么要求。',
+  onboardModelCoreTitle: '聊天与记忆（必需）',
+  onboardModelCoreDesc: (mb) =>
+    `约 ${mb} MB。负责聊天、记住上下文和判断你的意图；支持硬件加速的设备更快，较旧设备会慢一些；运行时还会占用额外内存，内存不足时可能无法顺利加载。`,
+  onboardModelOptionalTitle: '其他本地模型（用到时才下载）',
+  onboardModelStoryTitle: '故事润色',
+  onboardModelCalcTitle: '复杂计算',
+  onboardModelVisionTitle: '图片识别',
+  onboardModelSlowTitle: '更完整的回复',
+  onboardModelSpeechTitle: '语音输入',
+  onboardModelStoryDesc: (mb) =>
+    `约 ${mb}：让故事更连贯并分段讲述；较慢设备上等待更久，低内存设备可能卡顿。`,
+  onboardModelCalcDesc: (mb, secs) =>
+    `约 ${mb}：处理较复杂的计算；单次最多约 ${secs} 秒，低配设备可能更慢。`,
+  onboardModelVisionDesc: (mb) =>
+    `约 ${mb}：看懂照片并提取文字；占用较多内存，低配置设备可能很慢。`,
+  onboardModelSlowDesc: (mb) =>
+    `约 ${mb}：让回答更完整、更详细；需要较多内存，等待时间明显更长。`,
+  onboardModelSpeechDesc: (mb) =>
+    `约 ${mb}：把语音转成文字；较慢设备上等待更久。朗读使用浏览器自带语音，无需下载。`,
+  onboardModelPerfHint:
+    '所有内容都在本机运行，不上传。设备性能越好、内存越充足越流畅；低配设备建议只下载聊天与记忆，其他内容可在设置里按需添加或删除。',
+  onboardKnowledgePrepared: '基础知识库会随首次下载安装，可在设置里启用、停用或删除。',
+  onboardPermissionsTitle: '权限申请',
+  onboardPermissionsDesc: '只在你点击“保存并开始聊天”时申请；拒绝也能正常聊天，之后可在浏览器站点设置里修改。',
+  onboardMicLabel: '语音输入（麦克风权限）',
+  onboardMicDesc: (mb) =>
+    `允许后用麦克风说话输入；语音只在本机处理。第一次使用语音时会提示下载约 ${mb} 的识别内容。`,
+  onboardPermissionsHint: '通知和麦克风都可以单独关闭，不影响文字聊天。',
+  onboardMicDenied: '没有获得麦克风权限；语音输入暂时不可用，可在浏览器站点设置里允许。',
+  onboardMicUnsupported: '当前浏览器不支持麦克风语音输入。',
+  onboardBack: '上一步',
+  onboardNext: '下一步',
   micStart: '开始语音输入',
   micStop: '停止语音输入',
   listening: '正在聆听…',
@@ -457,7 +532,7 @@ const zh: Copy = {
   knowledgeSectionTitle: '本地知识库',
   knowledgeHint: '知识包下载后保存在本机，相关提问时会参考它回答。',
   knowledgeMeta: (version, size) => `版本 ${version} · ${size}`,
-  knowledgeSource: (source, license) => `来源：${source} · 许可：${license}`,
+  knowledgeSource: (source) => `来源：${source}`,
   knowledgeInstall: (size) => `下载并安装（${size}）`,
   knowledgeUpdate: (size) => `更新（${size}）`,
   knowledgeDelete: '删除',
@@ -523,6 +598,9 @@ const en: Copy = {
   gateConfirmUpdate: (_label, mb) => `Update and start chatting (about ${mb} MB)`,
   gateConfirmCached: (_label) => 'Start chatting',
   gateNote: 'Once downloaded, it is cached on this device. Chat history and memory are saved separately.',
+  gateFirstStep: 'First run · Step 1 of 4: download local content',
+  gateFirstNote: 'Includes the basic knowledge base; interrupted downloads resume.',
+  gatePerfNote: 'Replies are faster on devices with hardware acceleration; without it, ordinary processing is slower but still works.',
   modelLabel: 'English chat',
   modelDesc: 'Chat in this browser. Your messages stay here.',
   loadingTokenizer: 'Getting ready…',
@@ -531,6 +609,7 @@ const en: Copy = {
   loadingEmbed: (fromCache, got, total) =>
     fromCache ? 'Getting memory ready…' : `Preparing memory ${got.toFixed(1)} / ${total.toFixed(1)} MB`,
   loadingEngine: 'Almost ready…',
+  loadingKnowledge: 'Preparing the basic knowledge base…',
   loadingPreparing: 'Getting ready…',
   welcomeTitle: 'Start chatting',
   welcomeBody: 'Messages stay in this browser.',
@@ -578,8 +657,8 @@ const en: Copy = {
   notifyUnsupported: 'Notifications are not supported in this browser.',
   notifyDenied: 'Notification permission is denied. Allow notifications in your browser site settings.',
   notifyTitle: 'Small Talk',
-  onboardTitle: 'Let Small Talk reach out first',
-  onboardDesc: 'First time here. Choose these two now; you can change them later in settings.',
+  onboardTitle: 'A few choices before you start',
+  onboardDesc: 'You can change all of these later in Settings.',
   onboardProactiveLabel: 'Proactive chat',
   onboardProactiveDesc: 'While this page is open, it starts a topic or asks a question after a period of quiet.',
   onboardFreqLabel: 'How often',
@@ -591,6 +670,45 @@ const en: Copy = {
   onboardNameHint: 'Write your own, pick a preset, or roll a random one; you can change it later in settings.',
   onboardNamePlaceholder: 'Type a name',
   onboardRandom: 'Random',
+  onboardStepLabel: (step, total) => `Step ${step} of ${total}`,
+  onboardProfileTitle: 'How you chat',
+  onboardProfileDesc: 'Name the chat, then decide whether it reaches out first and reads replies aloud.',
+  onboardModelsTitle: 'Local content and device needs',
+  onboardModelsDesc:
+    'Different features use different local models, downloaded only when needed. See what they do, how much space they take and what they need from your device.',
+  onboardModelCoreTitle: 'Chat and memory (required)',
+  onboardModelCoreDesc: (mb) =>
+    `About ${mb} MB. Handles chat, remembers context and understands what you want; faster on devices with hardware acceleration, slower on older devices; it also needs extra memory, and low memory may prevent it from loading.`,
+  onboardModelOptionalTitle: 'Other local models (downloaded only when used)',
+  onboardModelStoryTitle: 'Storytelling',
+  onboardModelCalcTitle: 'Complex calculations',
+  onboardModelVisionTitle: 'Image reading',
+  onboardModelSlowTitle: 'Fuller replies',
+  onboardModelSpeechTitle: 'Voice input',
+  onboardModelStoryDesc: (mb) =>
+    `About ${mb}: makes stories more coherent and tells them in parts; longer waits on slower devices and possible stutter on low-memory devices.`,
+  onboardModelCalcDesc: (mb, secs) =>
+    `About ${mb}: handles more complex calculations; each run may take up to about ${secs} seconds, and low-end devices may be slower.`,
+  onboardModelVisionDesc: (mb) =>
+    `About ${mb}: reads images and extracts text; uses more memory and may be very slow on low-end devices.`,
+  onboardModelSlowDesc: (mb) =>
+    `About ${mb}: makes replies fuller and more detailed; needs more memory and noticeably longer waits.`,
+  onboardModelSpeechDesc: (mb) =>
+    `About ${mb}: turns speech into text; longer waits on slower devices. Read-aloud uses the browser voice and needs no download.`,
+  onboardModelPerfHint:
+    'Everything runs on this device and nothing is uploaded. More capable devices with more memory are smoother; on low-end devices, download only chat and memory and add or delete other content in Settings.',
+  onboardKnowledgePrepared:
+    'The basic knowledge base is installed with the first download. Enable, disable or delete it in Settings.',
+  onboardPermissionsTitle: 'Permissions',
+  onboardPermissionsDesc: 'Requested only when you click “Save and start chatting”; declining still lets you chat, and you can change this later in your browser site settings.',
+  onboardMicLabel: 'Voice input (microphone permission)',
+  onboardMicDesc: (mb) =>
+    `Allow microphone input to dictate; audio is processed only on this device. The first use of voice offers to download about ${mb} of recognition content.`,
+  onboardPermissionsHint: 'Notifications and microphone can each be turned off without affecting text chat.',
+  onboardMicDenied: 'Microphone permission was not granted; voice input is unavailable for now. Allow it in your browser site settings.',
+  onboardMicUnsupported: 'This browser does not support microphone voice input.',
+  onboardBack: 'Back',
+  onboardNext: 'Next',
   micStart: 'Start voice input',
   micStop: 'Stop voice input',
   listening: 'Listening…',
@@ -706,7 +824,7 @@ const en: Copy = {
   knowledgeSectionTitle: 'Local knowledge packs',
   knowledgeHint: 'Downloaded packs stay on this device and are used as references for relevant questions.',
   knowledgeMeta: (version, size) => `Version ${version} · ${size}`,
-  knowledgeSource: (source, license) => `Source: ${source} · License: ${license}`,
+  knowledgeSource: (source) => `Source: ${source}`,
   knowledgeInstall: (size) => `Download and install (${size})`,
   knowledgeUpdate: (size) => `Update (${size})`,
   knowledgeDelete: 'Delete',
