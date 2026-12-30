@@ -97,22 +97,11 @@ async function loadSlowPipe(rootUrl: string): Promise<{ pipe: SlowPipe; device: 
         dtype: SLOW_MODEL.dtype,
         device,
       }) as unknown as Promise<SlowPipe>
-    let pipe: SlowPipe
-    let device: 'webgpu' | 'wasm'
-    const hasGpu = typeof navigator !== 'undefined' && 'gpu' in navigator
-    if (hasGpu) {
-      try {
-        pipe = await make('webgpu')
-        device = 'webgpu'
-      } catch (err) {
-        console.warn('slow model webgpu failed, falling back to wasm', err)
-        pipe = await make('wasm')
-        device = 'wasm'
-      }
-    } else {
-      pipe = await make('wasm')
-      device = 'wasm'
+    if (typeof navigator === 'undefined' || !('gpu' in navigator)) {
+      throw new Error('slow model requires WebGPU')
     }
+    const pipe = await make('webgpu')
+    const device: 'webgpu' | 'wasm' = 'webgpu'
     loadedPipe = pipe
     loadedDevice = device
     return { pipe, device }

@@ -562,9 +562,11 @@ function SlowModelSection() {
   }
 
   const mb = `${(SLOW_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+  const slowSupported = useChatStore((s) => s.backend === 'webgpu')
   const cached = !!status?.cached
-  const outdated = !cached && !!status?.outdated
+  const outdated = slowSupported && !cached && !!status?.outdated
   const scrollRef = useOutdatedScroll(outdated)
+  if (!slowSupported) return null
   const busyLabel =
     busyAction === 'download' ? copy.slowModelDownloading(progress) : copy.modelDeleting
   return (

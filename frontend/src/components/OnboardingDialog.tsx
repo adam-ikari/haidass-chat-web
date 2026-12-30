@@ -81,6 +81,7 @@ export function OnboardingDialog() {
   const onboardOpen = useChatStore((s) => s.onboardOpen)
   const notifyPermission = useChatStore((s) => s.notifyPermission)
   const autoSpeakSetting = useChatStore((s) => s.autoSpeak)
+  const slowSupported = useChatStore((s) => s.backend === 'webgpu')
   const finishOnboarding = useChatStore((s) => s.finishOnboarding)
   const skipOnboarding = useChatStore((s) => s.skipOnboarding)
   const names = NAME_PRESETS[LANG] ?? NAME_PRESETS.zh
@@ -283,12 +284,14 @@ export function OnboardingDialog() {
                   {copy.onboardModelVisionDesc(sizeMb(VISION_MODEL.totalBytes))}
                 </p>
               </li>
-              <li className="rounded-md border p-2.5">
-                <p className="text-sm font-medium">{copy.onboardModelSlowTitle}</p>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  {copy.onboardModelSlowDesc(sizeMb(SLOW_MODEL.totalBytes))}
-                </p>
-              </li>
+              {slowSupported ? (
+                <li className="rounded-md border p-2.5">
+                  <p className="text-sm font-medium">{copy.onboardModelSlowTitle}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    {copy.onboardModelSlowDesc(sizeMb(SLOW_MODEL.totalBytes))}
+                  </p>
+                </li>
+              ) : null}
               <li className="rounded-md border p-2.5">
                 <p className="text-sm font-medium">{copy.onboardModelSpeechTitle}</p>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">

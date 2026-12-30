@@ -44,7 +44,6 @@ import {
 import { downloadVisionModel, getVisionStatus, observeImage } from '@/lib/vision'
 import { generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
 import { getOutdatedModelSignature } from '@/lib/model-updates'
-import { cancelFastReply, generateFastReply, generateFastTokens, warmFastModel } from '@/lib/fast-model'
 import { STORY_MODEL, generateStoryPart, isStoryModelCached } from '@/lib/story-model'
 import {
   MAX_ATTACHMENTS,
@@ -127,6 +126,77 @@ let lastActivityAt = Date.now()
 let lastProactiveAt = 0
 let modelUpdateDepth = 0
 
+let mainQueue: Promise<void> = Promise.resolve()
+
+interface MainGenerationOptions {
+  ids: number[]
+  settings: Settings
+  maxNew: number
+  stopAtSentence?: boolean
+  onToken?: (text: string, tokens: number) => void
+  shouldStop?: () => boolean
+}
+
+/** Serialize all main-engine passes on the single loaded model copy. */
+async function runMainTokens(opts: MainGenerationOptions): Promise<{ text: string; tokens: number; stopped: boolean }> {
+  const eng = engine
+  const tok = tokenizer
+  if (!eng || !tok) throw new Error('main engine not ready')
+  const prev = mainQueue
+  let release!: () => void
+  mainQueue = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await prev
+  try {
+    if (opts.shouldStop?.()) return { text: '', tokens: 0, stopped: true }
+    await eng.reset()
+    let logits = await eng.prefill(opts.ids)
+    const gen: number[] = []
+    for (let step = 0; step < opts.maxNew; step++) {
+      if (opts.shouldStop?.()) return { text: tok.decode(gen), tokens: gen.length, stopped: true }
+      const next = sampleNext(logits, gen, opts.settings)
+      if (isStopToken(next)) break
+      gen.push(next)
+      const text = tok.decode(gen)
+      opts.onToken?.(text, gen.length)
+      if (opts.stopAtSentence) {
+        const trimmed = text.trim()
+        if (trimmed && step >= 3 && /[。！？!?]\s*$/.test(trimmed)) break
+      }
+      if (step + 1 >= opts.maxNew) break
+      logits = await eng.step(next)
+      await tick()
+    }
+    return { text: tok.decode(gen), tokens: gen.length, stopped: !!opts.shouldStop?.() }
+  } finally {
+    release()
+  }
+}
+
+async function runMainReply(opts: {
+  system: string
+  user: string
+  settings: Settings
+  maxNew: number
+  onToken?: (text: string, tokens: number) => void
+  shouldStop?: () => boolean
+}): Promise<{ text: string; tokens: number; stopped: boolean }> {
+  const tok = tokenizer
+  if (!tok) throw new Error('main tokenizer not ready')
+  const prompt =
+    `<|im_start|>system\n${opts.system}<|im_end|>\n` +
+    `<|im_start|>user\n${opts.user}<|im_end|>\n` +
+    `<|im_start|>assistant\n`
+  return runMainTokens({
+    ids: tok.encode(prompt),
+    settings: opts.settings,
+    maxNew: opts.maxNew,
+    onToken: opts.onToken,
+    shouldStop: opts.shouldStop,
+  })
+}
+
 const CONTINUOUS_GAP_MS = 3000
 const CONTINUOUS_IDLE_GAP_MS = 15000
 let continuousTimer: number | null = null
@@ -200,7 +270,6 @@ function clearContinuousTimer(): void {
   continuousEpoch += 1
   if (continuousRunning) {
     continuousRunning = false
-    cancelFastReply()
   }
 }
 
@@ -276,7 +345,7 @@ async function runContinuous(): Promise<void> {
       LANG === 'zh'
         ? '你就是用户本人，正在和助手聊天。根据最近的聊天和已经打出的字，写下你接下来会直接发给助手的一句话；只写这句话，不评价、不解释、不加引号、不换行、不写角色名、不加“这句”。'
         : 'You are the user chatting with an assistant. Based on the recent chat and what you have typed, write the next sentence you would send directly; output only that sentence, no commentary, explanation, quotes, newlines, speaker labels, or meta remarks.'
-    const predRes = await generateFastReply({
+    const predRes = await runMainReply({
       system: predictionSystem,
       user: predictionPrompt,
       settings: { ...settings, temperature: Math.max(settings.temperature, 0.65), maxNew: 24 },
@@ -294,7 +363,7 @@ async function runContinuous(): Promise<void> {
         LANG === 'zh'
           ? '你是“闲聊”。用户刚发来一句话，直接像朋友那样自然接住并回应，不要评价这句话本身，不要解释或分析，不要提问式敷衍；一两句即可。'
           : 'You are Small Talk. The user just sent a message; respond naturally like a friend, do not comment on the message itself or analyze it, and keep it to one or two sentences.'
-      const replyRes = await generateFastReply({
+      const replyRes = await runMainReply({
         system: replySystem,
         user: prediction,
         settings: { ...settings, maxNew: Math.min(settings.maxNew, 28) },
@@ -309,7 +378,7 @@ async function runContinuous(): Promise<void> {
       }
     }
     if (shouldStop()) return
-    const innerRes = await generateFastReply({
+    const innerRes = await runMainReply({
       system: buildProactiveCandidateSystem(),
       user:
         LANG === 'zh'
@@ -652,7 +721,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       })
       lastActivityAt = Date.now()
       scheduleProactive()
-      warmFastModel()
       scheduleContinuous(2500)
       window.setTimeout(() => {
         void get().checkModelUpdates()
@@ -697,7 +765,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   checkModelUpdates: async () => {
     if (get().modelUpdating) return
-    outdatedSignature = await getOutdatedModelSignature()
+    outdatedSignature = await getOutdatedModelSignature(get().backend === 'webgpu')
     const available = !!outdatedSignature && outdatedSignature !== loadDismissedUpdate()
     set({ modelUpdateAvailable: available })
   },
@@ -717,7 +785,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     cancelSpeech()
     if (get().busy) {
       stopRequested = true
-      cancelFastReply()
       for (let i = 0; i < 250 && get().busy; i++) {
         await new Promise((resolve) => window.setTimeout(resolve, 20))
       }
@@ -792,7 +859,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     pauseContinuous()
     if (get().busy) {
       stopRequested = true
-      cancelFastReply()
     } else {
       scheduleContinuous(2000)
     }
@@ -915,11 +981,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       queuedSend = content
       set({ input: '', genError: null })
       stopRequested = true
-      cancelFastReply()
       return
     }
     const tok = tokenizer
-    const eng = engine
     const manifest = state.manifest
     const settings = state.settings
     const maxSeq = manifest.maxSeq || 2048
@@ -1067,7 +1131,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             ? '只回应用户最后这一句话，给出一到两句简短、直接、自然的回应；不要复述或回应之前的想法，不要提到草稿、初步回答或内部流程。'
             : 'Respond only to the user\'s latest message with one or two short, direct, natural sentences; do not restate or react to earlier thoughts, and do not mention a draft, preliminary reply, or internal process.'
         let quickShown = ''
-        let fastHandled = false
         const specInput = predictedInput
         const specReply = predictedReply
         predictedInput = ''
@@ -1086,49 +1149,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               quickAccepted = true
               quickAcceptedText = specText
               quickTokens = 0
-              fastHandled = true
               set({ streaming: specText, status: copy.thinking })
             }
           }
         }
-        if (!fastHandled && !stopRequested) try {
-          const fastSystem =
-            LANG === 'zh'
-              ? '你是“闲聊”。只针对用户最后一句，用一到两句简短、自然、具体的话直接回应，不提问式敷衍。'
-              : 'You are Small Talk. Reply to the user\'s last message directly in one or two short, natural, concrete sentences.'
-          const fastResult = await generateFastReply({
-            system: fastSystem,
-            user: content,
-            settings: quickSettings,
-            maxNew: quickSettings.maxNew,
-            shouldStop: () => stopRequested,
-            onToken: (partial) => {
-              if (stopRequested) {
-                cancelFastReply()
-                return
-              }
-              quickShown = partial
-              set({ streaming: partial, status: copy.thinking })
-            },
-          })
-          fastHandled = true
-          if (!fastResult.stopped && !stopRequested) {
-            const quickText = sanitizeAssistantReply(fastResult.text)
-            if (quickText) {
-              const quickVerdict = await judgeAnswer(content, quickText)
-              if (quickVerdict.accepted) {
-                quickAccepted = true
-                quickAcceptedText = quickText
-                quickTokens = fastResult.tokens
-                set({ streaming: quickText, status: copy.thinking })
-              }
-            }
-          }
-        } catch (fastErr) {
-          console.warn('fast worker quick reply failed; falling back to main engine', fastErr)
-          quickShown = ''
-        }
-        if (!fastHandled && !stopRequested) {
+        if (!quickAccepted && !stopRequested) {
           try {
             const quickCtx = await buildContext({
               tokenizer: tok,
@@ -1145,31 +1170,27 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             memoryUsed = quickCtx.memoryUsed
             memoryCount = quickCtx.memoryCount
             await tick()
-            await eng.reset()
-            let quickLogits = await eng.prefill(quickCtx.ids)
-            const quickGen: number[] = []
-            for (let step = 0; step < quickCtx.maxNew; step++) {
-              if (stopRequested) break
-              const next = sampleNext(quickLogits, quickGen, quickSettings)
-              if (isStopToken(next)) break
-              quickGen.push(next)
-              const partial = sanitizeAssistantReply(tok.decode(quickGen).trim())
-              if (partial && partial !== quickShown) {
-                quickShown = partial
-                set({ streaming: partial, status: copy.thinking })
-              }
-              if (partial && step >= 3 && /[。！？!?]\\s*$/.test(partial)) break
-              if (step + 1 >= quickCtx.maxNew) break
-              quickLogits = await eng.step(next)
-              await tick()
-            }
-            const quickText = sanitizeAssistantReply(tok.decode(quickGen).trim())
-            if (quickText && !stopRequested) {
+            const res = await runMainTokens({
+              ids: quickCtx.ids,
+              settings: quickSettings,
+              maxNew: quickCtx.maxNew,
+              stopAtSentence: true,
+              shouldStop: () => stopRequested,
+              onToken: (text) => {
+                const partial = sanitizeAssistantReply(text.trim())
+                if (partial && partial !== quickShown) {
+                  quickShown = partial
+                  set({ streaming: partial, status: copy.thinking })
+                }
+              },
+            })
+            const quickText = sanitizeAssistantReply(res.text.trim())
+            if (quickText && !res.stopped && !stopRequested) {
               const quickVerdict = await judgeAnswer(content, quickText)
               if (quickVerdict.accepted) {
                 quickAccepted = true
                 quickAcceptedText = quickText
-                quickTokens = quickGen.length
+                quickTokens = res.tokens
                 set({ streaming: quickText, status: copy.thinking })
               }
             }
@@ -1216,37 +1237,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         await tick()
         let rawInner = ''
         try {
-          const res = await generateFastTokens({
+          const res = await runMainTokens({
             ids: innerCtx.ids,
             settings: innerSettings,
             maxNew: innerCtx.maxNew,
             shouldStop: () => stopRequested,
             onToken: debugInner
-              ? (text) => set({ pendingInner: text })
+              ? (text) => set({ pendingInner: text.trimStart() })
               : undefined,
           })
           if (!stopRequested && !res.stopped) rawInner = res.text.trim()
         } catch (err) {
-          console.warn('fast worker inner thought failed; falling back to main engine', err)
-          if (!stopRequested) {
-            await eng.reset()
-            let innerLogits = await eng.prefill(innerCtx.ids)
-            const innerGen: number[] = []
-            for (let step = 0; step < innerCtx.maxNew; step++) {
-              if (stopRequested) break
-              const next = sampleNext(innerLogits, innerGen, innerSettings)
-              if (isStopToken(next)) break
-              innerGen.push(next)
-              if (debugInner) {
-                set({ pendingInner: tok.decode(innerGen).trimStart() })
-                await tick()
-              }
-              if (step + 1 >= innerCtx.maxNew) break
-              innerLogits = await eng.step(next)
-              if (!debugInner && (step & 3) === 0) await tick()
-            }
-            if (!stopRequested) rawInner = tok.decode(innerGen).trim()
-          }
+          console.warn('inner thought failed', err)
         }
         if (!stopRequested) {
           innerThought = isStory ? sanitizeStoryOutline(rawInner) : sanitizeAssistantReply(rawInner)
@@ -1418,7 +1420,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           feedSpeech(visible)
           set({ streaming: visible, status })
         }
-        if (!stopRequested && !isStory && (await isSlowModelCached())) {
+        if (!stopRequested && !isStory && engine?.kind === 'webgpu' && (await isSlowModelCached())) {
           try {
             set({ status: copy.thinking })
             await tick()
@@ -1467,14 +1469,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         set({ memoryCount, status: copy.statusPrefill(ids.length, ids.length) })
         await tick()
         try {
-          const res = await generateFastTokens({
+          const res = await runMainTokens({
             ids,
             settings,
             maxNew,
             shouldStop: () => stopRequested,
             onToken: (reply, tokens) => {
               gen.length = tokens
-              streamVisible(reply, copy.statusGenerating(tokens))
+              streamVisible(reply.trimStart(), copy.statusGenerating(tokens))
             },
           })
           if (stopRequested || res.stopped) return { text: '', tokens: 0 }
@@ -1485,26 +1487,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           }
         } catch (err) {
           if (stopRequested) return { text: '', tokens: 0 }
-          console.warn('fast worker full reply failed; falling back to main engine', err)
-          gen.length = 0
-        }
-        await eng.reset()
-        let logits = await eng.prefill(ids)
-        let reply = ''
-        for (let step = 0; step < maxNew; step++) {
-          if (stopRequested) break
-          const next = sampleNext(logits, gen, settings)
-          if (isStopToken(next)) break
-          gen.push(next)
-          reply = tok.decode(gen).trimStart()
-          streamVisible(reply, copy.statusGenerating(gen.length))
-          if (step + 1 >= maxNew) break
-          logits = await eng.step(next)
-          await tick()
-        }
-        return {
-          text: compose(sanitizeAssistantReply(tok.decode(gen).trim())),
-          tokens: gen.length,
+          console.warn('main engine reply failed', err)
+          return { text: '', tokens: 0 }
         }
       }
       const revisionNote = (decision: AnswerDecision): string => {
@@ -1588,7 +1572,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               { id: newMessageId(), role: 'user' as const, content: cue },
             ]
             let candidate = ''
-            if (!stopRequested && !isStory && (await isSlowModelCached())) {
+            if (!stopRequested && !isStory && engine?.kind === 'webgpu' && (await isSlowModelCached())) {
               try {
                 const system = await buildSlowSystem(buildReplySystem())
                 const res = await generateSlowReply({
@@ -1619,7 +1603,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               })
               await tick()
               try {
-                const res = await generateFastTokens({
+                const res = await runMainTokens({
                   ids: corrCtx.ids,
                   settings: corrSettings,
                   maxNew: corrCtx.maxNew,
@@ -1628,21 +1612,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 if (!stopRequested && !res.stopped) {
                   candidate = sanitizeAssistantReply(res.text.trim())
                 }
-              } catch (fastErr) {
-                console.warn('fast worker correction failed; falling back to main engine', fastErr)
-                await eng.reset()
-                let corrLogits = await eng.prefill(corrCtx.ids)
-                const corrGen: number[] = []
-                for (let step = 0; step < corrCtx.maxNew; step++) {
-                  if (stopRequested) break
-                  const next = sampleNext(corrLogits, corrGen, corrSettings)
-                  if (isStopToken(next)) break
-                  corrGen.push(next)
-                  if (step + 1 >= corrCtx.maxNew) break
-                  corrLogits = await eng.step(next)
-                  await tick()
-                }
-                if (!stopRequested) candidate = sanitizeAssistantReply(tok.decode(corrGen).trim())
+              } catch (err) {
+                console.warn('main engine correction failed', err)
               }
             }
             if (candidate && !stopRequested) {

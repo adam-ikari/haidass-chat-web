@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [onboarding, download, knowledge, permissions]
 created: "2026-12-30T09:40:57"
-updated: "2026-12-30T09:40:57"
+updated: "2026-12-30T10:02:44"
 ---
 
 <!-- compiled_truth -->
@@ -44,4 +44,10 @@ updated: "2026-12-30T09:40:57"
   kind: decision
   summary: "实现首次引导四步、必要知识库自动安装、分块续传下载、手势内权限申请与文案收紧"
   source: "2026-12-30 首次引导实现"
+  affects: [first-run-onboarding]
+
+- time: 2026-12-30T10:02:44
+  kind: note
+  summary: "知识包内容/字节变化必须同步提升 manifest 与 JSONL 版本号；已安装必要知识包版本不同自动更新并保留停用状态，删除标记不重装。慢模型改为 Qwen3.5-0.8B q4f16，仅 WebGPU 设备显示/运行，无 WebGPU 不回退 WASM；Transformers.js 不暴露 hidden state，MTP 投机解码尚未接入。"
+  source: "2026-12-30 评审修正"
   affects: [first-run-onboarding]

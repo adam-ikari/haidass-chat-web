@@ -5,7 +5,6 @@ export interface KnowledgeEntry {
   title: string
   text: string
   source: string
-  license: string
   version: string
 }
 
@@ -20,7 +19,6 @@ export interface KnowledgePackDef {
   bytes: number
   entryCount: number
   source: string
-  license: string
   essential?: boolean
 }
 
@@ -48,7 +46,6 @@ export interface KnowledgeHit {
   title: string
   text: string
   source: string
-  license: string
   version: string
   score: number
 }
@@ -137,7 +134,6 @@ export async function fetchKnowledgeManifest(): Promise<KnowledgeManifest> {
         typeof p.bytes === 'number' &&
         typeof p.entryCount === 'number' &&
         typeof p.source === 'string' &&
-        typeof p.license === 'string' &&
         p.format === 'jsonl',
     )
     .map((p) => ({ ...p, essential: p.essential === true }))
@@ -180,15 +176,13 @@ function parseJsonl(text: string, pack: KnowledgePackDef): KnowledgeEntry[] {
       typeof r.title !== 'string' ||
       typeof r.text !== 'string' ||
       typeof r.source !== 'string' ||
-      typeof r.license !== 'string' ||
       typeof r.version !== 'string' ||
       !r.id.trim() ||
       !r.text.trim() ||
       !r.source.trim() ||
-      !r.license.trim() ||
       !r.version.trim()
     ) {
-      throw new Error(`${pack.file}: missing source/license/version/text on line ${i + 1}`)
+      throw new Error(`${pack.file}: missing source/version/text on line ${i + 1}`)
     }
     if (seen.has(r.id)) throw new Error(`${pack.file}: duplicate id ${r.id}`)
     seen.add(r.id)
@@ -197,7 +191,6 @@ function parseJsonl(text: string, pack: KnowledgePackDef): KnowledgeEntry[] {
       title: r.title,
       text: r.text,
       source: r.source,
-      license: r.license,
       version: r.version,
     })
   }
@@ -276,7 +269,6 @@ export async function installKnowledgePack(
     ...entry,
     version: entry.version || pack.version,
     source: entry.source || pack.source,
-    license: entry.license || pack.license,
     key: `${pack.id}:${entry.id}`,
     packId: pack.id,
     dim: active.dim,
@@ -311,8 +303,9 @@ export async function installEssentialKnowledgePacks(
   onProgress?: (got: number, total: number) => void,
 ): Promise<number> {
   const flagKey = `hd-essential-knowledge-${language}`
+  let seenBefore = false
   try {
-    if (localStorage.getItem(flagKey) === '1') return 0
+    seenBefore = localStorage.getItem(flagKey) === '1'
   } catch {
     // storage disabled: still install when possible
   }
@@ -320,7 +313,19 @@ export async function installEssentialKnowledgePacks(
   let installed = 0
   for (const state of states) {
     if (!state.def.essential || state.def.language !== language) continue
-    if (state.installed) continue
+    if (state.installed) {
+      // Content changes always bump the pack version; refresh installed packs in place.
+      if (state.installed.version === state.def.version) continue
+      const wasEnabled = state.installed.enabled
+      await installKnowledgePack(state.def, {
+        onProgress: (got, total) => onProgress?.(got, total),
+      })
+      if (!wasEnabled) await setKnowledgePackEnabled(state.def.id, false)
+      installed++
+      continue
+    }
+    // Respect a deliberate delete after the first install.
+    if (seenBefore) continue
     await installKnowledgePack(state.def, {
       onProgress: (got, total) => onProgress?.(got, total),
     })
@@ -448,7 +453,6 @@ export async function retrieveKnowledge(query: string, topK = 3): Promise<Knowle
       title: e.title,
       text: e.text,
       source: e.source,
-      license: e.license,
       version: e.version,
       score: cosine(queryVec, e.vec),
     }))

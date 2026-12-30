@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [interaction, ux, accessibility, onboarding, privacy]
 created: "2026-12-30T09:26:47"
-updated: "2026-12-30T09:43:45"
+updated: "2026-12-30T10:02:44"
 ---
 
 <!-- compiled_truth -->
@@ -77,4 +77,10 @@ updated: "2026-12-30T09:43:45"
   kind: note
   summary: "文案评审与修正：移除知识包显示/检索参考里的许可（仅保留设置中许可证说明入口）；不暴露内部技术词；删除对一次确认的强调；模型大小与时长从规格派生"
   source: "2026-12-30 文案评审"
+  affects: [interaction-ux-standards]
+
+- time: 2026-12-30T10:02:44
+  kind: note
+  summary: "知识包数据不含 license 字段，界面与隐藏参考不显示许可，许可只在设置‘许可证说明’入口；移除 fast-worker 重复主模型，所有主引擎生成串行复用单一实例。"
+  source: "2026-12-30 评审修正"
   affects: [interaction-ux-standards]

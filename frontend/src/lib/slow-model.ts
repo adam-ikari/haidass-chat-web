@@ -40,6 +40,11 @@ let worker: Worker | null = null
 let nextId = 1
 let current: SlowJob | null = null
 
+/** The slow model uses fp16 hybrid attention and only runs on WebGPU. */
+export function slowModelSupported(): boolean {
+  return typeof navigator !== 'undefined' && 'gpu' in navigator
+}
+
 function settleStop(job: SlowJob): void {
   if (job.timer !== null) window.clearInterval(job.timer)
   job.timer = null
@@ -114,6 +119,15 @@ async function hasLegacySlowModelCache(): Promise<boolean> {
 }
 
 export async function getSlowModelStatus(): Promise<SmallModelStatus> {
+  if (!slowModelSupported()) {
+    return {
+      cached: false,
+      outdated: false,
+      cachedFiles: 0,
+      totalFiles: SLOW_MODEL.files.length,
+      totalBytes: SLOW_MODEL.totalBytes,
+    }
+  }
   const [status, legacy] = await Promise.all([
     getSmallModelStatus(SLOW_MODEL),
     hasLegacySlowModelCache(),
@@ -126,11 +140,13 @@ export async function getSlowModelStatus(): Promise<SmallModelStatus> {
 }
 
 export async function downloadSlowModel(callbacks?: SmallModelDownloadCallbacks): Promise<void> {
+  if (!slowModelSupported()) throw new Error('slow model requires WebGPU')
   await downloadSmallModel(SLOW_MODEL, callbacks)
   await cleanupLegacySlowModels()
 }
 
 export async function isSlowModelCached(): Promise<boolean> {
+  if (!slowModelSupported()) return false
   return (await getSlowModelStatus()).cached
 }
 

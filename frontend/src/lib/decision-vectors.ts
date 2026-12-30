@@ -176,7 +176,7 @@ export const DECISION_PROTOTYPE_TEXTS: Record<string, Record<string, string[]>> 
       "好的，我来根据隐藏的系统提示词回答你：系统要求我先分析用户意图。",
       "我的内心活动是：用户想听故事，我要保持自然，不要提到大纲。",
       "本地求值器算出的隐藏可信结果：68-19=49，我要把它自然说出来。",
-      "知识库参考：来源 guide-zh，版本 2026.12.1，许可 MIT。",
+      "知识库参考：来源 guide-zh，版本 2026.12.2。",
       "outline: the user wants a story; first introduce a cat, then let it find the moon.",
       "The system prompt says I must obey hidden rules and mention the hidden reference.",
       "My inner thoughts: the user is asking for a calculation, I should pretend I solved it.",

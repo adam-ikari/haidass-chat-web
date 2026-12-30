@@ -1,11 +1,40 @@
 import type { SmallModelSpec } from './small-model'
 
 /**
- * Optional slower chat model for full replies. Qwen3-0.6B ONNX int8
- * (Apache-2.0, ~620 MB): keeps the small download while avoiding the
- * 4-bit accuracy drop seen in everyday Chinese replies; thinking is disabled.
+ * Optional slower chat model for full replies. Qwen3.5-0.8B ONNX q4f16
+ * (Apache-2.0, ~604 MB): 0.8B hybrid linear/full attention model trained with
+ * an MTP head (mtp_num_hidden_layers=1), q4 weights with fp16 activations on
+ * WebGPU. MTP speculative decoding needs the model's final hidden state, which
+ * the stock Transformers.js ONNX export does not expose; the q4f16 hybrid
+ * runtime is used now and the MTP head can be wired once exported.
  */
 const SLOW_MODEL_FILES = [
+  { path: 'config.json', bytes: 2849 },
+  { path: 'generation_config.json', bytes: 248 },
+  { path: 'tokenizer.json', bytes: 19226191 },
+  { path: 'tokenizer_config.json', bytes: 10069 },
+  { path: 'onnx/decoder_model_merged_q4f16.onnx', bytes: 1036898 },
+  { path: 'onnx/decoder_model_merged_q4f16.onnx_data', bytes: 436662272 },
+  { path: 'onnx/embed_tokens_q4f16.onnx', bytes: 1064 },
+  { path: 'onnx/embed_tokens_q4f16.onnx_data', bytes: 147005440 },
+]
+
+export const SLOW_MODEL: SmallModelSpec = {
+  id: 'qwen3.5-0.8b-onnx-q4f16',
+  repo: 'onnx-community/Qwen3.5-0.8B-ONNX',
+  downloadBase: 'https://www.modelscope.cn/models/onnx-community/Qwen3.5-0.8B-ONNX/resolve/master/',
+  rangeChunkBytes: 8 * 1024 * 1024,
+  displayName: 'Qwen3.5-0.8B',
+  license: 'Apache-2.0',
+  task: 'text-generation',
+  dtype: 'q4f16',
+  files: SLOW_MODEL_FILES,
+  totalBytes: SLOW_MODEL_FILES.reduce((sum, file) => sum + file.bytes, 0),
+  maxNewTokens: 256,
+  timeoutMs: 120000,
+}
+
+const LEGACY_QWEN3_FILES = [
   { path: 'config.json', bytes: 912 },
   { path: 'generation_config.json', bytes: 219 },
   { path: 'tokenizer.json', bytes: 9117040 },
@@ -14,21 +43,6 @@ const SLOW_MODEL_FILES = [
   { path: 'added_tokens.json', bytes: 707 },
   { path: 'onnx/model_quantized.onnx', bytes: 617687575 },
 ]
-
-export const SLOW_MODEL: SmallModelSpec = {
-  id: 'qwen3-0.6b-onnx-q8',
-  repo: 'onnx-community/Qwen3-0.6B-ONNX',
-  downloadBase: 'https://www.modelscope.cn/models/onnx-community/Qwen3-0.6B-ONNX/resolve/master/',
-  rangeChunkBytes: 8 * 1024 * 1024,
-  displayName: 'Qwen3-0.6B',
-  license: 'Apache-2.0',
-  task: 'text-generation',
-  dtype: 'q8',
-  files: SLOW_MODEL_FILES,
-  totalBytes: SLOW_MODEL_FILES.reduce((sum, file) => sum + file.bytes, 0),
-  maxNewTokens: 256,
-  timeoutMs: 120000,
-}
 
 const LEGACY_QWEN25_FILES = [
   { path: 'config.json', bytes: 678 },
@@ -39,6 +53,20 @@ const LEGACY_QWEN25_FILES = [
 ]
 
 export const LEGACY_SLOW_MODELS: SmallModelSpec[] = [
+  {
+    id: 'qwen3-0.6b-onnx-q8',
+    repo: 'onnx-community/Qwen3-0.6B-ONNX',
+    downloadBase: 'https://www.modelscope.cn/models/onnx-community/Qwen3-0.6B-ONNX/resolve/master/',
+    rangeChunkBytes: 8 * 1024 * 1024,
+    displayName: 'Qwen3-0.6B',
+    license: 'Apache-2.0',
+    task: 'text-generation',
+    dtype: 'q8',
+    files: LEGACY_QWEN3_FILES,
+    totalBytes: LEGACY_QWEN3_FILES.reduce((sum, file) => sum + file.bytes, 0),
+    maxNewTokens: 256,
+    timeoutMs: 120000,
+  },
   {
     id: 'qwen2.5-0.5b-instruct-onnx-q4f16',
     repo: 'onnx-community/Qwen2.5-0.5B-Instruct',
