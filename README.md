@@ -42,7 +42,7 @@
 - **纯 emoji 回复**：不使用关键词到 emoji 的映射，也不自动追加表情或表情包；纯 emoji 输出允许，清洗不会丢弃 emoji，ChatArea 以 44–48px 显示独立 emoji 消息，助手 emoji 消息保留在模型上下文中。
 - **离线语音**：语音输入使用本地 Whisper-Tiny 量化 ONNX 模型（Transformers.js WASM，约 43.6 MB，首次确认后下载并缓存；不调用浏览器 SpeechRecognition，也不回退云端）。麦克风以回声消除/降噪/自动增益持续采集，16 kHz 重采样、RMS VAD 分段；说话中约每 900ms 用滑动缓冲产出临时识别并写入输入框，静音 750ms 提交最终识别并自动发送；最长 12 秒强制提交。助手朗读时麦克风保持开启，按文本重叠过滤朗读回声；用户真实说话/输入可打断生成与朗读。朗读仍用 speechSynthesis 按句流式播放；设置与提示文案只描述容量/流量与缓存，不暴露模型名或实现细节。
 - **可安装 PWA 与离线**：Service Worker 预缓存应用壳、图标与本地 `ort/` 资产（ONNX Runtime Web）；`/model*` 请求不进入 SW 缓存，由应用自己的 Cache Storage 管理；manifest、tokenizer 也缓存并支持离线回退；已加载模型离线可用。
-- **Agent 运行时与外部 prompt**：`agent-runtime/` 是通用全双工异步实时长思维链运行时的 Rust 核心，提供可插拔模块（`OutputPolicy`、`QuickReplyPolicy`、`PromptProvider`、`AgentRuntime`）；与具体 agent 无关的 prompt 不写在运行时或 UI 代码里，按模型档案放在 `frontend/config/models/*.json`（含 `model_id`、语言、`supports_quick_reply` 与各阶段 prompt），实验宿主按当前模型加载对应档案。
+- **Agent 运行时与外部 prompt**：`agent-runtime/` 是通用全双工异步实时长思维链运行时的 Rust 核心：`session.rs` 提供平台无关的事件→动作状态机（并发 lane、打断/取消、不可回退可见日志、私有长思维链步骤与预算、空闲时本地模型组合预测/总结/反思），`bridge.rs`/`wasm.rs` 提供 JSON 命令式 wasm ABI；并提供可插拔模块（`OutputPolicy`、`QuickReplyPolicy`、`PromptProvider`、`AgentRuntime`）；与具体 agent 无关的 prompt 不写在运行时或 UI 代码里，按模型档案放在 `frontend/config/models/*.json`（含 `model_id`、语言、`supports_quick_reply` 与各阶段 prompt），实验宿主按当前模型加载对应档案。
 - **设置与界面**：设置分为“对话”“模型与下载”“关于”分页（支持键盘方向键切换）；“对话”包含身份、后台主动对话、浏览器通知、对话记忆与调试，“模型与下载”包含下载缓存、知识库、语音与各可选模型（需要更新的模型在设置按钮、分页与模型标题处显示小红点提示），“关于”包含隐私政策、使用声明与许可。不显示温度、Top-P、生成长度、重复惩罚、后端等技术项（默认温度中文 0.3 / 英文 0.4）。聊天/记忆/设置使用“保存”，下载内容使用“缓存”。支持中英文文案、深浅色、移动端安全区、触控目标 ≥ 44px、可滚动弹窗与吸底操作栏。
 - **隐私与合规文案**：应用内弹窗与仓库文档包含隐私政策（GDPR/UK GDPR/瑞士 FADP/加州 CCPA-CPRA/巴西 LGPD/中国 PIPL 权利说明）、使用声明与许可证说明；模型/组件许可见 [LICENSES.md](LICENSES.md)。
 
@@ -71,9 +71,15 @@ cargo build --release --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/haidass_engine.wasm ../frontend/public/haidass_engine.wasm
 cd ..
 
-# 3. 下载并转换对话模型（默认从 hf-mirror.com 下载到 web/model 与 web/model-zh）
+# 3. 构建通用 agent 运行时 WASM（仓库已包含产物 frontend/public/haidass_agent_runtime.wasm，可跳过）
+cd agent-runtime
+cargo build --release --target wasm32-unknown-unknown
+cp target/wasm32-unknown-unknown/release/haidass_agent_runtime.wasm ../frontend/public/haidass_agent_runtime.wasm
+cd ..
+
+# 4. 下载并转换对话模型（默认从 hf-mirror.com 下载到 web/model 与 web/model-zh）
 python3 scripts/convert.py
-# 4. 下载并准备本地 BGE 记忆/路由模型（约 103 MB / 111 MB）
+# 5. 下载并准备本地 BGE 记忆/路由模型（约 103 MB / 111 MB）
 python3 scripts/convert_embed.py
 #    可选：python3 scripts/convert.py --model en
 #    或指定源：HF_ENDPOINT=https://huggingface.co python3 scripts/convert_embed.py
@@ -116,6 +122,7 @@ agent-runtime/           Rust 通用 agent 运行时（可插拔模块、外部 
 frontend/config/models/  按模型配置的外部 prompt 档案（不同模型可独立配置）
 frontend/                React + Vite + Tailwind + shadcn/ui 前端
   public/haidass_engine.wasm   WASM 构建产物
+  public/haidass_agent_runtime.wasm  Agent 运行时 WASM（JSON 事件/动作 ABI）
   public/manifest.webmanifest  PWA manifest（图标在 public/icons/）
   src/service-worker.template.js  Service Worker 模板
   src/lib/engine/        webgpu.ts、wasm.ts、weights.ts

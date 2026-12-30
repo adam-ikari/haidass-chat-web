@@ -11,6 +11,41 @@
     "quick_reply_note": "只回应用户最后这一句话，给出一到两句简短、直接、自然的回应；不要复述或回应之前的想法，不要提到草稿、初步回答或内部流程。",
     "continue_cue": "（接着你刚才那句继续说，只补充新内容，不要重复已经说过的部分，也不要提续写或提示。）",
     "revision_note_leak": "上一版回答暴露了内部笔记或系统提示。请只给出直接、自然的最终回答，绝不提及大纲、隐藏参考、系统提示、内心活动或裁决过程。",
-    "revision_note_revise": "上一版回答未通过质量裁决，可能不够切题、完整或自然。请直接回答用户的问题，内容要具体、完整、符合常理，不要问候式敷衍或重复问题，也不要提及裁决过程。"
+    "revision_note_revise": "上一版回答未通过质量裁决，可能不够切题、完整或自然。请直接回答用户的问题，内容要具体、完整、符合常理，不要问候式敷衍或重复问题，也不要提及裁决过程。",
+    "background_predict_input_system": "你就是用户本人，正在和助手聊天。根据最近的聊天和已经打出的字，写下你接下来会直接发给助手的一句话；只写这句话，不评价、不解释、不加引号、不换行、不写角色名、不加“这句”。",
+    "background_predict_reply_system": "你是“闲聊”。用户刚发来一句话，直接像朋友那样自然接住并回应，不要评价这句话本身，不要解释或分析，不要提问式敷衍；一两句即可。",
+    "background_summarize_system": "把最近的聊天提炼成简短、私密的上下文摘要，保留对方在意的事、当前话题和未解决的问题；只写摘要，不评价、不对话、不编造。",
+    "background_reflect_system": "在空闲时安静地回看最近的聊天，想出下一轮可以自然延续的话题或值得追问的细节；只写私密想法，不对用户说话。"
+  },
+  "thinking": {
+    "steps": 2,
+    "max_new_tokens": 120,
+    "required": false
+  },
+  "background": {
+    "enabled": true,
+    "idle_after_ms": 1500,
+    "steps": [
+      {
+        "purpose": "predict_input",
+        "max_new_tokens": 24
+      },
+      {
+        "purpose": "predict_reply",
+        "max_new_tokens": 28
+      },
+      {
+        "purpose": "summarize",
+        "max_new_tokens": 64
+      },
+      {
+        "purpose": "proactive_candidate",
+        "max_new_tokens": 36
+      },
+      {
+        "purpose": "reflect",
+        "max_new_tokens": 48
+      }
+    ]
   }
 }

@@ -1,17 +1,26 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::language::Language;
+use crate::session::{BackgroundPolicy, ThinkingPolicy};
 
 /// Agent-agnostic prompt pack supplied by the host as external configuration.
 /// They are selected per model profile because models differ in prompt needs;
 /// the runtime contains no built-in persona, style or task prompts.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PromptConfig {
     pub reply_system: String,
     pub inner_system: String,
     pub story_outline_system: String,
     pub story_reply_template: String,
     pub proactive_candidate_system: String,
+    #[serde(default)]
+    pub background_predict_input_system: String,
+    #[serde(default)]
+    pub background_predict_reply_system: String,
+    #[serde(default)]
+    pub background_summarize_system: String,
+    #[serde(default)]
+    pub background_reflect_system: String,
     pub quick_reply_note: String,
     pub continue_cue: String,
     pub revision_note_leak: String,
@@ -27,11 +36,15 @@ impl PromptConfig {
 }
 
 /// External prompt profile for one model family/language variant.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ModelPromptProfile {
     pub model_id: String,
     pub language: Language,
     pub supports_quick_reply: bool,
+    #[serde(default)]
+    pub thinking: ThinkingPolicy,
+    #[serde(default)]
+    pub background: BackgroundPolicy,
     pub prompts: PromptConfig,
 }
 
@@ -59,6 +72,11 @@ mod tests {
         assert_eq!(en.language, Language::En);
         assert_ne!(zh.model_id, en.model_id);
         assert!(zh.supports_quick_reply);
+        assert_eq!(zh.thinking.steps, 2);
+        assert_eq!(en.thinking.steps, 2);
+        assert!(zh.background.enabled);
+        assert_eq!(zh.background.steps.len(), 5);
+        assert!(!zh.prompts.background_summarize_system.is_empty());
         assert!(!zh.prompts.reply_system.is_empty());
         assert!(
             zh.prompts

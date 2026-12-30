@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use crate::dialogue::{sanitize_assistant_reply, sanitize_proactive_reply, sanitize_story_outline};
 use crate::language::Language;
 use crate::prompts::ModelPromptProfile;
 use crate::quick_reply::{join_continuation, keep_quick_reply};
+use crate::session::Session;
 
 /// Base contract for every pluggable agent runtime module.
 pub trait AgentModule: Send + Sync {
@@ -108,11 +111,47 @@ impl PromptProvider for ProfileRegistry {
 }
 
 /// Runtime assembled from independent pluggable modules.
+struct OutputChain {
+    policies: Vec<Arc<dyn OutputPolicy>>,
+}
+
+impl AgentModule for OutputChain {
+    fn id(&self) -> &'static str {
+        "output-chain"
+    }
+}
+
+impl OutputPolicy for OutputChain {
+    fn sanitize_assistant(&self, text: &str, lang: Language) -> String {
+        self.policies
+            .iter()
+            .fold(text.to_string(), |current, policy| {
+                policy.sanitize_assistant(&current, lang)
+            })
+    }
+
+    fn sanitize_proactive(&self, text: &str, lang: Language) -> String {
+        self.policies
+            .iter()
+            .fold(text.to_string(), |current, policy| {
+                policy.sanitize_proactive(&current, lang)
+            })
+    }
+
+    fn sanitize_story_outline(&self, text: &str) -> String {
+        self.policies
+            .iter()
+            .fold(text.to_string(), |current, policy| {
+                policy.sanitize_story_outline(&current)
+            })
+    }
+}
+
 #[derive(Default)]
 pub struct AgentRuntime {
-    output_policies: Vec<Box<dyn OutputPolicy>>,
-    quick_reply_policies: Vec<Box<dyn QuickReplyPolicy>>,
-    prompt_providers: Vec<Box<dyn PromptProvider>>,
+    output_policies: Vec<Arc<dyn OutputPolicy>>,
+    quick_reply_policies: Vec<Arc<dyn QuickReplyPolicy>>,
+    prompt_providers: Vec<Arc<dyn PromptProvider>>,
 }
 
 impl AgentRuntime {
@@ -121,18 +160,46 @@ impl AgentRuntime {
     }
 
     pub fn with_output_policy(mut self, policy: impl OutputPolicy + 'static) -> Self {
-        self.output_policies.push(Box::new(policy));
+        self.output_policies.push(Arc::new(policy));
         self
     }
 
     pub fn with_quick_reply_policy(mut self, policy: impl QuickReplyPolicy + 'static) -> Self {
-        self.quick_reply_policies.push(Box::new(policy));
+        self.quick_reply_policies.push(Arc::new(policy));
         self
     }
 
     pub fn with_prompt_provider(mut self, provider: impl PromptProvider + 'static) -> Self {
-        self.prompt_providers.push(Box::new(provider));
+        self.prompt_providers.push(Arc::new(provider));
         self
+    }
+
+    fn composed_output_policy(&self) -> Arc<dyn OutputPolicy> {
+        if self.output_policies.is_empty() {
+            Arc::new(DialogueSanitizer)
+        } else {
+            Arc::new(OutputChain {
+                policies: self.output_policies.clone(),
+            })
+        }
+    }
+
+    fn composed_quick_reply_policy(&self) -> Arc<dyn QuickReplyPolicy> {
+        self.quick_reply_policies
+            .last()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(PrefixQuickReplyPolicy))
+    }
+
+    /// Open a full-duplex session for an externally configured model profile.
+    pub fn open_session(&self, model_id: &str) -> Option<Session> {
+        let profile = self.prompt_profile(model_id)?.clone();
+        let config = crate::session::SessionConfig::from_profile(&profile);
+        Some(Session::with_plugins(
+            config,
+            self.composed_output_policy(),
+            self.composed_quick_reply_policy(),
+        ))
     }
 
     pub fn output_policy_ids(&self) -> Vec<&'static str> {
@@ -219,6 +286,33 @@ mod tests {
             runtime.sanitize_assistant("我是AI助手。这条规则不要提。", Language::Zh),
             "[我是AI助手。]"
         );
+    }
+
+    #[test]
+    fn runtime_opens_configured_sessions_with_plugins() {
+        let zh = ModelPromptProfile::from_json(include_str!(
+            "../../frontend/config/models/haidass-chat-2.0-146m-zh.json"
+        ))
+        .unwrap();
+        let runtime = AgentRuntime::new()
+            .with_output_policy(BracketPolicy)
+            .with_prompt_provider(ProfileRegistry::new().with_profile(zh));
+        let mut session = runtime
+            .open_session("Haidass-Chat-2.0-146M-zh")
+            .expect("profile loaded");
+        let actions = session.handle(crate::session::HostEvent::Submit { text: "hi".into() });
+        let quick = actions
+            .iter()
+            .find_map(|action| match action {
+                crate::session::Action::Generate(req)
+                    if req.kind == crate::session::GenerateKind::Quick =>
+                {
+                    Some(req)
+                }
+                _ => None,
+            })
+            .expect("quick reply enabled by profile");
+        assert_eq!(quick.lane, crate::session::Lane::Chat);
     }
 
     #[test]

@@ -56,6 +56,7 @@ function pwaServiceWorker(): Plugin {
         './icons/icon-maskable-512.png',
         './icons/apple-touch-icon.png',
         './haidass_engine.wasm',
+        './haidass_agent_runtime.wasm',
       ]))
       const version = createHash('sha256').update(JSON.stringify(precache)).digest('hex').slice(0, 12)
       const template = readFileSync(fileURLToPath(new URL('./src/service-worker.template.js', import.meta.url)), 'utf8')

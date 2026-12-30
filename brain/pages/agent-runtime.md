@@ -5,28 +5,30 @@ category: decision
 status: active
 tags: [agent, runtime, rust, full-duplex, long-cot, prompts]
 created: "2026-12-30T13:03:45"
-updated: "2026-12-30T13:03:45"
+updated: "2026-12-30T13:18:25"
 ---
 
 <!-- compiled_truth -->
 ## 定位
 
-- 本项目是**通用全双工异步实时长思维链 agent 运行时的外壳**；宿主是外壳的一部分，不是运行时本体。
-- `agent-runtime/` 是通用 agent 运行时，使用 Rust 开发；当前 `frontend`（闲聊 / Small Talk）是外壳的实验宿主。
-- 运行时无 React/浏览器存储/网络依赖，目标同时编译原生桌面与 wasm；`runtime-core/` 负责推理协议/turn/trait，`engine/` 是具体推理引擎。
+- 本项目是**通用全双工异步实时长思维链 agent 运行时的外壳**；运行时本体是 `agent-runtime/`（Rust），当前 `frontend`（闲聊 / Small Talk）是外壳的实验宿主。
+- 运行时不依赖 React、浏览器存储、网络或先例对话方案；原生与 wasm 共用同一核心。
 
-## 边界与约束
+## 已实现的运行时核心
 
-- 与具体 agent 无关的 prompt 不写死在运行时或 UI 代码，按模型档案放在外部 JSON（`frontend/config/models/*.json`）；档案含 `model_id`、语言、`supports_quick_reply` 与各阶段 prompt，不同模型可独立配置。
-- 模块可插拔：`AgentModule`、`OutputPolicy`、`QuickReplyPolicy`、`PromptProvider` 通过 `AgentRuntime` 注册/编排；后续模型适配、裁决/校验、记忆、工具按同样方式接入。
-- 正常回复保留身份回答（如“我是 AI 助手”），不再因 AI 自述过滤导致“你是谁”回复被删空；主动消息仍过滤 AI 自述/元话语。
-- 已发出内容不删除：快答一旦显示即保留，完整回答从其续写/追加；有快答后不显示“正在思考”，不再重复重写覆盖。
+- `session.rs`：Sans-I/O 事件→动作状态机；`HostEvent`（Submit/Interrupt/ModelDelta/ModelDone/ModelError/BackgroundTick）与 `Action`（Generate/Cancel/VisibleDraft/CommitMessage/ThoughtDelta/ThoughtFinished/BackgroundDelta/BackgroundStepFinished/BackgroundFinished/BackgroundFailed/SetStatus/Failed）。
+- 全双工并发：模型请求带 `request_id`、`turn_id`、`lane`（Chat/Stage）、`kind`（Quick/Full/Thinking/Background）；Submit/Interrupt 与模型流交错，取消进行中请求，过期事件忽略。
+- 可见输出不变量：已提交文本只能前缀扩展；草稿中断、模型错误、快答最终为空或变短时保留已显示内容；快答转前缀后完整回复续写，不把旧快答删掉。
+- 长思维链（对话中）：`ThinkingPolicy { steps, max_new_tokens, required }` 在 Stage lane 链式执行多步私有思考，required 时完整回复等待，concurrent 时并行；`thought_context` 传递思考链，只产生 ThoughtDelta/ThoughtFinished 调试动作，不进入可见消息；打断/新输入取消思考。
+- 长思维链（空闲持续思考）：`BackgroundPolicy { enabled, idle_after_ms, steps }` 按 profile 定义本地模型组合步骤（`predict_input`/`predict_reply`/`summarize`/`proactive_candidate`/`reflect`），每步可用 `model_id` 切换本地模型；无前台活动且空闲达到阈值时由 `BackgroundTick` 启动顺序多步周期，实时发出私密 `BackgroundDelta`/`BackgroundStepFinished`，结束时发 `BackgroundFinished` + `BackgroundInsights`（预测输入、预测回复、摘要、主动候选、反思、完成周期数）；永不自动写入可见聊天；用户新输入/打断取消背景周期并忽略过期响应，模型错误发 `BackgroundFailed` 清理。
+- 模块与外部 profile：`AgentRuntime` 组合 `OutputPolicy` 链、`QuickReplyPolicy`、`PromptProvider`；`open_session(model_id)` 从外部 `ModelPromptProfile` 创建 `Session`；profile 含 `model_id`、`language`、`supports_quick_reply`、`thinking`、`background` 与各阶段 prompt（`frontend/config/models/*.json`，含预测/总结/反思 prompt）。
+- `runtime.rs`：多会话门面（open_session/close_session/dispatch/session_ids）。
+- `bridge.rs` + `wasm.rs`：JSON 命令 `init/open/dispatch/close/snapshot`；wasm 线性内存 ABI（`ar_alloc/ar_free/ar_request/ar_output_ptr/ar_output_len`）；产物 `frontend/public/haidass_agent_runtime.wasm`；snapshot 返回可见消息、状态、活动请求与 `insights`。
+- 测试：34 项 Rust 测试通过；wasm 经 Node 实例化并验证对话与空闲背景多步预测/总结。
 
-## 已拆分（当前）
+## 尚未完成
 
-- Rust crate `agent-runtime/`：`language`、`dialogue`、`quick_reply`、`prompts`、`module`；测试通过。
-- 外部模型 prompt 档案：`frontend/config/models/haidass-chat-2.0-146m-zh.json` / `-en.json`。
-- 实验宿主已从外部档案加载 prompt 并按模型能力启用快答；完整回合编排仍在浏览器 store，待 wasm/原生绑定迁入。
+- 浏览器 `useChatStore.ts` 仍使用旧 TypeScript 回合编排与连续思考定时器；下一步改为宿主适配层：转发输入/空闲 tick 事件、执行 Generate 动作并回传模型流事件、按动作更新渲染/持久化，删除重复的 TS 策略与清理实现。
 
 
 ## Timeline
@@ -47,4 +49,28 @@ updated: "2026-12-30T13:03:45"
   kind: decision
   summary: "重构定位：本项目是通用全双工异步实时长思维链 agent 运行时的外壳；Rust agent-runtime crate 提供可插拔模块与外部模型 prompt 配置。"
   source: "docs/agent-runtime-roadmap.md, 用户 2026-12-30 指示"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T13:15:23
+  kind: decision
+  summary: "实现全双工异步长思维链运行时核心：事件动作状态机、私有思维链、外部 profile、wasm JSON ABI"
+  source: "agent-runtime/src/session.rs, runtime.rs, bridge.rs, wasm.rs, frontend/config/models/"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T13:15:23
+  kind: decision
+  summary: "落地运行时核心：Sans-I/O 状态机（全双工并发/打断/append-only/多步私有长思维链）、多会话门面、JSON 命令桥与 wasm 产物；30 项 Rust 测试及 wasm Node 冒烟通过；浏览器 store 迁移为宿主适配层是下一步。"
+  source: "agent-runtime/src/, frontend/public/haidass_agent_runtime.wasm"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T13:18:25
+  kind: decision
+  summary: "补全空闲持续思考：模型组合预测/总结/反思，私密实时背景事件，用户输入取消，外部 background policy"
+  source: "agent-runtime/src/session.rs, frontend/config/models/"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T13:18:25
+  kind: decision
+  summary: "补全用户无输入时的持续长思维链：外部 profile 定义本地模型组合步骤（预测输入/预测回复/总结/主动候选/反思，可逐步覆盖 model_id），BackgroundTick 启动顺序周期，私密 BackgroundDelta/Step/Finished/Failed 实时动作与 BackgroundInsights，用户输入/打断取消并忽略过期响应；34 项 Rust 测试与 wasm Node 冒烟通过。"
+  source: "agent-runtime/src/session.rs, frontend/config/models/*.json, docs/agent-runtime-roadmap.md"
   affects: [agent-runtime]

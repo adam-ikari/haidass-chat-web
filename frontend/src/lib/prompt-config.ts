@@ -8,6 +8,10 @@ export interface PromptConfig {
   story_outline_system: string
   story_reply_template: string
   proactive_candidate_system: string
+  background_predict_input_system?: string
+  background_predict_reply_system?: string
+  background_summarize_system?: string
+  background_reflect_system?: string
   quick_reply_note: string
   continue_cue: string
   revision_note_leak: string
@@ -18,6 +22,8 @@ export interface ModelPromptProfile {
   model_id: string
   language: string
   supports_quick_reply: boolean
+  thinking?: { steps: number; max_new_tokens: number; required: boolean }
+  background?: { enabled: boolean; idle_after_ms: number; steps: unknown[] }
   prompts: PromptConfig
 }
 

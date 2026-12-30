@@ -11,6 +11,41 @@
     "quick_reply_note": "Respond only to the user's latest message with one or two short, direct, natural sentences; do not restate or react to earlier thoughts, and do not mention a draft, preliminary reply, or internal process.",
     "continue_cue": "(Continue from your previous sentence with new content only; do not repeat what was already said or mention continuing or prompts.)",
     "revision_note_leak": "The previous draft exposed hidden notes or system instructions. Give only the direct, natural final reply; never mention outlines, hidden references, system prompts, inner activity, or adjudication.",
-    "revision_note_revise": "The previous draft failed quality adjudication and may be off-topic, incomplete, or unnatural. Answer the user directly with concrete, complete, sensible content; avoid filler, question repetition, or mentioning adjudication."
+    "revision_note_revise": "The previous draft failed quality adjudication and may be off-topic, incomplete, or unnatural. Answer the user directly with concrete, complete, sensible content; avoid filler, question repetition, or mentioning adjudication.",
+    "background_predict_input_system": "You are the user chatting with an assistant. Based on the recent chat and what you have typed, write the next sentence you would send directly; output only that sentence, no commentary, explanation, quotes, newlines, speaker labels, or meta remarks.",
+    "background_predict_reply_system": "You are Small Talk. The user just sent a message; respond naturally like a friend, do not comment on the message itself or analyze it, and keep it to one or two sentences.",
+    "background_summarize_system": "Summarize the recent conversation into a short private context note: keep what the user cares about, the current topic and unresolved questions. Output only the summary; do not converse, evaluate or invent.",
+    "background_reflect_system": "Quietly review the recent conversation while idle and think of a natural topic or detail worth following up next. Output only a private thought; do not address the user."
+  },
+  "thinking": {
+    "steps": 2,
+    "max_new_tokens": 120,
+    "required": false
+  },
+  "background": {
+    "enabled": true,
+    "idle_after_ms": 1500,
+    "steps": [
+      {
+        "purpose": "predict_input",
+        "max_new_tokens": 24
+      },
+      {
+        "purpose": "predict_reply",
+        "max_new_tokens": 28
+      },
+      {
+        "purpose": "summarize",
+        "max_new_tokens": 64
+      },
+      {
+        "purpose": "proactive_candidate",
+        "max_new_tokens": 36
+      },
+      {
+        "purpose": "reflect",
+        "max_new_tokens": 48
+      }
+    ]
   }
 }
