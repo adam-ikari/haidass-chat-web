@@ -174,6 +174,7 @@ export interface Copy {
   debugInnerOn: string
   debugInnerOff: string
   innerActivityLabel: string
+  innerActivityEmpty: string
   cachingHint: string
   jumpToLatest: string
   shortcutHint: string
@@ -462,11 +463,12 @@ const zh: Copy = {
   newChatKeep: '保留对话',
   thinking: '正在思考…',
   debugSectionTitle: '调试',
-  debugInnerLabel: '在时间线显示内心活动',
-  debugInnerHint: '打开后，每次生成回复前的内心活动会显示在对话时间线里，仅本机可见；关闭后不显示。',
+  debugInnerLabel: '并排显示思维链',
+  debugInnerHint: '打开后，每次生成回复前的内心活动会显示在对话右侧的思维链栏，与对话并排显示，仅本机可见；关闭后不显示。',
   debugInnerOn: '已开启',
   debugInnerOff: '关闭显示',
-  innerActivityLabel: '内心活动 · 调试',
+  innerActivityLabel: '思维链 · 调试',
+  innerActivityEmpty: '暂无思维链记录',
   cachingHint: '下载完成后会缓存在这台设备上，下次打开无需重新下载。',
   jumpToLatest: '回到最新',
   shortcutHint: 'Enter 发送 · Shift+Enter 换行 · 生成中可继续打字，发送或说话会打断当前回复',
@@ -757,11 +759,12 @@ const en: Copy = {
   newChatKeep: 'Keep conversation',
   thinking: 'Thinking…',
   debugSectionTitle: 'Debug',
-  debugInnerLabel: 'Show inner activity in timeline',
-  debugInnerHint: 'When on, the inner activity generated before each reply appears in the conversation timeline on this device. Turn off to hide it.',
+  debugInnerLabel: 'Show chain of thought side by side',
+  debugInnerHint: 'When on, the inner activity generated before each reply appears in a side panel next to the conversation on this device. Turn off to hide it.',
   debugInnerOn: 'On',
   debugInnerOff: 'Off',
-  innerActivityLabel: 'Inner activity · debug',
+  innerActivityLabel: 'Chain of thought · debug',
+  innerActivityEmpty: 'No chain of thought yet',
   cachingHint: 'After downloading, it is cached on this device so the next visit needs no download.',
   jumpToLatest: 'Jump to latest',
   shortcutHint: 'Enter to send · Shift+Enter newline · keep typing while it replies; sending or speaking interrupts',
