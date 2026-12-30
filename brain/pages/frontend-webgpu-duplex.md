@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-30T10:28:27"
+updated: "2026-12-30T10:31:18"
 ---
 
 <!-- compiled_truth -->
@@ -242,3 +242,9 @@ updated: "2026-12-30T10:28:27"
   summary: "方向：升级为可组合通用本地推理运行时，统一 Engine/Model/Session/Lane/StreamProtocol 与能力协商；权重共享、独立 KV、至少双 lane，慢模型独立权重/队列；下一步优先在真实 GPU 验证共享权重双 session 并发与长思考策略，再按需推进 MTP/投机解码、TTS 全链路背压。"
   source: "2026-12-30 用户方向总结"
   affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-30T10:31:18
+  kind: reversal
+  summary: "方向调整为可移植 Rust 独立推理运行时：前端只做 UI/输入，运行时核心、模型/会话/lane/协议/turn 提交与指标迁入 Rust；停止在 TS store/worker 中继续堆叠模型或调度逻辑。"
+  source: "2026-12-30 用户目标"
+  affects: [frontend-webgpu-duplex, rust-portable-runtime]
