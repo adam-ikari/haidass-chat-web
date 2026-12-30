@@ -82,6 +82,14 @@ export function saveDebugTrace(
   }
   return map
 }
+export function clearDebugTrace(): Record<string, DebugTraceEntry[]> {
+  try {
+    localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // storage disabled
+  }
+  return {}
+}
 export function loadMindTrace(): DebugTraceEntry[] {
   try {
     const raw = localStorage.getItem(MIND_STORAGE_KEY)

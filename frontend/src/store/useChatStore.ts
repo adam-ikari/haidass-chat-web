@@ -24,6 +24,8 @@ import {
 } from '@/lib/agent-runtime'
 import {
   appendMindTrace,
+  clearDebugTrace,
+  clearMindTrace,
   loadDebugTraceMap,
   loadMindTrace,
   makeTraceEntry,
@@ -94,6 +96,8 @@ import {
 import {
   buildReplySystem,
   clearBackgroundThought,
+  clearConversationThoughts,
+  clearInnerActivity,
   loadConversationState,
   loadInnerActivityMap,
   observeAssistantTurn,
@@ -1121,6 +1125,17 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     disposeMemoryEmbedder()
     disposeMemoryRuntime()
     disposeAgentRuntime()
+    try {
+      localStorage.removeItem(agentSnapshotKey(`continuous-${MODEL_KEY}`))
+    } catch {
+      // storage disabled
+    }
+    clearDebugTrace()
+    clearMindTrace()
+    clearInnerActivity()
+    clearConversationThoughts()
+    predictedInput = ''
+    predictedReply = ''
     set({
       phase: 'paused',
       settingsOpen: false,
@@ -1136,6 +1151,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       innerActive: false,
       pendingInner: '',
       pendingTrace: [],
+      mindTrace: [],
+      innerMap: {},
+      debugTraceMap: {},
       mindActive: false,
       status: '',
       readyStatus: '',

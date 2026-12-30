@@ -121,6 +121,28 @@ export function resetConversationState(): void {
   }
 }
 
+export function clearConversationThoughts(): void {
+  const state = loadConversationState()
+  saveConversationState({
+    ...state,
+    innerThought: '',
+    innerThoughts: [],
+    pendingThoughts: [],
+    prediction: '',
+    predictionReply: '',
+    backgroundThought: '',
+    updatedAt: Date.now(),
+  })
+}
+
+export function clearInnerActivity(): void {
+  try {
+    localStorage.removeItem(INNER_MAP_KEY)
+  } catch {
+    // ignore
+  }
+}
+
 /** Debug-only timeline map: assistant message id -> private inner activity. */
 export function loadInnerActivityMap(): Record<string, string> {
   try {
