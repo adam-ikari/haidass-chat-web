@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::module::AgentRuntime;
-use crate::session::{Action, HostEvent, Session};
+use crate::session::{Action, HostEvent, Session, SessionSnapshot};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeError {
@@ -35,6 +35,11 @@ impl Runtime {
             .ok_or_else(|| RuntimeError::UnknownModel(model_id.to_string()))?;
         self.sessions.insert(session_id.into(), session);
         Ok(())
+    }
+
+    pub fn restore_session(&mut self, session_id: impl Into<String>, snapshot: SessionSnapshot) {
+        let session = self.modules.restore_session(snapshot);
+        self.sessions.insert(session_id.into(), session);
     }
 
     pub fn close_session(&mut self, session_id: &str) -> Option<Session> {

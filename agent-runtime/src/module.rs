@@ -4,7 +4,7 @@ use crate::dialogue::{sanitize_assistant_reply, sanitize_proactive_reply, saniti
 use crate::language::Language;
 use crate::prompts::ModelPromptProfile;
 use crate::quick_reply::{join_continuation, keep_quick_reply};
-use crate::session::Session;
+use crate::session::{Session, SessionSnapshot};
 
 /// Base contract for every pluggable agent runtime module.
 pub trait AgentModule: Send + Sync {
@@ -200,6 +200,16 @@ impl AgentRuntime {
             self.composed_output_policy(),
             self.composed_quick_reply_policy(),
         ))
+    }
+
+    /// Restore a persisted session using runtime plugins; active model calls
+    /// are not resumed and the restored session starts idle.
+    pub fn restore_session(&self, snapshot: SessionSnapshot) -> Session {
+        Session::restore(
+            snapshot,
+            self.composed_output_policy(),
+            self.composed_quick_reply_policy(),
+        )
     }
 
     pub fn output_policy_ids(&self) -> Vec<&'static str> {

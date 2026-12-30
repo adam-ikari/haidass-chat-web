@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::language::Language;
 use crate::module::{DialogueSanitizer, OutputPolicy, PrefixQuickReplyPolicy, QuickReplyPolicy};
+use crate::prompts::PromptConfig;
 
 const QUICK_MAX_NEW_TOKENS: u32 = 28;
 
@@ -111,6 +112,8 @@ pub struct SessionConfig {
     pub thinking: ThinkingPolicy,
     #[serde(default)]
     pub background: BackgroundPolicy,
+    #[serde(default)]
+    pub prompts: PromptConfig,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -149,6 +152,8 @@ pub struct GenerateRequest {
     /// 1-based step number inside an idle background cycle.
     pub background_step: Option<u32>,
     pub background_purpose: Option<BackgroundPurpose>,
+    /// External system prompt selected by the runtime from the model profile.
+    pub system_prompt: Option<String>,
     pub max_new_tokens: Option<u32>,
 }
 
@@ -246,6 +251,31 @@ pub struct VisibleMessage {
     pub text: String,
 }
 
+/// Serializable state that survives host restarts. In-flight model requests
+/// are intentionally not resumed; restored sessions start idle and keep
+/// committed visible history and background insights.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SessionSnapshot {
+    pub config: SessionConfig,
+    pub visible: Vec<VisibleMessage>,
+    pub insights: BackgroundInsights,
+    pub last_user_input: Option<String>,
+}
+
+impl SessionConfig {
+    pub fn background_system_prompt(&self, purpose: BackgroundPurpose) -> String {
+        match purpose {
+            BackgroundPurpose::PredictInput => self.prompts.background_predict_input_system.clone(),
+            BackgroundPurpose::PredictReply => self.prompts.background_predict_reply_system.clone(),
+            BackgroundPurpose::Summarize => self.prompts.background_summarize_system.clone(),
+            BackgroundPurpose::ProactiveCandidate => {
+                self.prompts.proactive_candidate_system.clone()
+            }
+            BackgroundPurpose::Reflect => self.prompts.background_reflect_system.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PendingTask {
     request_id: String,
@@ -314,6 +344,7 @@ impl SessionConfig {
             supports_quick_reply: profile.supports_quick_reply,
             thinking: profile.thinking.clone(),
             background: profile.background.clone(),
+            prompts: profile.prompts.clone(),
         }
     }
 
@@ -368,6 +399,56 @@ impl Session {
 
     pub fn is_background_active(&self) -> bool {
         self.background.is_some()
+    }
+
+    pub fn snapshot(&self) -> SessionSnapshot {
+        SessionSnapshot {
+            config: self.config.clone(),
+            visible: self.visible.clone(),
+            insights: self.insights.clone(),
+            last_user_input: self.last_user_input.clone(),
+        }
+    }
+
+    pub fn restore_defaults(snapshot: SessionSnapshot) -> Self {
+        Self::restore(
+            snapshot,
+            Arc::new(DialogueSanitizer),
+            Arc::new(PrefixQuickReplyPolicy),
+        )
+    }
+
+    pub fn restore(
+        snapshot: SessionSnapshot,
+        output_policy: Arc<dyn OutputPolicy>,
+        quick_reply_policy: Arc<dyn QuickReplyPolicy>,
+    ) -> Self {
+        let next_message = snapshot
+            .visible
+            .iter()
+            .filter_map(|message| {
+                message
+                    .id
+                    .strip_prefix("msg-")
+                    .and_then(|suffix| suffix.parse::<u64>().ok())
+            })
+            .max()
+            .unwrap_or(0);
+        Self {
+            config: snapshot.config,
+            output_policy,
+            quick_reply_policy,
+            status: RuntimeStatus::Idle,
+            visible: snapshot.visible,
+            active: None,
+            background: None,
+            insights: snapshot.insights,
+            last_user_input: snapshot.last_user_input,
+            next_turn: 0,
+            next_request: 0,
+            next_message,
+            next_cycle: 0,
+        }
     }
 
     pub fn active_request_ids(&self) -> Vec<String> {
@@ -496,6 +577,7 @@ impl Session {
                 thought_context: None,
                 background_step: None,
                 background_purpose: None,
+                system_prompt: Some(self.config.prompts.reply_system.clone()),
                 max_new_tokens: Some(QUICK_MAX_NEW_TOKENS),
             }));
         } else {
@@ -538,6 +620,7 @@ impl Session {
             thought_context: context,
             background_step: None,
             background_purpose: None,
+            system_prompt: Some(self.config.prompts.inner_system.clone()),
             max_new_tokens: Some(policy.max_new_tokens),
         }));
     }
@@ -589,6 +672,7 @@ impl Session {
             thought_context,
             background_step: None,
             background_purpose: None,
+            system_prompt: Some(self.config.prompts.reply_system.clone()),
             max_new_tokens: None,
         }));
     }
@@ -662,6 +746,7 @@ impl Session {
             thought_context,
             background_step: Some(step_index as u32 + 1),
             background_purpose: Some(step.purpose),
+            system_prompt: Some(self.config.background_system_prompt(step.purpose)),
             max_new_tokens: Some(step.max_new_tokens),
         }));
     }
@@ -1167,6 +1252,7 @@ mod tests {
             supports_quick_reply: quick,
             thinking: ThinkingPolicy::disabled(),
             background: BackgroundPolicy::disabled(),
+            prompts: PromptConfig::default(),
         }
     }
 
@@ -1640,6 +1726,14 @@ mod tests {
             language: Language::Zh,
             supports_quick_reply: false,
             thinking: ThinkingPolicy::disabled(),
+            prompts: PromptConfig {
+                background_predict_input_system: "predict-system".into(),
+                background_predict_reply_system: "reply-system".into(),
+                background_summarize_system: "summarize-system".into(),
+                proactive_candidate_system: "proactive-system".into(),
+                background_reflect_system: "reflect-system".into(),
+                ..PromptConfig::default()
+            },
             background: BackgroundPolicy {
                 enabled: true,
                 idle_after_ms: 500,
@@ -1685,6 +1779,7 @@ mod tests {
             Some(BackgroundPurpose::PredictInput)
         );
         assert_eq!(first.background_step, Some(1));
+        assert_eq!(first.system_prompt.as_deref(), Some("predict-system"));
         assert_eq!(s.status(), RuntimeStatus::Idle);
         assert_eq!(s.visible_messages().len(), 0);
 
@@ -1827,6 +1922,46 @@ mod tests {
             a,
             Action::VisibleDraft { .. } | Action::CommitMessage { .. }
         )));
+    }
+
+    #[test]
+    fn snapshot_restore_preserves_visible_and_insights_without_reusing_ids() {
+        let mut s = session(true);
+        let submitted = s.handle(HostEvent::Submit {
+            text: "你好".into(),
+        });
+        let quick = generate_action(&submitted, GenerateKind::Quick);
+        let done = s.handle(HostEvent::ModelDone {
+            request_id: quick.request_id,
+            text: Some("你好呀。".into()),
+        });
+        let full = generate_action(&done, GenerateKind::Full);
+        let done = s.handle(HostEvent::ModelDone {
+            request_id: full.request_id,
+            text: Some("今天怎么样？".into()),
+        });
+        assert!(
+            done.iter()
+                .any(|a| matches!(a, Action::CommitMessage { .. }))
+        );
+        let mut snapshot = s.snapshot();
+        snapshot.insights.summary = Some("已保存摘要".into());
+        let mut restored = Session::restore_defaults(snapshot);
+        assert_eq!(restored.visible_messages()[0].text, "你好呀。今天怎么样？");
+        assert_eq!(restored.insights().summary.as_deref(), Some("已保存摘要"));
+        assert_eq!(restored.status(), RuntimeStatus::Idle);
+        let next = restored.handle(HostEvent::Submit {
+            text: "继续".into(),
+        });
+        let quick = generate_action(&next, GenerateKind::Quick);
+        let done = restored.handle(HostEvent::ModelDone {
+            request_id: quick.request_id,
+            text: Some("好的。".into()),
+        });
+        let _ = done;
+        assert_eq!(restored.visible_messages().len(), 2);
+        assert_eq!(restored.visible_messages()[1].id, "msg-2");
+        assert_eq!(restored.visible_messages()[1].text, "好的。");
     }
 
     fn custom_output() -> Arc<dyn OutputPolicy> {

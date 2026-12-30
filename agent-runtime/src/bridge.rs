@@ -5,16 +5,37 @@ use serde::{Deserialize, Serialize};
 use crate::module::{AgentRuntime, ProfileRegistry};
 use crate::prompts::ModelPromptProfile;
 use crate::runtime::Runtime;
-use crate::session::{Action, BackgroundInsights, HostEvent, RuntimeStatus, VisibleMessage};
+use crate::session::{
+    Action, BackgroundInsights, HostEvent, RuntimeStatus, SessionSnapshot, VisibleMessage,
+};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Command {
-    Init { profiles: Vec<ModelPromptProfile> },
-    Open { session: String, model_id: String },
-    Dispatch { session: String, event: HostEvent },
-    Close { session: String },
-    Snapshot { session: String },
+    Init {
+        profiles: Vec<ModelPromptProfile>,
+    },
+    Open {
+        session: String,
+        model_id: String,
+    },
+    Dispatch {
+        session: String,
+        event: HostEvent,
+    },
+    Close {
+        session: String,
+    },
+    Snapshot {
+        session: String,
+    },
+    Export {
+        session: String,
+    },
+    Restore {
+        session: String,
+        snapshot: SessionSnapshot,
+    },
 }
 
 #[derive(Serialize)]
@@ -32,6 +53,8 @@ struct Response {
     active_requests: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     insights: Option<BackgroundInsights>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<SessionSnapshot>,
 }
 
 impl Response {
@@ -44,6 +67,7 @@ impl Response {
             visible: None,
             active_requests: Vec::new(),
             insights: None,
+            state: None,
         }
     }
 }
@@ -60,6 +84,7 @@ fn snapshot(runtime: &Runtime, session: &str, actions: Vec<Action>) -> Response 
         visible: Some(session.visible_messages().to_vec()),
         active_requests: session.active_request_ids(),
         insights: Some(session.insights().clone()),
+        state: None,
     }
 }
 
@@ -90,6 +115,7 @@ pub fn handle_command(runtime: &mut Option<Runtime>, input: &[u8]) -> Vec<u8> {
                 visible: None,
                 active_requests: Vec::new(),
                 insights: None,
+                state: None,
             }
         }
         Command::Open { session, model_id } => {
@@ -127,6 +153,7 @@ pub fn handle_command(runtime: &mut Option<Runtime>, input: &[u8]) -> Vec<u8> {
                     visible: None,
                     active_requests: Vec::new(),
                     insights: None,
+                    state: None,
                 }
             } else {
                 Response::error("session not found")
@@ -137,6 +164,36 @@ pub fn handle_command(runtime: &mut Option<Runtime>, input: &[u8]) -> Vec<u8> {
                 return serde_json::to_vec(&Response::error("runtime not initialized"))
                     .unwrap_or_default();
             };
+            snapshot(rt, &session, Vec::new())
+        }
+        Command::Export { session } => {
+            let Some(rt) = runtime.as_ref() else {
+                return serde_json::to_vec(&Response::error("runtime not initialized"))
+                    .unwrap_or_default();
+            };
+            match rt.session(&session) {
+                Some(session) => Response {
+                    ok: true,
+                    error: None,
+                    actions: Vec::new(),
+                    status: Some(session.status()),
+                    visible: None,
+                    active_requests: Vec::new(),
+                    insights: None,
+                    state: Some(session.snapshot()),
+                },
+                None => Response::error("session not found"),
+            }
+        }
+        Command::Restore {
+            session,
+            snapshot: state,
+        } => {
+            let Some(rt) = runtime.as_mut() else {
+                return serde_json::to_vec(&Response::error("runtime not initialized"))
+                    .unwrap_or_default();
+            };
+            rt.restore_session(session.clone(), state);
             snapshot(rt, &session, Vec::new())
         }
     };
@@ -212,6 +269,47 @@ mod tests {
         let snapshot = handle_command_str(
             &mut runtime,
             &serde_json::json!({"op": "snapshot", "session": "main"}).to_string(),
+        );
+        assert!(snapshot.contains("\"ok\":true"));
+    }
+
+    #[test]
+    fn bridge_exports_and_restores_session() {
+        let mut runtime = None;
+        handle_command_str(
+            &mut runtime,
+            &serde_json::json!({"op": "init", "profiles": [zh_profile()]}).to_string(),
+        );
+        handle_command_str(
+            &mut runtime,
+            &serde_json::json!({
+                "op": "open",
+                "session": "main",
+                "model_id": "Haidass-Chat-2.0-146M-zh",
+            })
+            .to_string(),
+        );
+        let exported = handle_command_str(
+            &mut runtime,
+            &serde_json::json!({"op": "export", "session": "main"}).to_string(),
+        );
+        let value: serde_json::Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(value["ok"], true);
+        let state = value["state"].clone();
+        assert_eq!(state["visible"].as_array().unwrap().len(), 0);
+        let restored = handle_command_str(
+            &mut runtime,
+            &serde_json::json!({
+                "op": "restore",
+                "session": "restored",
+                "snapshot": state,
+            })
+            .to_string(),
+        );
+        assert!(restored.contains("\"ok\":true"));
+        let snapshot = handle_command_str(
+            &mut runtime,
+            &serde_json::json!({"op": "snapshot", "session": "restored"}).to_string(),
         );
         assert!(snapshot.contains("\"ok\":true"));
     }

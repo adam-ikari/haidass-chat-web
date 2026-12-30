@@ -13,6 +13,7 @@ import {
 } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
 import { MODEL_PROMPT_PROFILE, PROMPTS } from '@/lib/prompt-config'
+import { getAgentRuntime, type AgentGenerateRequest } from '@/lib/agent-runtime'
 import { deleteModelWeightsFromCache, getModelCacheState } from '@/lib/cache'
 import { loadRuntime } from '@/lib/loader'
 import { HaidassTokenizer } from '@/lib/tokenizer'
@@ -71,7 +72,6 @@ import {
 } from '@/lib/dialogue'
 import {
   buildInnerSystem,
-  buildProactiveCandidateSystem,
   buildReplySystem,
   buildStoryOutlineSystem,
   buildStoryReplySystem,
@@ -392,6 +392,43 @@ function scheduleContinuous(delay = CONTINUOUS_GAP_MS): void {
   }, delay)
 }
 
+function agentSnapshotKey(session: string): string {
+  return `hd-agent-runtime-v1-${session}`
+}
+
+function loadAgentSnapshot(session: string): unknown {
+  try {
+    const raw = localStorage.getItem(agentSnapshotKey(session))
+    return raw ? (JSON.parse(raw) as unknown) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function saveAgentSnapshot(session: string, state: unknown): void {
+  if (!state) return
+  try {
+    localStorage.setItem(agentSnapshotKey(session), JSON.stringify(state))
+  } catch {
+    // storage disabled
+  }
+}
+
+async function resetAgentRuntimeSession(): Promise<void> {
+  const session = `continuous-${MODEL_KEY}`
+  try {
+    localStorage.removeItem(agentSnapshotKey(session))
+  } catch {
+    // storage disabled
+  }
+  try {
+    const runtime = await getAgentRuntime()
+    await runtime.closeSession(session)
+  } catch {
+    // runtime not loaded yet
+  }
+}
+
 async function runContinuous(): Promise<void> {
   if (continuousRunning) return
   const state = useChatStore.getState()
@@ -432,66 +469,100 @@ async function runContinuous(): Promise<void> {
     return
   }
   try {
-    const predictionPrompt =
-      LANG === 'zh'
-        ? `最近的聊天：\n${recent || '（还没有聊天）'}\n对方正在输入：${draft || '（还没开始打字）'}`
-        : `Recent conversation:\n${recent || '(no messages yet)'}\nThey are typing: ${draft || '(nothing typed yet)'}`
-    const predictionSystem =
-      LANG === 'zh'
-        ? '你就是用户本人，正在和助手聊天。根据最近的聊天和已经打出的字，写下你接下来会直接发给助手的一句话；只写这句话，不评价、不解释、不加引号、不换行、不写角色名、不加“这句”。'
-        : 'You are the user chatting with an assistant. Based on the recent chat and what you have typed, write the next sentence you would send directly; output only that sentence, no commentary, explanation, quotes, newlines, speaker labels, or meta remarks.'
-    const predRes = await runMainReply({
-      system: predictionSystem,
-      user: predictionPrompt,
-      settings: { ...settings, temperature: Math.max(settings.temperature, 0.65), maxNew: 24 },
-      maxNew: 24,
-      lane: 'stage',
-      shouldStop,
+    const runtime = await getAgentRuntime()
+    const session = `continuous-${MODEL_KEY}`
+    await runtime.ensureSession(
+      session,
+      MODEL_PROMPT_PROFILE.model_id,
+      loadAgentSnapshot(session),
+    )
+    if (shouldStop()) return
+    let response = await runtime.dispatch(session, {
+      type: 'background_tick',
+      idle_ms: Math.max(0, Date.now() - lastActivityAt),
     })
-    if (shouldStop() || predRes.stopped) return
-    const prediction = cleanPrediction(predRes.text)
-    if (prediction) {
-      predictedInput = prediction
-      predictedReply = ''
-      observePrediction(prediction, '')
-      if (shouldStop()) return
-      const replySystem =
-        LANG === 'zh'
-          ? '你是“闲聊”。用户刚发来一句话，直接像朋友那样自然接住并回应，不要评价这句话本身，不要解释或分析，不要提问式敷衍；一两句即可。'
-          : 'You are Small Talk. The user just sent a message; respond naturally like a friend, do not comment on the message itself or analyze it, and keep it to one or two sentences.'
-      const replyRes = await runMainReply({
-        system: replySystem,
-        user: prediction,
-        settings: { ...settings, maxNew: Math.min(settings.maxNew, 28) },
-        maxNew: Math.min(settings.maxNew, 28),
-        lane: 'stage',
-        shouldStop,
-      })
-      if (shouldStop() || replyRes.stopped) return
-      const prepared = sanitizeAssistantReply(replyRes.text)
-      if (prepared) {
-        predictedReply = prepared
-        observePrediction(prediction, prepared)
+    for (let stepCount = 0; stepCount < 32; stepCount += 1) {
+      const generate = (response.actions ?? []).find(
+        (action): action is AgentGenerateRequest =>
+          action.type === 'generate' && action.kind === 'Background',
+      )
+      if (!generate) break
+      if (shouldStop()) {
+        await runtime.dispatch(session, { type: 'interrupt' })
+        return
       }
+      const purpose = generate.background_purpose
+      const contextParts = [
+        recent
+          ? LANG === 'zh'
+            ? `最近的聊天：\n${recent}`
+            : `Recent conversation:\n${recent}`
+          : '',
+        generate.thought_context
+          ? LANG === 'zh'
+            ? `上一阶段：\n${generate.thought_context}`
+            : `Previous step:\n${generate.thought_context}`
+          : '',
+        purpose === 'predict_input' && draft
+          ? LANG === 'zh'
+            ? `对方正在输入：${draft}`
+            : `They are typing: ${draft}`
+          : '',
+      ].filter(Boolean)
+      const user = contextParts.join('\n') || (LANG === 'zh' ? '（还没有聊天）' : '(no messages yet)')
+      const maxNew = generate.max_new_tokens ?? 48
+      let next: typeof response
+      try {
+        const result = await runMainReply({
+          system: generate.system_prompt || '',
+          user,
+          settings: { ...settings, maxNew },
+          maxNew,
+          lane: 'stage',
+          shouldStop,
+        })
+        if (shouldStop() || result.stopped) {
+          await runtime.dispatch(session, { type: 'interrupt' })
+          return
+        }
+        let text = result.text
+        if (purpose === 'predict_input') text = cleanPrediction(text)
+        else if (purpose === 'proactive_candidate') text = cleanInnerThought(text)
+        else text = sanitizeAssistantReply(text)
+        next = await runtime.dispatch(session, {
+          type: 'model_done',
+          request_id: generate.request_id,
+          text,
+        })
+      } catch (err) {
+        next = await runtime.dispatch(session, {
+          type: 'model_error',
+          request_id: generate.request_id,
+          message: err instanceof Error ? err.message : String(err),
+        })
+      }
+      response = next
     }
     if (shouldStop()) return
-    const innerRes = await runMainReply({
-      system: buildProactiveCandidateSystem(),
-      user:
-        LANG === 'zh'
-          ? `最近的聊天：\n${recent || '（还没有聊天）'}\n直接写出你想主动发给对方的一句自然消息，不要复述对方说过的话。`
-          : `Recent conversation:\n${recent || '(no messages yet)'}\nWrite the one natural message you would send them now; do not repeat what they said.`,
-      settings: { ...settings, temperature: Math.max(settings.temperature, 0.6), maxNew: 36 },
-      maxNew: 36,
-      lane: 'stage',
-      shouldStop,
-    })
-    if (!shouldStop() && !innerRes.stopped) {
-      const thought = cleanInnerThought(innerRes.text)
-      if (thought) {
-        const existing = loadConversationState()
-        if (!isDuplicateThought(thought, existing.innerThoughts)) observeInnerThought(thought)
-        const candidate = sanitizeProactiveReply(thought)
+    const insights = response.insights
+    if (insights) {
+      const prediction = cleanPrediction(insights.prediction_input ?? '')
+      const reply = sanitizeAssistantReply(insights.prediction_reply ?? '')
+      if (prediction) {
+        predictedInput = prediction
+        predictedReply = reply
+        observePrediction(prediction, reply)
+      }
+      const existing = loadConversationState()
+      if (insights.reflection) {
+        const reflection = cleanInnerThought(insights.reflection)
+        if (reflection && !isDuplicateThought(reflection, existing.innerThoughts))
+          observeInnerThought(reflection)
+      }
+      if (insights.proactive_candidate) {
+        const candidate = sanitizeProactiveReply(
+          cleanInnerThought(insights.proactive_candidate),
+        )
         if (
           candidate &&
           !isDuplicateThought(candidate, existing.innerThoughts) &&
@@ -499,6 +570,7 @@ async function runContinuous(): Promise<void> {
         )
           observeBackgroundThought(candidate)
       }
+      saveAgentSnapshot(session, await runtime.exportSession(session))
     }
     continuousFailures = 0
     continuousSignature = signature
@@ -1950,6 +2022,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     chatClient?.cancelAll()
     clearMemoryStore()
     resetConversationState()
+    await resetAgentRuntimeSession()
     predictedInput = ''
     predictedReply = ''
     saveMessages([])

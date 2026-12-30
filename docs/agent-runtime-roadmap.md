@@ -21,10 +21,10 @@
 - `quick_reply.rs`：快答保留与续写拼接规则。
 - `prompts.rs`：`PromptConfig`、`ModelPromptProfile` 外部配置解析；包含 `supports_quick_reply` 等模型能力字段。
 - `module.rs`：可插拔 `AgentModule`、`OutputPolicy`、`QuickReplyPolicy`、`PromptProvider` 与 `AgentRuntime` 注册/编排；内置 `DialogueSanitizer`、`PrefixQuickReplyPolicy`、`ProfileRegistry`；`AgentRuntime::open_session()` 从外部模型档案建立会话并装配插件。
-- `session.rs`：平台无关的事件→动作全双工状态机；`Submit`/`Interrupt` 与模型流事件可交错，按 `request_id` 丢弃过期响应，取消全部 lane；可见日志只能前缀扩展，草稿中断/失败/变短时保留；`ThinkingPolicy` 在 Stage lane 运行多步私有长思维链，支持 required（完整回复前必须完成）或 concurrent（与快答/完整回复并行），思维链只产生 `ThoughtDelta`/`ThoughtFinished` 调试动作，不写入可见消息；计算/配置/文本策略可按 profile 注入。
+- `session.rs`：平台无关的事件→动作全双工状态机；`Submit`/`Interrupt` 与模型流事件可交错，按 `request_id` 丢弃过期响应，取消全部 lane；可见日志只能前缀扩展，草稿中断/失败/变短时保留；`ThinkingPolicy` 在 Stage lane 运行多步私有长思维链，支持 required（完整回复前必须完成）或 concurrent（与快答/完整回复并行），思维链只产生 `ThoughtDelta`/`ThoughtFinished` 调试动作，不写入可见消息；计算/配置/文本策略可按 profile 注入。`GenerateRequest.system_prompt` 由运行时按 profile 的阶段 prompt 选择（快答/思考/完整回复及背景预测/总结/反思），宿主只负责模型计算与上下文拼装。`SessionSnapshot` 可序列化已提交可见消息、背景 insights 与配置，`Session::snapshot/restore` 恢复后从空闲开始且不复用消息 ID。
 - 空闲持续思考：`HostEvent::BackgroundTick { idle_ms }` 在前台无活动且达到 `background.idle_after_ms` 后启动私有背景周期；`BackgroundPolicy.steps` 按外部 profile 配置多步本地模型组合（`predict_input`、`predict_reply`、`summarize`、`proactive_candidate`、`reflect`，每步可指定 `model_id` 覆盖为另一本地模型，或沿用会话模型）。运行中实时发出私密 `BackgroundDelta`/`BackgroundStepFinished`（绝不进入可见聊天），结束时输出 `BackgroundFinished` 与 `BackgroundInsights`（预测输入/预测回复/摘要/主动候选/反思/完成周期数）供宿主保存或决定是否主动发言；用户新输入、打断或模型错误会取消/清理背景周期，过期模型响应被忽略。
-- `runtime.rs`：多会话事件分发门面（`open_session`/`dispatch`/`snapshot`），按外部模型档案初始化。
-- `bridge.rs` / `wasm.rs`：JSON 命令 `init/open/dispatch/close/snapshot`；无 wasm-bindgen 依赖的线性内存 ABI（`ar_alloc/ar_free/ar_request/ar_output_ptr/ar_output_len`），原生与 wasm 共用同一命令桥。
+- `runtime.rs`：多会话事件分发门面（`open_session`/`restore_session`/`close_session`/`dispatch`/`session`），按外部模型档案初始化。
+- `bridge.rs` / `wasm.rs`：JSON 命令 `init/open/dispatch/close/snapshot/export/restore`；无 wasm-bindgen 依赖的线性内存 ABI（`ar_alloc/ar_free/ar_request/ar_output_ptr/ar_output_len`），原生与 wasm 共用同一命令桥。
 
 外部配置：
 
@@ -33,7 +33,7 @@
 
 档案包含模型能力与长思维链策略：`language`、`supports_quick_reply`、`thinking: {steps, max_new_tokens, required}`、`background: {enabled, idle_after_ms, steps:[{purpose, model_id?, max_new_tokens}]}`、各阶段 prompt（含预测/总结/反思 prompt）。
 
-实验宿主当前状态：`frontend` 已从这些外部档案加载 prompt，并按 `model_id`/模型键选择；Rust 运行时已可通过 `frontend/public/haidass_agent_runtime.wasm` 的 JSON ABI 驱动会话，但浏览器 `useChatStore` 仍保留旧的 TypeScript 回合编排/模型适配，下一阶段将 store 改为转发宿主事件、执行返回动作并持久化状态快照。
+实验宿主当前状态：`frontend` 已从这些外部档案加载 prompt，并按 `model_id`/模型键选择；`frontend/src/lib/agent-runtime.ts` 封装 `frontend/public/haidass_agent_runtime.wasm` 的 JSON ABI（串行化调用、会话打开/恢复、dispatch、导出快照）。`useChatStore` 的空闲背景长思维链已改为宿主适配：发送 `background_tick`，按 `Generate` 动作调用本地模型并回传 `model_done/model_error`，从 `BackgroundInsights` 读取预测/反思/主动候选，并持久化会话快照；新对话会关闭并清理运行时会话。前台可见回复（快答/完整回复/打断）仍由旧的 TypeScript 回合编排驱动，下一阶段继续把 store 收窄为完整宿主适配层。
 
 ## 后续阶段
 

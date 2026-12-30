@@ -5,15 +5,10 @@ category: decision
 status: active
 tags: [agent, runtime, rust, full-duplex, long-cot, prompts]
 created: "2026-12-30T13:03:45"
-updated: "2026-12-30T13:18:25"
+updated: "2026-12-30T13:26:02"
 ---
 
 <!-- compiled_truth -->
-## 定位
-
-- 本项目是**通用全双工异步实时长思维链 agent 运行时的外壳**；运行时本体是 `agent-runtime/`（Rust），当前 `frontend`（闲聊 / Small Talk）是外壳的实验宿主。
-- 运行时不依赖 React、浏览器存储、网络或先例对话方案；原生与 wasm 共用同一核心。
-
 ## 已实现的运行时核心
 
 - `session.rs`：Sans-I/O 事件→动作状态机；`HostEvent`（Submit/Interrupt/ModelDelta/ModelDone/ModelError/BackgroundTick）与 `Action`（Generate/Cancel/VisibleDraft/CommitMessage/ThoughtDelta/ThoughtFinished/BackgroundDelta/BackgroundStepFinished/BackgroundFinished/BackgroundFailed/SetStatus/Failed）。
@@ -21,14 +16,17 @@ updated: "2026-12-30T13:18:25"
 - 可见输出不变量：已提交文本只能前缀扩展；草稿中断、模型错误、快答最终为空或变短时保留已显示内容；快答转前缀后完整回复续写，不把旧快答删掉。
 - 长思维链（对话中）：`ThinkingPolicy { steps, max_new_tokens, required }` 在 Stage lane 链式执行多步私有思考，required 时完整回复等待，concurrent 时并行；`thought_context` 传递思考链，只产生 ThoughtDelta/ThoughtFinished 调试动作，不进入可见消息；打断/新输入取消思考。
 - 长思维链（空闲持续思考）：`BackgroundPolicy { enabled, idle_after_ms, steps }` 按 profile 定义本地模型组合步骤（`predict_input`/`predict_reply`/`summarize`/`proactive_candidate`/`reflect`），每步可用 `model_id` 切换本地模型；无前台活动且空闲达到阈值时由 `BackgroundTick` 启动顺序多步周期，实时发出私密 `BackgroundDelta`/`BackgroundStepFinished`，结束时发 `BackgroundFinished` + `BackgroundInsights`（预测输入、预测回复、摘要、主动候选、反思、完成周期数）；永不自动写入可见聊天；用户新输入/打断取消背景周期并忽略过期响应，模型错误发 `BackgroundFailed` 清理。
-- 模块与外部 profile：`AgentRuntime` 组合 `OutputPolicy` 链、`QuickReplyPolicy`、`PromptProvider`；`open_session(model_id)` 从外部 `ModelPromptProfile` 创建 `Session`；profile 含 `model_id`、`language`、`supports_quick_reply`、`thinking`、`background` 与各阶段 prompt（`frontend/config/models/*.json`，含预测/总结/反思 prompt）。
-- `runtime.rs`：多会话门面（open_session/close_session/dispatch/session_ids）。
-- `bridge.rs` + `wasm.rs`：JSON 命令 `init/open/dispatch/close/snapshot`；wasm 线性内存 ABI（`ar_alloc/ar_free/ar_request/ar_output_ptr/ar_output_len`）；产物 `frontend/public/haidass_agent_runtime.wasm`；snapshot 返回可见消息、状态、活动请求与 `insights`。
-- 测试：34 项 Rust 测试通过；wasm 经 Node 实例化并验证对话与空闲背景多步预测/总结。
+- Prompt 外部注入：`SessionConfig.prompts` 来自外部 profile；`GenerateRequest.system_prompt` 按阶段选择快答/思考/完整回复或背景步骤 prompt，宿主只拼用户上下文与执行模型。
+- 状态持久化：`SessionSnapshot` 保存配置、已提交可见消息、背景 insights、最后用户输入；`Session::snapshot/restore`（运行时插件注入）恢复后空闲开始、消息 ID 不复用；`Runtime::restore_session` 与 JSON bridge `export`/`restore` 提供宿主保存能力。
+- 模块与外部 profile：`AgentRuntime` 组合 `OutputPolicy` 链、`QuickReplyPolicy`、`PromptProvider`；`open_session(model_id)` 从外部 `ModelPromptProfile` 创建 `Session`；profile 含 `model_id`、`language`、`supports_quick_reply`、`thinking`、`background`、各阶段 prompt（`frontend/config/models/*.json`，含预测/总结/反思 prompt）。
+- `runtime.rs`：多会话门面（open_session/restore_session/close_session/dispatch/session_ids）。
+- `bridge.rs` + `wasm.rs`：JSON 命令 `init/open/dispatch/close/snapshot/export/restore`；wasm 线性内存 ABI（`ar_alloc/ar_free/ar_request/ar_output_ptr/ar_output_len`）；产物 `frontend/public/haidass_agent_runtime.wasm`；snapshot 响应含可见消息、状态、活动请求与 `insights`。
+- 宿主适配：`frontend/src/lib/agent-runtime.ts` 串行调用 wasm JSON ABI、打开/恢复/导出会话；`useChatStore` 的空闲背景长思维链已走 `background_tick`→`Generate`→`model_done/model_error`→`BackgroundInsights`，快照写入 localStorage，新对话关闭运行时会话。前台可见回复/快答/打断仍由旧 TS 回合编排执行，待后续收窄。
+- 测试：Rust 36 项测试通过；Bun/Node 实例化 wasm 验证对话、空闲背景多步模型组合、导出/恢复及 TS 适配层。
 
 ## 尚未完成
 
-- 浏览器 `useChatStore.ts` 仍使用旧 TypeScript 回合编排与连续思考定时器；下一步改为宿主适配层：转发输入/空闲 tick 事件、执行 Generate 动作并回传模型流事件、按动作更新渲染/持久化，删除重复的 TS 策略与清理实现。
+- `useChatStore.ts` 前台快答/完整回复/打断仍保留旧 TypeScript 回合编排；下一步将可见回复也转发到 wasm runtime，删除重复 TS 策略。
 
 
 ## Timeline
@@ -73,4 +71,16 @@ updated: "2026-12-30T13:18:25"
   kind: decision
   summary: "补全用户无输入时的持续长思维链：外部 profile 定义本地模型组合步骤（预测输入/预测回复/总结/主动候选/反思，可逐步覆盖 model_id），BackgroundTick 启动顺序周期，私密 BackgroundDelta/Step/Finished/Failed 实时动作与 BackgroundInsights，用户输入/打断取消并忽略过期响应；34 项 Rust 测试与 wasm Node 冒烟通过。"
   source: "agent-runtime/src/session.rs, frontend/config/models/*.json, docs/agent-runtime-roadmap.md"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T13:26:02
+  kind: decision
+  summary: "增加会话快照恢复/导出导入、GenerateRequest.system_prompt 外部 prompt 注入与浏览器 wasm 适配，空闲背景循环已接入宿主"
+  source: "agent-runtime/src/session.rs, agent-runtime/src/bridge.rs, frontend/src/lib/agent-runtime.ts, frontend/src/store/useChatStore.ts"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T13:26:02
+  kind: decision
+  summary: "增加会话快照与 bridge export/restore、运行时按 profile 注入 GenerateRequest.system_prompt、TS wasm 适配器；空闲背景循环改用运行时并持久化快照；前台回复仍留待迁移。"
+  source: "agent-runtime/src/session.rs, agent-runtime/src/bridge.rs, frontend/src/lib/agent-runtime.ts, frontend/src/store/useChatStore.ts, docs/agent-runtime-roadmap.md"
   affects: [agent-runtime]
