@@ -100,7 +100,12 @@ export function relaxEnergy(
   return mindCall<{ level: number }>(
     'relax',
     { level, elapsed_ms: elapsedMs, target: profile.target, tau_ms: profile.tauMs },
-    () => ({ level: clampEnergy(level) }),
+    () => {
+      const decay =
+        elapsedMs <= 0 || profile.tauMs <= 0 ? 1 : Math.exp(-elapsedMs / profile.tauMs)
+      const next = profile.target + (level - profile.target) * decay
+      return { level: Math.min(ENERGY_MAX, Math.max(0, next)) }
+    },
   ).level
 }
 

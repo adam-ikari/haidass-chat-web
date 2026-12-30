@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [agent, runtime, rust, full-duplex, long-cot, prompts]
 created: "2026-12-30T13:03:45"
-updated: "2026-12-30T16:09:56"
+updated: "2026-12-30T21:56:36"
 ---
 
 <!-- compiled_truth -->
@@ -110,4 +110,10 @@ updated: "2026-12-30T16:09:56"
   kind: decision
   summary: "补充可插拔特化模块框架、外部模式配置与实时档背景节奏"
   source: "agent-runtime/src/specialized.rs, frontend/config/models/, 用户 2026-12-30 指示"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T21:56:36
+  kind: decision
+  summary: "agent_mode.prompt_for 改为序列化 PromptConfig 后按 key 动态取字段，新增 profile prompt key 无需改 Rust；TS 宿主移除重复的 mode 解析 fallback，保持单一事实来源。"
+  source: agent-runtime/src/specialized.rs
   affects: [agent-runtime]

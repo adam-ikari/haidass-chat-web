@@ -269,21 +269,15 @@ impl AgentModule for AgentModeModule {
     }
 }
 
-fn prompt_for<'a>(prompts: &'a PromptConfig, key: &str) -> Result<&'a str, String> {
-    let value = match key {
-        "reply_system" => &prompts.reply_system,
-        "inner_system" => &prompts.inner_system,
-        "story_outline_system" => &prompts.story_outline_system,
-        "story_reply_template" => &prompts.story_reply_template,
-        "proactive_candidate_system" => &prompts.proactive_candidate_system,
-        "quick_reply_note" => &prompts.quick_reply_note,
-        "continue_cue" => &prompts.continue_cue,
-        "supplement_note" => &prompts.supplement_note,
-        "revision_note_leak" => &prompts.revision_note_leak,
-        "revision_note_revise" => &prompts.revision_note_revise,
-        other => return Err(format!("unknown mode prompt key: {other}")),
-    };
-    Ok(value.as_str())
+/// Prompt keys are data, not a fixed enum: any field present in the external
+/// prompt profile can be referenced by a mode without touching the runtime.
+fn prompt_for(prompts: &PromptConfig, key: &str) -> Result<String, String> {
+    let map = serde_json::to_value(prompts)
+        .map_err(|err| format!("invalid prompts config: {err}"))?;
+    map.get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| format!("unknown mode prompt key: {key}"))
 }
 
 fn with_skill(base: &str, skill: &str) -> String {
@@ -348,7 +342,7 @@ impl SpecializedModule for AgentModeModule {
                     return Err("no available model for agent mode".into());
                 };
                 let reply_base = prompt_for(&prompts, &mode.reply.prompt_key)?;
-                let reply_system = with_skill(reply_base, &mode.skill);
+                let reply_system = with_skill(&reply_base, &mode.skill);
                 let reply_template = if mode.reply.template_key.trim().is_empty() {
                     String::new()
                 } else {
@@ -357,11 +351,11 @@ impl SpecializedModule for AgentModeModule {
                 };
                 let thinking_system = if mode.thinking.enabled {
                     let base = if mode.thinking.prompt_key.trim().is_empty() {
-                        ""
+                        String::new()
                     } else {
                         prompt_for(&prompts, &mode.thinking.prompt_key)?
                     };
-                    with_skill(base, &mode.skill)
+                    with_skill(&base, &mode.skill)
                 } else {
                     String::new()
                 };

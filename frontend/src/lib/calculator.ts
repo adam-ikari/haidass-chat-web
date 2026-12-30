@@ -96,7 +96,12 @@ export function normalizeMath(input: string): string {
     else if (ch === '％') out += '%'
     else out += ch
   }
-  return out.trim()
+  // Chinese arithmetic phrasing: 2的23次方 / 3的平方 / 4的立方.
+  return out
+    .trim()
+    .replace(/(\d+(?:\.\d+)?|\))\s*的\s*([0-9]+)\s*次方/g, '$1^$2')
+    .replace(/(\d+(?:\.\d+)?|\))\s*的\s*平方/g, '$1^2')
+    .replace(/(\d+(?:\.\d+)?|\))\s*的\s*立方/g, '$1^3')
 }
 
 function tokenize(source: string): Token[] {

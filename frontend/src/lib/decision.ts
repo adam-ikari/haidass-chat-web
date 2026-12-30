@@ -280,14 +280,16 @@ export async function decideTurn(text: string, state: DecisionState): Promise<Tu
       : 'quick_then_full'
   if (route === 'story') {
     orchestration = 'story_serial'
+  } else if (route === 'calc') {
+    // Deterministic calculation is settled before any draft; a quick guess
+    // followed by a full reply would be two generations for one fact.
+    orchestration = 'full_direct'
   } else if (orchestration === 'story_serial') {
     orchestration = 'full_direct'
-  } else if (
-    orchestration === 'full_direct' &&
-    (route === 'calc' || route === 'code_calc' || useKnowledge || imageAction === 'observe')
-  ) {
-    // Calculation, knowledge retrieval and image observation run in the
-    // background while a fast answer is shown first.
+  } else if (orchestration === 'full_direct' && (useKnowledge || imageAction === 'observe')) {
+    // Knowledge retrieval and image observation run in the background while a
+    // fast answer is shown first. Deterministic calculation keeps full_direct:
+    // a draft before the verified result is ready is just a guess.
     orchestration = 'quick_then_full'
   }
 

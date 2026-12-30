@@ -12,12 +12,7 @@ import {
   type Settings,
 } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
-import {
-  MODEL_PROMPT_PROFILE,
-  PROMPTS,
-  type ModeConfig,
-  type ModePlan,
-} from '@/lib/prompt-config'
+import { MODEL_PROMPT_PROFILE, PROMPTS, type ModePlan } from '@/lib/prompt-config'
 import {
   getAgentRuntime,
   type AgentAction,
@@ -154,9 +149,38 @@ let chatClient: ChatClient | null = null
 let tokenizer: HaidassTokenizer | null = null
 let embedder: TokenEmbedder | null = null
 let speechStream: SpeechStream | null = null
-let stopRequested = false
 let conversationEpoch = 0
-let queuedSupplementByMessage = new Map<string, string>()
+
+/** Cancellation belongs to one foreground turn, never to a shared global. */
+interface TurnRun {
+  halt: boolean
+  detached: boolean
+  epoch: number
+}
+
+let activeRun: TurnRun | null = null
+
+function beginTurnRun(): TurnRun {
+  const run: TurnRun = { halt: false, detached: false, epoch: conversationEpoch }
+  activeRun = run
+  return run
+}
+
+/** Stop the current turn but keep its ownership so it can commit a partial reply. */
+function stopActiveRun(): void {
+  if (activeRun) activeRun.halt = true
+}
+
+/** Supersede the current turn so every pending async path becomes inert. */
+function detachActiveRun(): void {
+  if (!activeRun) return
+  activeRun.detached = true
+  activeRun = null
+}
+
+function releaseTurnRun(run: TurnRun): void {
+  if (activeRun === run) activeRun = null
+}
 let initPromise: Promise<void> | null = null
 let lastActivityAt = Date.now()
 let modelUpdateDepth = 0
@@ -323,7 +347,8 @@ async function runMainReply(opts: {
 
 let continuousTimer: number | null = null
 let continuousEpoch = 0
-let continuousRunning = false
+let activeContinuousRun = 0
+let nextContinuousRunId = 0
 let continuousFailures = 0
 let outdatedSignature = ''
 let storyDownloadResolver: ((ok: boolean) => void) | null = null
@@ -373,78 +398,15 @@ function cleanPrediction(raw: string): string {
 
 const AVAILABLE_MODE_MODELS = ['chat', ...(LANG === 'zh' ? ['story-expert'] : [])]
 
-function fallbackModePlan(route: string, modes: Record<string, ModeConfig>): ModePlan {
-  const entries = Object.entries(modes)
-  const selected =
-    entries.find(([, mode]) => mode.routes.includes(route)) ??
-    entries.find(([id]) => id === route) ??
-    entries[0]
-  if (!selected) throw new Error(`no mode configured for route ${route}`)
-  const [id, mode] = selected
-  const available = AVAILABLE_MODE_MODELS
-  const preferred = mode.orchestration.model
-  const fallback = mode.orchestration.fallback ?? ''
-  const model = available.includes(preferred)
-    ? preferred
-    : available.includes(fallback)
-      ? fallback
-      : available[0]
-  const skill = (mode.skill ?? '').trim()
-  const compose = (base: string): string => {
-    if (!skill) return base
-    return base.trim() ? `${base.trim()}\n${skill}` : skill
-  }
-  const prompts = PROMPTS as unknown as Record<string, string>
-  const replySystem = compose(prompts[mode.reply.prompt_key] ?? '')
-  const templateKey = mode.reply.template_key ?? ''
-  const replyTemplate = templateKey
-    ? (prompts[templateKey] ?? '').replace('{{reply_system}}', replySystem)
-    : ''
-  const thinking = mode.thinking ?? { enabled: false }
-  const thinkingSystem = thinking.enabled
-    ? compose(prompts[thinking.prompt_key ?? ''] ?? '')
-    : ''
-  const output = mode.output
-  return {
-    id,
-    skill,
-    model,
-    preferred_model: preferred,
-    fallback_used: model !== preferred,
-    thinking: {
-      enabled: !!thinking.enabled,
-      required: !!thinking.required,
-      kind: thinking.kind ?? 'message',
-      max_new_tokens: thinking.max_new_tokens ?? 120,
-      system: thinkingSystem,
-    },
-    reply_system: replySystem,
-    reply_template: replyTemplate,
-    output: {
-      kind: output.kind,
-      max_segments: output.max_segments ?? 1,
-      segment_tokens: output.segment_tokens ?? 0,
-      stop_on_eos: output.stop_on_eos ?? true,
-      continuation_max_chars: output.continuation_max_chars ?? 650,
-      continuation_interval_ms: output.continuation_interval_ms ?? 300,
-    },
-  }
-}
-
 async function resolveModePlan(route: string): Promise<ModePlan> {
   const modes = MODEL_PROMPT_PROFILE.modes ?? {}
-  try {
-    const runtime = await getAgentRuntime()
-    return await runtime.invokeModule<ModePlan>('agent_mode', 'resolve', {
-      route,
-      modes,
-      prompts: PROMPTS,
-      available_models: AVAILABLE_MODE_MODELS,
-    })
-  } catch (err) {
-    console.warn('agent mode module unavailable, using profile fallback', err)
-    return fallbackModePlan(route, modes)
-  }
+  const runtime = await getAgentRuntime()
+  return await runtime.invokeModule<ModePlan>('agent_mode', 'resolve', {
+    route,
+    modes,
+    prompts: PROMPTS,
+    available_models: AVAILABLE_MODE_MODELS,
+  })
 }
 
 function cleanInnerThought(raw: string): string {
@@ -499,15 +461,11 @@ function clearContinuousTimer(): void {
     continuousTimer = null
   }
   continuousEpoch += 1
-  if (continuousRunning) {
-    continuousRunning = false
-  }
 }
 
 function pauseContinuous(): void {
-  const wasRunning = continuousRunning
   clearContinuousTimer()
-  if (wasRunning) chatClient?.cancelStage()
+  if (activeContinuousRun) chatClient?.cancelStage()
 }
 
 function recordMindEntry(label: string, text: string, meta?: string): void {
@@ -574,7 +532,7 @@ function scheduleContinuous(minDelay = 0): void {
 }
 
 async function runMindWake(): Promise<void> {
-  if (continuousRunning) {
+  if (activeContinuousRun) {
     scheduleContinuous(1_500)
     return
   }
@@ -640,7 +598,7 @@ async function resetAgentRuntimeSession(): Promise<void> {
 }
 
 async function runContinuous(): Promise<void> {
-  if (continuousRunning) return
+  if (activeContinuousRun) return
   const state = useChatStore.getState()
   if (
     !state.proactiveEnabled ||
@@ -653,7 +611,8 @@ async function runContinuous(): Promise<void> {
   }
   if (!tokenizer || !state.manifest) return
   const epoch = continuousEpoch
-  continuousRunning = true
+  const runId = ++nextContinuousRunId
+  activeContinuousRun = runId
   useChatStore.setState({ mindActive: true })
   const shouldStop = () => {
     const now = useChatStore.getState()
@@ -788,21 +747,23 @@ async function runContinuous(): Promise<void> {
     addMindEnergy(-4)
     if (continuousFailures === 1) console.warn('continuous background activity failed', err)
   } finally {
-    useChatStore.setState({ mindActive: false })
-    if (epoch === continuousEpoch) {
-      continuousRunning = false
-      const backoff =
-        continuousFailures > 0
-          ? Math.min(30_000, 2000 * 2 ** continuousFailures)
-          : 0
-      scheduleContinuous(backoff)
+    if (activeContinuousRun === runId) {
+      activeContinuousRun = 0
+      useChatStore.setState({ mindActive: false })
+      if (epoch === continuousEpoch) {
+        const backoff =
+          continuousFailures > 0
+            ? Math.min(30_000, 2000 * 2 ** continuousFailures)
+            : 0
+        scheduleContinuous(backoff)
+      }
     }
   }
 }
 
 function noteUserActivity(stimulus = 0): void {
   lastActivityAt = Date.now()
-  if (continuousRunning) pauseContinuous()
+  if (activeContinuousRun) pauseContinuous()
   if (stimulus > 0) addMindEnergy(stimulus)
   scheduleContinuous()
 }
@@ -902,7 +863,12 @@ export interface ChatState {
   cancelCalcModelPrompt: () => void
   confirmVisionModelDownload: () => Promise<void>
   cancelVisionPrompt: () => void
-  send: (textOverride?: string, resume?: boolean, queuedMessage?: ChatMessage) => Promise<void>
+  send: (
+    textOverride?: string,
+    resume?: boolean,
+    queuedMessage?: ChatMessage,
+    supplementOverride?: string,
+  ) => Promise<void>
   bargeIn: () => void
   requestNewChat: () => void
   openAlert: (kind: AlertKind) => void
@@ -1010,8 +976,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     tokenizer = null
     embedder = null
     cancelSpeech()
-    stopRequested = false
-    queuedSupplementByMessage.clear()
+    conversationEpoch += 1
+    detachActiveRun()
     set({
       phase: 'loading',
       error: null,
@@ -1177,7 +1143,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     pauseContinuous()
     cancelSpeech()
     if (get().busy) {
-      stopRequested = true
+      stopActiveRun()
       chatClient?.cancelAll()
       for (let i = 0; i < 250 && get().busy; i++) {
         await new Promise((resolve) => window.setTimeout(resolve, 20))
@@ -1261,7 +1227,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     cancelSpeech()
     pauseContinuous()
     if (get().busy) {
-      stopRequested = true
+      stopActiveRun()
       chatClient?.cancelAll()
     } else {
       scheduleContinuous(2000)
@@ -1370,7 +1336,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     get().endModelUpdate()
   },
 
-  send: async (textOverride, resume = false, queuedMessage) => {
+  send: async (textOverride, resume = false, queuedMessage, supplementOverride) => {
     const state = get()
     if (state.phase !== 'ready' || state.modelUpdating || !chatClient || !tokenizer || !state.manifest) return
     const pending = queuedMessage
@@ -1395,28 +1361,33 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let supplement = ''
       try {
         const runtime = await getAgentRuntime()
+        const active = get()
         const plan = await runtime.invokeModule<{ supplement?: string }>(
           'duplex_input',
           'plan_submit',
           {
             active: true,
-            partial: state.streaming,
-            queued_count: state.queuedUserMessages.length,
+            partial: active.streaming,
+            queued_count: active.queuedUserMessages.length,
           },
         )
         if (typeof plan.supplement === 'string') supplement = plan.supplement
       } catch (err) {
         console.warn('duplex input policy unavailable', err)
       }
-      queuedSupplementByMessage.set(userMsg.id, supplement)
-      const partial = state.streaming.trim()
+      // The old turn may have committed while the async policy call was in
+      // flight; always build the preemption snapshot from fresh state.
+      const latest = get()
+      const partial = latest.busy ? latest.streaming.trim() : ''
+      if (!latest.busy) supplement = ''
       const keptMessages: ChatMessage[] = partial
         ? [
-            ...state.messages,
-            { id: newMessageId(), role: 'assistant', content: partial },
+            ...latest.messages,
+            { id: newMessageId(), role: 'assistant' as const, content: partial },
           ]
-        : state.messages
+        : latest.messages
       conversationEpoch += 1
+      detachActiveRun()
       saveMessages(keptMessages)
       cancelSpeech()
       set({
@@ -1432,17 +1403,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         attachmentError: null,
         genError: null,
       })
-      stopRequested = true
       chatClient?.cancelAll()
-      void get().send(undefined, false, userMsg)
+      void get().send(undefined, false, userMsg, supplement)
       return
     }
     resetMindEnergyForMessage()
     clearBackgroundThought()
-    const supplement = queuedMessage
-      ? (queuedSupplementByMessage.get(queuedMessage.id) ?? '')
-      : ''
-    if (queuedMessage) queuedSupplementByMessage.delete(queuedMessage.id)
+    const supplement = supplementOverride ?? ''
     const supplementMode = supplement !== ''
     const tok = tokenizer
     const manifest = state.manifest
@@ -1456,7 +1423,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     }
     const baseMessages = resume ? state.messages : [...state.messages, userMsg]
     const turnId = userMsg.id
-    const turnEpoch = conversationEpoch
     activeTurn = transitionTurn(initialTurn(''), { type: 'START', id: turnId })
     const advanceTurn = (event: TurnEvent) => {
       activeTurn = transitionTurn(activeTurn, event)
@@ -1466,7 +1432,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     cancelDraftWarm()
 
     cancelSpeech()
-    stopRequested = false
+    const run = beginTurnRun()
+    const turnEpoch = run.epoch
+    const cancelled = (): boolean =>
+      run.halt || run.detached || run.epoch !== conversationEpoch
     const speaker = state.autoSpeak ? createSpeechStream() : null
     speechStream = speaker
     let speechFed = ''
@@ -1493,6 +1462,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
     }
     const resetVisible = () => {
+      if (turnEpoch !== conversationEpoch) return
       visibleStream.reset()
       visibleText = ''
       speechFed = ''
@@ -1509,6 +1479,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       text: string,
       meta?: string,
     ): void => {
+      if (turnEpoch !== conversationEpoch) return
       const entry = makeTraceEntry(kind, label, text, meta)
       turnTrace.push(entry)
       set({ pendingTrace: [...turnTrace] })
@@ -1527,6 +1498,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       )
     }
     const persistTrace = (messageId: string): Record<string, DebugTraceEntry[]> => {
+      if (turnEpoch !== conversationEpoch) return get().debugTraceMap
       const liveThought = get().pendingInner.trim()
       if (liveThought && !turnTrace.some((entry) => entry.kind === 'thought')) {
         turnTrace.push(makeTraceEntry('thought', copy.tracePrivateThought, liveThought))
@@ -1589,6 +1561,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       let referenceBlock = ''
       let observationBlock = ''
       let localAnswer = ''
+      let calcGrounded = false
       let calcTask: Promise<string> | null = null
       let knowledgeTask: Promise<string> | null = null
       let visionTask: Promise<string> | null = null
@@ -1641,7 +1614,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           // final reply are grounded in the same verified fact.
           const calcFact = await calcTask
           calcTask = null
-          if (calcFact) factsBlock = calcFact
+          if (calcFact) {
+            factsBlock = calcFact
+            calcGrounded = true
+          }
         }
       } else if (decision.route === 'calc') {
         if (localCalc) {
@@ -1704,8 +1680,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         runtimeRequests.quick = null
         return quick
       }
+      const skipQuick = !!localAnswer || calcGrounded
       const useRuntime =
-        modePlan.model === 'chat' && !localAnswer && !stopRequested && !supplementMode
+        modePlan.model === 'chat' && !skipQuick && !cancelled() && !supplementMode
 
       const queueRuntime = (
         event: AgentEvent,
@@ -1750,13 +1727,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           memoryUsed = Math.max(memoryUsed, innerCtx.memoryUsed)
           memoryCount = innerCtx.memoryCount
           await tick()
-          if (stopRequested || runtimeCancelled.has(req.request_id)) return
+          if (cancelled() || runtimeCancelled.has(req.request_id)) return
           const res = await runMainTokens({
             ids: innerCtx.ids,
             settings: innerSettings,
             maxNew: Math.min(innerCtx.maxNew, req.max_new_tokens ?? innerCtx.maxNew),
             lane: 'stage',
-            shouldStop: () => stopRequested || runtimeCancelled.has(req.request_id),
+            shouldStop: () => cancelled() || runtimeCancelled.has(req.request_id),
             onToken: debugInner
               ? (text) => {
                   const delta = text.slice(previous.length)
@@ -1771,14 +1748,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 }
               : undefined,
           })
-          if (stopRequested || res.stopped) return
+          if (cancelled() || res.stopped) return
           await queueRuntime({
             type: 'model_done',
             request_id: req.request_id,
             text: res.text.trim(),
           })
         } catch (err) {
-          if (stopRequested || runtimeCancelled.has(req.request_id)) return
+          if (cancelled() || runtimeCancelled.has(req.request_id)) return
           console.warn('runtime inner thought failed', err)
           await queueRuntime({
             type: 'model_error',
@@ -1801,6 +1778,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
 
       const handleRuntimeActions = (actions: AgentAction[] | undefined): void => {
+        if (cancelled()) return
         for (const action of actions ?? []) {
           if (action.type === 'generate') {
             const req = action as AgentGenerateRequest
@@ -1875,7 +1853,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               text: '',
             })
           }
-        } else if (quickReq && !stopRequested) {
+        } else if (quickReq && !cancelled()) {
           set({ status: copy.thinking })
           const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
           const quickNote = quickReplyNote()
@@ -1906,14 +1884,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 copy.traceJevQuickVerdict,
                 verdict,
               )
-              if (!stopRequested && verdict.accepted) {
+              if (!cancelled() && verdict.accepted) {
                 quickAccepted = true
                 quickAcceptedText = specText
                 quickTokens = 0
               }
             }
           }
-          if (!quickShown && !stopRequested) {
+          if (!quickShown && !cancelled()) {
             resetVisible()
             let previous = ''
             try {
@@ -1937,7 +1915,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 settings: quickSettings,
                 maxNew: quickCtx.maxNew,
                 stopAtSentence: true,
-                shouldStop: () => stopRequested,
+                shouldStop: () => cancelled(),
                 onToken: (text) => {
                   const delta = text.slice(previous.length)
                   previous = text
@@ -1951,7 +1929,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 },
               })
               const quickText = sanitizeAssistantReply(res.text.trim())
-              if (quickText && !res.stopped && !stopRequested) {
+              if (quickText && !res.stopped && !cancelled()) {
                 await queueRuntime({
                   type: 'model_done',
                   request_id: quickReq.request_id,
@@ -1963,12 +1941,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                   copy.traceJevQuickVerdict,
                   verdict,
                 )
-                if (!stopRequested && verdict.accepted) {
+                if (!cancelled() && verdict.accepted) {
                   quickAccepted = true
                   quickAcceptedText = quickText
                   quickTokens = res.tokens
                 }
-              } else if (stopRequested || res.stopped) {
+              } else if (cancelled() || res.stopped) {
                 await queueRuntime({ type: 'interrupt' })
               } else {
                 await queueRuntime({
@@ -1988,8 +1966,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           }
         }
       } else if (
-        !localAnswer &&
-        !stopRequested &&
+        !skipQuick &&
+        !cancelled() &&
         modePlan.model === 'chat' &&
         MODEL_PROMPT_PROFILE.supports_quick_reply
       ) {
@@ -2015,14 +1993,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               copy.traceJevQuickVerdict,
               specVerdict,
             )
-            if (!stopRequested && specVerdict.accepted) {
+            if (!cancelled() && specVerdict.accepted) {
               quickAccepted = true
               quickAcceptedText = specText
               quickTokens = 0
             }
           }
         }
-        if (!quickShown && !stopRequested) {
+        if (!quickShown && !cancelled()) {
           resetVisible()
           try {
             const quickCtx = await buildContext({
@@ -2045,7 +2023,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               settings: quickSettings,
               maxNew: quickCtx.maxNew,
               stopAtSentence: true,
-              shouldStop: () => stopRequested,
+              shouldStop: () => cancelled(),
               onToken: (text) => {
                 const partial = sanitizeAssistantReply(text.trim())
                 if (partial && partial !== quickShown) {
@@ -2055,7 +2033,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               },
             })
             const quickText = sanitizeAssistantReply(res.text.trim())
-            if (quickText && !res.stopped && !stopRequested) {
+            if (quickText && !res.stopped && !cancelled()) {
               if (quickText !== quickShown) {
                 quickShown = quickText
                 setVisible(quickText, copy.statusGenerating(0))
@@ -2085,7 +2063,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       ).trim()
 
       if (turnEpoch !== conversationEpoch) return
-      if (pendingThinking.length && !stopRequested) {
+      if (pendingThinking.length && !cancelled()) {
         for (const req of pendingThinking.splice(0)) {
           const start = () => runRuntimeThinking(req)
           innerTask = innerTask ? innerTask.then(start, start) : start()
@@ -2093,15 +2071,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
 
       let skipSlow = false
-      if (localAnswer && !stopRequested) {
+      if (localAnswer && !cancelled()) {
         finalText = localAnswer
         skipSlow = true
-      } else if (orchestration === 'quick_only' && quickAccepted && !stopRequested) {
+      } else if (orchestration === 'quick_only' && quickAccepted && !cancelled()) {
         finalText = quickAcceptedText
         gen.length = quickTokens
         skipSlow = true
       }
-      if (!stopRequested && !skipSlow) {
+      if (!cancelled() && !skipSlow) {
         if (calcTask) factsBlock = (await calcTask) || factsBlock
         if (knowledgeTask) referenceBlock = await knowledgeTask
         if (visionTask) observationBlock = await visionTask
@@ -2132,16 +2110,16 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             settings: innerSettings,
             maxNew: innerCtx.maxNew,
             lane: 'stage',
-            shouldStop: () => stopRequested,
+            shouldStop: () => cancelled(),
             onToken: debugInner
               ? (text) => set({ pendingInner: text.trimStart() })
               : undefined,
           })
-          if (!stopRequested && !res.stopped) rawInner = res.text.trim()
+          if (!cancelled() && !res.stopped) rawInner = res.text.trim()
         } catch (err) {
           console.warn('inner thought failed', err)
         }
-        if (stopRequested) return ''
+        if (cancelled()) return ''
         const thought =
           modePlan.thinking.kind === 'outline'
             ? sanitizeStoryOutline(rawInner)
@@ -2160,7 +2138,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         })
         return thought
       }
-      if (!stopRequested) {
+      if (!cancelled()) {
         if (runtimeClient) {
           // Runtime Thinking actions own pendingInner/innerActive transitions.
           set({ status: quickKeptText ? copy.statusGenerating(0) : copy.thinking })
@@ -2186,7 +2164,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // as multiple streamed assistant messages. Each part is interruptible.
       const precomputedAssistantMessages: ChatMessage[] = []
       let storySerial = false
-      if (!stopRequested && modePlan.model === 'story-expert' && modePlan.output.kind === 'segmented') {
+      if (!cancelled() && modePlan.model === 'story-expert' && modePlan.output.kind === 'segmented') {
         let storyReady = await isStoryModelCached()
         if (!storyReady) {
           if (await askStoryDownloadConfirm()) {
@@ -2227,7 +2205,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
         let segment = 0
         try {
-          while (!stopRequested) {
+          while (!cancelled()) {
             if (turnEpoch !== conversationEpoch) return
             resetVisible()
             const partResult = await generateStoryPart({
@@ -2236,7 +2214,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               temperature: Math.max(0.7, settings.temperature),
               topP: settings.topP,
               repetitionPenalty: 1.12,
-              shouldStop: () => stopRequested,
+              shouldStop: () => cancelled(),
               onToken: (cumulative) => {
                 const full = combined ? `${combined}\n\n${cumulative}` : cumulative
                 setVisible(
@@ -2246,7 +2224,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               },
             })
             if (turnEpoch !== conversationEpoch) return
-            if (stopRequested) break
+            if (cancelled()) break
             let storyPlan = {
               continue: !partResult.finished && segment + 1 < maxStoryParts,
               next_segment: segment + 1,
@@ -2312,12 +2290,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               break
             }
             segment = storyPlan.next_segment
-            if (!stopRequested) {
-                await new Promise((resolve) => window.setTimeout(resolve, continuationInterval))
+            if (!cancelled()) {
+              await new Promise((resolve) => window.setTimeout(resolve, continuationInterval))
             }
           }
         } catch (err) {
-          if (stopRequested) {
+          if (cancelled()) {
             // keep any completed story parts
           } else {
             console.warn('story model failed, falling back to base engine', err)
@@ -2327,7 +2305,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         if (precomputedAssistantMessages.length > 0) {
           finalText = combined
           gen.length = storyTokens
-        } else if (!stopRequested) {
+        } else if (!cancelled()) {
           storySerial = false
           set({ streaming: '' })
         }
@@ -2405,7 +2383,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (!visible) return
           setVisible(visible, status)
         }
-        if (!stopRequested && modePlan.model === 'chat' && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
+        if (!cancelled() && modePlan.model === 'chat' && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
           try {
             if (!keepQuickVisible) set({ status: copy.thinking })
             await tick()
@@ -2416,7 +2394,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               history,
               maxNewTokens: Math.min(settings.maxNew, 300),
               ...slowSampling(settings),
-              shouldStop: () => stopRequested,
+              shouldStop: () => cancelled(),
               onToken: (cumulative) => {
                 streamVisible(
                   cumulative,
@@ -2424,14 +2402,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 )
               },
             })
-            if (stopRequested) return { text: '', tokens: 0 }
+            if (cancelled()) return { text: '', tokens: 0 }
             gen.length = res.tokens
             return {
               text: compose(sanitizeAssistantReply(res.text)),
               tokens: res.tokens,
             }
           } catch (err) {
-            if (stopRequested) return { text: '', tokens: 0 }
+            if (cancelled()) return { text: '', tokens: 0 }
             console.warn('slow model reply failed, falling back to base engine', err)
             gen.length = 0
           }
@@ -2458,31 +2436,31 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             ids,
             settings,
             maxNew,
-            shouldStop: () => stopRequested,
+            shouldStop: () => cancelled(),
             onToken: (reply, tokens) => {
               gen.length = tokens
               streamVisible(reply.trimStart(), copy.statusGenerating(tokens))
             },
           })
-          if (stopRequested || res.stopped) return { text: '', tokens: 0 }
+          if (cancelled() || res.stopped) return { text: '', tokens: 0 }
           gen.length = res.tokens
           return {
             text: compose(sanitizeAssistantReply(res.text.trim())),
             tokens: res.tokens,
           }
         } catch (err) {
-          if (stopRequested) return { text: '', tokens: 0 }
+          if (cancelled()) return { text: '', tokens: 0 }
           console.warn('main engine reply failed', err)
           return { text: '', tokens: 0 }
         }
       }
       const revisionNote = (decision: AnswerDecision): string =>
         decision.reason === 'leak' ? PROMPTS.revision_note_leak : PROMPTS.revision_note_revise
-      if (!stopRequested && !skipSlow && !storySerial) {
+      if (!cancelled() && !skipSlow && !storySerial) {
         const first = await generateVisible(baseReplySystem, continueFrom)
         let chosenText = first.text
         let chosenTokens = first.tokens
-        if (!stopRequested) {
+        if (!cancelled()) {
           const firstVerdict: AnswerDecision = first.text
             ? await judgeAnswer(content, first.text)
             : {
@@ -2499,7 +2477,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             copy.traceJevFullVerdict,
             firstVerdict,
           )
-          if (!firstVerdict.accepted && !stopRequested && !quickKeptText) {
+          if (!firstVerdict.accepted && !cancelled() && !quickKeptText) {
             set({ status: copy.thinking })
             await tick()
             cancelSpeech()
@@ -2537,7 +2515,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // question and verified facts/references; if incorrect, continue the
       // conversation internally to produce a natural correction message.
       let correctionText = ''
-      if (finalText && !stopRequested && !storySerial) {
+      if (finalText && !cancelled() && !storySerial) {
         if (!quickKeptText) set({ status: copy.thinking })
         await tick()
         const referenceForVerify = [factsBlock, referenceBlock, observationBlock]
@@ -2552,7 +2530,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             : copy.traceNeedsCorrection(verification.choice, verification.reason),
           `source=${verification.source} · confidence=${verification.confidence.toFixed(2)} · margin=${verification.margin.toFixed(3)}`,
         )
-        if (!verification.correct && !stopRequested) {
+        if (!verification.correct && !cancelled()) {
           try {
             const cue =
               LANG === 'zh'
@@ -2565,7 +2543,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               { id: newMessageId(), role: 'user' as const, content: cue },
             ]
             let candidate = ''
-            if (!stopRequested && modePlan.model === 'chat' && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
+            if (!cancelled() && modePlan.model === 'chat' && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
               try {
                 const system = await buildSlowSystem(replySystem())
                 const res = await generateSlowReply({
@@ -2573,15 +2551,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                   history: corrHistory,
                   maxNewTokens: corrSettings.maxNew,
                   ...slowSampling(corrSettings),
-                  shouldStop: () => stopRequested,
+                  shouldStop: () => cancelled(),
                 })
-                if (!stopRequested) candidate = sanitizeAssistantReply(res.text)
+                if (!cancelled()) candidate = sanitizeAssistantReply(res.text)
               } catch (err) {
-                if (stopRequested) throw err
+                if (cancelled()) throw err
                 console.warn('slow model correction failed, falling back to base engine', err)
               }
             }
-            if (!candidate && !stopRequested) {
+            if (!candidate && !cancelled()) {
               const corrCtx = await buildContext({
                 tokenizer: tok,
                 embedder,
@@ -2600,16 +2578,16 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                   ids: corrCtx.ids,
                   settings: corrSettings,
                   maxNew: corrCtx.maxNew,
-                  shouldStop: () => stopRequested,
+                  shouldStop: () => cancelled(),
                 })
-                if (!stopRequested && !res.stopped) {
+                if (!cancelled() && !res.stopped) {
                   candidate = sanitizeAssistantReply(res.text.trim())
                 }
               } catch (err) {
                 console.warn('main engine correction failed', err)
               }
             }
-            if (candidate && !stopRequested) {
+            if (candidate && !cancelled()) {
               const verdict = await judgeAnswer(content, candidate)
               recordJevVerdict(
                 copy.traceJevCorrectionVerdict,
@@ -2626,7 +2604,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       await awaitThinking()
       if (turnEpoch !== conversationEpoch) return
       if (runtimeClient) {
-        if (stopRequested) {
+        if (cancelled()) {
           await queueRuntime({ type: 'interrupt' })
         } else if (runtimeRequests.full) {
           const fullReq = runtimeRequests.full
@@ -2642,7 +2620,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
       await awaitThinking()
       if (turnEpoch !== conversationEpoch) return
-      const stopped = stopRequested
+      const stopped = cancelled()
       if (stopped) advanceTurn({ type: 'CANCEL' })
       else advanceTurn({ type: 'PHASE', phase: 'verifying' })
       if (turnEpoch !== conversationEpoch) return
@@ -2794,10 +2772,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           // runtime session best-effort cleanup
         }
       }
-      if (turnEpoch === conversationEpoch) {
+      releaseTurnRun(run)
+      if (!run.detached && turnEpoch === conversationEpoch) {
         const recentMetrics = getStreamMetrics().recent
         set({ turnMetrics: recentMetrics[recentMetrics.length - 1] ?? null })
-        stopRequested = false
         const updating = get().modelUpdating
         const pendingQueue = get().queuedUserMessages
         if (pendingQueue.length > 0 && !updating) {
@@ -2831,10 +2809,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   confirmNewChat: async () => {
     const state = get()
-    const wasBusy = state.busy
     conversationEpoch += 1
-    stopRequested = wasBusy
-    queuedSupplementByMessage.clear()
+    detachActiveRun()
     pauseContinuous()
     cancelSpeech()
     chatClient?.cancelAll()
@@ -2864,11 +2840,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       status: get().readyStatus || state.status,
     })
     resetMindEnergyForMessage()
-    if (!wasBusy) {
-      stopRequested = false
-      noteUserActivity()
-      scheduleContinuous(1500)
-    }
+    noteUserActivity()
+    scheduleContinuous(1500)
     void resetAgentRuntimeSession()
     void clearAttachments()
   },
@@ -2954,7 +2927,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 }))
 
 async function runProactive(): Promise<void> {
-  if (continuousRunning) return
+  if (activeContinuousRun) return
   const state = useChatStore.getState()
   if (
     state.phase !== 'ready' ||
@@ -2976,7 +2949,8 @@ async function runProactive(): Promise<void> {
     return
   }
   const epoch = continuousEpoch
-  continuousRunning = true
+  const runId = ++nextContinuousRunId
+  activeContinuousRun = runId
   useChatStore.setState({ mindActive: true })
   try {
     const proactiveDecision = await decideProactive(
@@ -3048,10 +3022,12 @@ async function runProactive(): Promise<void> {
     addMindEnergy(-4)
     console.warn('proactive decision failed', err)
   } finally {
-    useChatStore.setState({ mindActive: false })
-    if (epoch === continuousEpoch) {
-      continuousRunning = false
-      scheduleContinuous()
+    if (activeContinuousRun === runId) {
+      activeContinuousRun = 0
+      useChatStore.setState({ mindActive: false })
+      if (epoch === continuousEpoch) {
+        scheduleContinuous()
+      }
     }
   }
 }

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [reasoning, calculator, routing, jev]
 created: "2026-12-30T09:40:57"
-updated: "2026-12-30T14:55:31"
+updated: "2026-12-30T21:56:36"
 ---
 
 <!-- compiled_truth -->
@@ -67,3 +67,9 @@ updated: "2026-12-30T14:55:31"
   summary: fix example wording
   source: typo fix
   affects: [math-reasoning]
+
+- time: 2026-12-30T21:56:36
+  kind: decision
+  summary: "中文幂表达（2的23次方/平方/立方）纳入本地 calculator normalizeMath；calc 路由固定 full_direct，本地结果直接输出，计算模型 verified fact 后设 calcGrounded 跳过 quick 草稿只生成一轮，code_calc 不再被强制 quick_then_full。"
+  source: "frontend/src/lib/calculator.ts, frontend/src/lib/decision.ts, frontend/src/store/useChatStore.ts"
+  affects: [math-reasoning, frontend-webgpu-duplex]
