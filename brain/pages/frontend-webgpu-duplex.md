@@ -5,24 +5,24 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-30T22:57:56"
+updated: "2026-12-31T00:09:04"
 ---
 
 <!-- compiled_truth -->
 ## 前端架构与界面
 
 - React 19 + TS + Vite 8（base './'）+ Tailwind v4 + shadcn/ui + lucide-react；Zustand 5；WebGPU 优先、WASM SIMD 回退；输出 `web/`。
-- 组件 Header/ChatArea/Composer/ModelGate/LoadingPanel/ErrorPanel/SettingsDialog/InfoDialog/OnboardingDialog/ConfirmDialogs；Settings 含身份、主动对话、通知、记忆、调试、缓存、法律文案。
+- 组件 Header/ChatArea/Composer/ModelGate/LoadingPanel/ErrorPanel/SettingsDialog/InfoDialog/OnboardingDialog/ConfirmDialogs/PausedPanel；Settings 含身份、主动对话、通知、记忆、思维链、缓存、法律文案。
 - 下载同意与缓存自动进入；首次引导含名字输入/预设/随机（`hd-identity-<lang>`）与主动/通知开关（`hd-onboard-<key>`）；`onboardOpen` 暂停主动调度。
-- 移动端安全区、16px 输入、≥44px 触控、弹窗可滚动/吸底、深浅色跟随系统；内部 Settings 持久化（`debugShowInner` 等）。
+- 移动端安全区、16px 输入、≥44px 触控、弹窗可滚动/吸底、深浅色跟随系统；内部 Settings 持久化（`debugShowInner` 等）。界面遵守 Nielsen 十大原则：状态可见、用户语言、用户控制、一致性、识别优于回忆、极简、错误恢复与帮助引导。
 
 ## 对话执行与全双工
 
 - 每回合先解析 runtime `agent_mode.resolve` 得到 mode plan，执行角色只有模型执行器（`chat` / `story-expert` 等可用性由宿主声明）；思考系统、reply system/template、分段预算与续写间隔全部来自 plan。
 - 快答优先：runtime 返回的 `Thinking` 请求延后到快答完成后才启动，避免私有思考抢占模型 worker；快答立即流式显示，随后私有思考在 stage lane 后台运行，完整回复基于思考与快答前缀继续。
 - 全双工打断：`send` 在 busy 时立即计算 supplement policy（`duplex_input.plan_submit`）、保留已显示流为助手部分、递增会话轮次 epoch 并立刻启动新一轮；旧回合后续 await 全部按 epoch 丢弃，新输入气泡无等待出现并带 supplement 续写提示。输入队列仍支持多条 pending 消息。
-- 随时新对话：Header 新对话按钮在 busy/queued 时可用；确认后递增 epoch、取消前台/后台请求、清空消息/队列/记忆并立即回到欢迎页，旧异步结果不再回写。
-- 调试时间线：关闭 `debugShowInner` 时隐藏；开启后展示 JEV 裁决、私有思维与 `mind` 类后台持续思考（`hd-mind-trace-<key>` 持久化，≤80 条），待思考/后台活动带脉冲状态；不影响聊天历史/提示词/通知/语音。
+- 随时新对话：Header 新对话按钮在 busy/queued 时可用；确认后递增 epoch、取消前台/后台请求、清空消息/队列/记忆并立即回到欢迎页，旧异步结果不再回写。新建对话同时清空 `thoughtTraceMap`/`innerMap`/`mindTrace`/pending 与持久化，暂停整页保留对话、思维链与 runtime 快照。
+- 思维链分支树：仅 `debugShowInner` 开启时在侧栏显示；`buildThoughtForest` 将每条 assistant 回复（含 `innerMap` 回退）、历史 orphan、持续思考（按 `meta` 中 `cycle=` 分轮）、当前 pending 回合构建成森林，根下按 `kind`（路由与裁决/私有思考/回答校验/持续思考）分叉。分支递归折叠（`button aria-expanded`、折叠按钮含项数），头部显示总条数与 pending 脉冲，空状态给出引导，接近底部才自动跟随滚动；去除线性编号、下拉统计与“调试/JEV”面向用户文案。数据模型保持不变（无 parentId），待未来模型产生真实多路径再扩展。
 
 ## 主动节奏与推理后端
 
@@ -34,8 +34,8 @@ updated: "2026-12-30T22:57:56"
 
 ## 验证
 
-- 真实浏览器（Playwright，1280x900 与 390x844）：模型就绪后发送“你好”，~123s（无 GPU 的 WASM CPU 环境）先显示快答“刚才那条消息我看完了，挺清楚的。”，随后出现私有思考；此时发送“请继续”，400ms 内日志同时出现已保留的快答助手消息与新用户消息，新回合约 148s 出现快答“嗯，我这边没问题。”；忙碌中点击新对话并确认，400ms 内回到欢迎页、busy=false、`hd-messages-zh=[]`，4s 后无旧内容回写。
-- 设置：四档单选项（实时/高/中/低）全部在 390px 视口内且无横向溢出，选中实时写入 `hd-proactive-freq-zh=realtime`；缓存徽标“已缓存（约 256 MB）”与页面缓存条目累计 256 MB 一致；种子 mind trace 在开启调试时显示“背景步骤/后台持续思考内容”。
+- 真实浏览器（Playwright，1280x900 / 1440x960 与 360x780）：预置多 kind trace、两轮 cycle 的 mindTrace，确认树出现“回复 · … / 持续思考 / 第 1 轮 / 第 2 轮 / 主动裁决”、总条数 7 条、折叠按钮 `aria-expanded=true→false` 且子节点消失、再展开恢复、无“调试”文案、空状态引导可见、360px 页面横向溢出 0、控制台日志为空。
+- 既有验证：模型就绪后发送“你好”，无 GPU 的 WASM CPU 环境约 123s 先显示快答“刚才那条消息我看完了，挺清楚的。”，随后出现私有思考；忙碌中发送“请继续”400ms 内同时保留已显示助手部分与新增用户消息；忙碌中新建对话确认后 400ms 内回欢迎页、旧异步结果不再回写。
 
 
 ## Timeline
@@ -308,4 +308,16 @@ updated: "2026-12-30T22:57:56"
   kind: reversal
   summary: "更正：整页暂停保留对话、思维链与 runtime 快照；仅新建对话清空思维链（内存与 localStorage 的 thoughtTraceMap/mindTrace/innerMap，并重置 conversation 状态）。debugTrace 统一更名为 thoughtTrace（文件 thought-trace.ts，state thoughtTraceMap，类型 ThoughtTraceEntry，存储键 hd-thought-trace-* 兼容迁移旧 hd-debug-trace-*）。"
   source: "frontend/src/store/useChatStore.ts, frontend/src/lib/thought-trace.ts, frontend/src/lib/conversation.ts, frontend/src/components/ChatArea.tsx"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-31T00:09:04
+  kind: decision
+  summary: "同步思维链分支树与 Nielsen 交互约束"
+  source: "2026-12-31 思维链树形展示"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-31T00:09:04
+  kind: decision
+  summary: "思维链展示由线性时间线改为按来源分叉的森林/树：每条回复、历史 orphan、持续思考按 cycle 分轮、当前 pending 各为根，根下按 kind 分叉；支持递归折叠、总条数与项数可见、近底自动滚动、空状态引导、aria-expanded；移除线性编号与“调试/JEV”文案，遵循 Nielsen 原则。"
+  source: "frontend/src/lib/thought-tree.ts, ChatArea.tsx, i18n.ts; Playwright 1440 与 360 验证"
   affects: [frontend-webgpu-duplex]
