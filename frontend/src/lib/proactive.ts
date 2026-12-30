@@ -3,13 +3,6 @@ import { LANG, MODEL_KEY } from './config'
 export type ProactiveFrequency = 'high' | 'medium' | 'low'
 export type NotificationPermissionState = NotificationPermission | 'unsupported'
 
-/** Silence before the model starts a conversation, and minimum gap between proactive turns. */
-export const PROACTIVE_FREQ_MS: Record<ProactiveFrequency, number> = {
-  high: 30_000,
-  medium: 120_000,
-  low: 600_000,
-}
-
 const NOTIFY_KEY = `hd-notify-${MODEL_KEY}`
 const PROACTIVE_KEY = `hd-proactive-${LANG}`
 const FREQ_KEY = `hd-proactive-freq-${LANG}`

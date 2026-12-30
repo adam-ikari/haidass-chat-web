@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [onboarding, download, knowledge, permissions]
 created: "2026-12-30T09:40:57"
-updated: "2026-12-30T10:21:01"
+updated: "2026-12-30T14:55:31"
 ---
 
 <!-- compiled_truth -->
@@ -20,7 +20,7 @@ updated: "2026-12-30T10:21:01"
 
 ## 引导流程
 
-- 总步骤 4：1 ModelGate（首次显示“首次使用 · 第 1 步 / 共 4 步：下载本地内容”）→ 2 聊天方式（名字、主动对话/频率、朗读）→ 3 本地内容与设备要求（必需/可选项、大小、性能/内存/设备限制、知识库说明）→ 4 权限（通知、麦克风）。
+- 总步骤 4：1 ModelGate（首次显示“首次使用 · 第 1 步 / 共 4 步：下载本地内容”）→ 2 聊天方式（名字、主动对话/节奏、朗读）→ 3 本地内容与设备要求（必需/可选项、大小、性能/内存/设备限制、知识库说明）→ 4 权限（通知、麦克风）。
 - 模型大小、时长从配置或 spec 派生，不在文案硬编码；可选模型不在引导中下载。
 - 通知/麦克风在点击“保存并开始聊天”的手势内并行申请；拒绝或不支持时提示原因，仍可聊天并可稍后在浏览器站点设置修改。麦克风只本地处理，不回落云端。
 - 文案遵循“不暴露内部名词”：不出现 WebGPU/CPU、代码、模型名、API、沙箱等；用“支持硬件加速的设备更快/普通计算较慢”。不强调“一次确认”；首次下载说明为“包含基础知识库；中断后会接着下载。”
@@ -56,4 +56,10 @@ updated: "2026-12-30T10:21:01"
   kind: note
   summary: "加载器重构为下载权重字节后转入 chat-worker；WASM 资源在 worker 按 ../haidass_engine.wasm 解析；无 WebGPU 时走共享权重 WASM 双会话，慢模型仍仅 WebGPU。"
   source: "2026-12-30 全双工实现"
+  affects: [first-run-onboarding]
+
+- time: 2026-12-30T14:55:31
+  kind: decision
+  summary: rename onboarding proactive frequency label to rhythm
+  source: "2026-12-30 主动节奏文案"
   affects: [first-run-onboarding]

@@ -108,7 +108,18 @@ import {
   retrieveRelevantMemory,
 } from '@/lib/memory'
 import {
-  PROACTIVE_FREQ_MS,
+  ENERGY_DECISION_COST,
+  ENERGY_PROFILES,
+  ENERGY_SPEAK_COST,
+  ENERGY_STIMULUS_INPUT,
+  ENERGY_THINK_COST,
+  energyAfterUserMessage,
+  nextMindDelay,
+  relaxEnergy,
+  spendEnergy,
+  stimulateEnergy,
+} from '@/lib/energy'
+import {
   isDuplicateThought,
   loadNotifyEnabled,
   loadProactiveEnabled,
@@ -141,13 +152,13 @@ let speechStream: SpeechStream | null = null
 let stopRequested = false
 let queuedSend: string | null = null
 let initPromise: Promise<void> | null = null
-let proactiveTimer: number | null = null
 let lastActivityAt = Date.now()
-let lastProactiveAt = 0
 let modelUpdateDepth = 0
 let activeTurn: TurnState = initialTurn('')
 let draftWarmTimer: number | null = null
 let draftWarmEpoch = 0
+let mindEnergy = ENERGY_PROFILES[loadProactiveFrequency()].target
+let mindEnergyAt = Date.now()
 
 function quickReplyNote(): string {
   return PROMPTS.quick_reply_note
@@ -304,13 +315,10 @@ async function runMainReply(opts: {
   })
 }
 
-const CONTINUOUS_GAP_MS = 3000
-const CONTINUOUS_IDLE_GAP_MS = 15000
 let continuousTimer: number | null = null
 let continuousEpoch = 0
 let continuousRunning = false
 let continuousFailures = 0
-let continuousSignature = ''
 let outdatedSignature = ''
 let storyDownloadResolver: ((ok: boolean) => void) | null = null
 function askStoryDownloadConfirm(): Promise<boolean> {
@@ -369,6 +377,40 @@ function cleanInnerThought(raw: string): string {
     .slice(0, 200)
 }
 
+function publishMindEnergy(): number {
+  const state = useChatStore.getState()
+  const now = Date.now()
+  mindEnergy = relaxEnergy(mindEnergy, now - mindEnergyAt, state.proactiveFrequency)
+  mindEnergyAt = now
+  const rounded = Math.round(mindEnergy)
+  if (useChatStore.getState().thoughtEnergy !== rounded) {
+    useChatStore.setState({ thoughtEnergy: rounded })
+  }
+  return mindEnergy
+}
+
+function addMindEnergy(amount: number): number {
+  const state = useChatStore.getState()
+  const now = Date.now()
+  const base = relaxEnergy(mindEnergy, now - mindEnergyAt, state.proactiveFrequency)
+  mindEnergy = amount >= 0 ? stimulateEnergy(base, amount) : spendEnergy(base, -amount)
+  mindEnergyAt = now
+  const rounded = Math.round(mindEnergy)
+  if (useChatStore.getState().thoughtEnergy !== rounded) {
+    useChatStore.setState({ thoughtEnergy: rounded })
+  }
+  return mindEnergy
+}
+
+function resetMindEnergyForMessage(): void {
+  const state = useChatStore.getState()
+  mindEnergy = energyAfterUserMessage(state.proactiveFrequency)
+  mindEnergyAt = Date.now()
+  if (useChatStore.getState().thoughtEnergy !== Math.round(mindEnergy)) {
+    useChatStore.setState({ thoughtEnergy: Math.round(mindEnergy) })
+  }
+}
+
 function clearContinuousTimer(): void {
   if (continuousTimer !== null) {
     window.clearTimeout(continuousTimer)
@@ -384,7 +426,7 @@ function pauseContinuous(): void {
   clearContinuousTimer()
 }
 
-function scheduleContinuous(delay = CONTINUOUS_GAP_MS): void {
+function scheduleContinuous(minDelay = 0): void {
   if (continuousTimer !== null) {
     window.clearTimeout(continuousTimer)
     continuousTimer = null
@@ -398,10 +440,39 @@ function scheduleContinuous(delay = CONTINUOUS_GAP_MS): void {
     state.modelUpdating
   )
     return
+  const level = publishMindEnergy()
+  const hasCandidate =
+    !state.input.trim() && !!loadConversationState().backgroundThought.trim()
+  const delay = Math.max(
+    minDelay,
+    nextMindDelay(level, state.proactiveFrequency, hasCandidate),
+  )
   continuousTimer = window.setTimeout(() => {
     continuousTimer = null
-    void runContinuous()
+    void runMindWake()
   }, delay)
+}
+
+async function runMindWake(): Promise<void> {
+  if (continuousRunning) return
+  const state = useChatStore.getState()
+  if (
+    !state.proactiveEnabled ||
+    state.phase !== 'ready' ||
+    state.busy ||
+    state.onboardOpen ||
+    state.modelUpdating
+  )
+    return
+  const level = publishMindEnergy()
+  const thought = loadConversationState().backgroundThought.trim()
+  if (thought && !state.input.trim()) {
+    const threshold = ENERGY_PROFILES[state.proactiveFrequency].speakThreshold
+    if (level >= threshold) await runProactive()
+    else scheduleContinuous()
+    return
+  }
+  await runContinuous()
 }
 
 function agentSnapshotKey(session: string): string {
@@ -449,13 +520,11 @@ async function runContinuous(): Promise<void> {
     state.phase !== 'ready' ||
     state.busy ||
     state.onboardOpen ||
-    state.modelUpdating ||
-    !tokenizer ||
-    !state.manifest
+    state.modelUpdating
   ) {
-    scheduleContinuous()
     return
   }
+  if (!tokenizer || !state.manifest) return
   const epoch = continuousEpoch
   continuousRunning = true
   const shouldStop = () => {
@@ -474,12 +543,6 @@ async function runContinuous(): Promise<void> {
     .join('\n')
   const draft = state.input.trim().slice(0, 160)
   const settings = state.settings
-  const signature = `${state.messages.length}|${recent}|${draft}`
-  if (signature === continuousSignature) {
-    continuousRunning = false
-    scheduleContinuous(CONTINUOUS_IDLE_GAP_MS)
-    return
-  }
   try {
     const runtime = await getAgentRuntime()
     const session = `continuous-${MODEL_KEY}`
@@ -585,53 +648,26 @@ async function runContinuous(): Promise<void> {
       saveAgentSnapshot(session, await runtime.exportSession(session))
     }
     continuousFailures = 0
-    continuousSignature = signature
+    addMindEnergy(-ENERGY_THINK_COST)
   } catch (err) {
     continuousFailures += 1
+    addMindEnergy(-4)
     if (continuousFailures === 1) console.warn('continuous background activity failed', err)
   } finally {
     if (epoch === continuousEpoch) {
       continuousRunning = false
       const backoff =
         continuousFailures > 0
-          ? Math.min(CONTINUOUS_GAP_MS * 2 ** continuousFailures, 60_000)
-          : CONTINUOUS_GAP_MS
+          ? Math.min(30_000, 2000 * 2 ** continuousFailures)
+          : 0
       scheduleContinuous(backoff)
     }
   }
 }
 
-function clearProactiveTimer(): void {
-  if (proactiveTimer !== null) {
-    window.clearTimeout(proactiveTimer)
-    proactiveTimer = null
-  }
-}
-
-function scheduleProactive(): void {
-  clearProactiveTimer()
-  const state = useChatStore.getState()
-  if (
-    !state.proactiveEnabled ||
-    state.phase !== 'ready' ||
-    state.busy ||
-    state.onboardOpen ||
-    state.modelUpdating
-  )
-    return
-  const interval = PROACTIVE_FREQ_MS[state.proactiveFrequency]
-  const untilIdle = lastActivityAt + interval - Date.now()
-  const untilGap = lastProactiveAt ? lastProactiveAt + interval - Date.now() : 0
-  const delay = Math.max(0, untilIdle, untilGap)
-  proactiveTimer = window.setTimeout(() => {
-    proactiveTimer = null
-    void runProactive()
-  }, delay)
-}
-
-function noteUserActivity(): void {
+function noteUserActivity(stimulus = 0): void {
   lastActivityAt = Date.now()
-  scheduleProactive()
+  if (stimulus > 0) addMindEnergy(stimulus)
   scheduleContinuous()
 }
 
@@ -688,6 +724,7 @@ export interface ChatState {
   notifyPermission: NotificationPermissionState
   proactiveEnabled: boolean
   proactiveFrequency: ProactiveFrequency
+  thoughtEnergy: number
   onboardOpen: boolean
   pendingAttachments: AttachmentMeta[]
   attachmentError: string | null
@@ -794,6 +831,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   notifyPermission: initialPermission,
   proactiveEnabled: loadProactiveEnabled(),
   proactiveFrequency: loadProactiveFrequency(),
+  thoughtEnergy: mindEnergy,
   onboardOpen: false,
   pendingAttachments: [],
   attachmentError: null,
@@ -918,8 +956,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         onboardOpen: !hasSeenOnboarding(),
       })
       lastActivityAt = Date.now()
-      scheduleProactive()
-      scheduleContinuous(2500)
+      scheduleContinuous(1200)
       window.setTimeout(() => {
         void get().checkModelUpdates()
       }, 1200)
@@ -982,7 +1019,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (modelUpdateDepth > 1) return
     lastActivityAt = Date.now()
     set({ modelUpdating: true })
-    clearProactiveTimer()
     pauseContinuous()
     cancelSpeech()
     if (get().busy) {
@@ -999,7 +1035,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     modelUpdateDepth -= 1
     if (modelUpdateDepth > 0) return
     set({ modelUpdating: false, status: get().readyStatus || '' })
-    scheduleProactive()
     scheduleContinuous()
     void get().checkModelUpdates()
   },
@@ -1056,8 +1091,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   setInput: (value) => {
     inputSession.updateDraft(value)
-    noteUserActivity()
     set({ input: value, genError: null })
+    noteUserActivity(ENERGY_STIMULUS_INPUT)
     scheduleDraftWarm(value)
   },
  
@@ -1183,7 +1218,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     const content = rawContent || (pending.length ? copy.imageMessageFallback : '')
     if (!content) return
     lastActivityAt = Date.now()
-    clearProactiveTimer()
     pauseContinuous()
     if (state.busy) {
       cancelSpeech()
@@ -1193,6 +1227,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       chatClient?.cancelAll()
       return
     }
+    resetMindEnergyForMessage()
+    clearBackgroundThought()
     const tok = tokenizer
     const manifest = state.manifest
     const settings = state.settings
@@ -2468,7 +2504,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         if (updating) set({ input: next })
         else void get().send(next)
       } else {
-        scheduleProactive()
         scheduleContinuous()
       }
     }
@@ -2513,6 +2548,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       memoryCount: 0,
       status: get().readyStatus || state.status,
     })
+    resetMindEnergyForMessage()
     noteUserActivity()
     scheduleContinuous(1500)
   },
@@ -2553,9 +2589,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     set({ proactiveEnabled: enabled })
     if (enabled) {
       noteUserActivity()
-      scheduleContinuous(1000)
+      scheduleContinuous(1200)
     } else {
-      clearProactiveTimer()
       pauseContinuous()
     }
   },
@@ -2586,7 +2621,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     const [, mic] = await Promise.all([notifyPromise, micPromise])
     if (mic === 'denied') set({ status: copy.onboardMicDenied })
     else if (mic === 'unsupported') set({ status: copy.onboardMicUnsupported })
-    scheduleProactive()
     scheduleContinuous(1500)
   },
 
@@ -2595,12 +2629,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     const trimmedName = (name ?? '').trim()
     if (trimmedName) saveIdentity({ ...loadIdentity(), ai: trimmedName })
     set({ onboardOpen: false })
-    scheduleProactive()
     scheduleContinuous(1500)
   },
 }))
 
 async function runProactive(): Promise<void> {
+  if (continuousRunning) return
   const state = useChatStore.getState()
   if (
     state.phase !== 'ready' ||
@@ -2609,91 +2643,84 @@ async function runProactive(): Promise<void> {
     !state.proactiveEnabled ||
     !chatClient ||
     !tokenizer ||
-    !state.manifest
+    !state.manifest ||
+    state.input.trim()
   ) {
-    if (state.phase === 'ready' && state.proactiveEnabled) scheduleProactive()
+    if (state.phase === 'ready' && state.proactiveEnabled) scheduleContinuous()
     return
   }
-  if (state.input.trim()) {
-    noteUserActivity()
-    return
-  }
-
-  pauseContinuous()
   const background = loadConversationState()
   const backgroundThought = background.backgroundThought.trim()
   if (!backgroundThought) {
-    noteUserActivity()
     scheduleContinuous()
     return
   }
-  const proactiveDecision = await decideProactive(
-    backgroundThought,
-    state.messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
-  )
-  const afterDecision = useChatStore.getState()
-  if (
-    !afterDecision.proactiveEnabled ||
-    afterDecision.phase !== 'ready' ||
-    afterDecision.busy ||
-    afterDecision.modelUpdating ||
-    afterDecision.input.trim()
-  ) {
-    if (
-      afterDecision.phase === 'ready' &&
-      afterDecision.proactiveEnabled &&
-      !afterDecision.busy &&
-      !afterDecision.modelUpdating
-    ) {
-      noteUserActivity()
-    }
-    scheduleContinuous()
-    return
-  }
-  if (!proactiveDecision.speak) {
-    clearBackgroundThought()
-    noteUserActivity()
-    scheduleContinuous()
-    return
-  }
-  const finalText = sanitizeProactiveReply(backgroundThought)
-  const current = useChatStore.getState()
-  const duplicate =
-    !finalText ||
-    isDuplicateThought(
-      finalText,
-      current.messages.slice(-8).map((m) => m.content),
+  const epoch = continuousEpoch
+  continuousRunning = true
+  try {
+    const proactiveDecision = await decideProactive(
+      backgroundThought,
+      state.messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
     )
-  if (duplicate) {
-    clearBackgroundThought()
-    noteUserActivity()
-    scheduleContinuous()
-    return
-  }
-  const assistantMessage: ChatMessage = {
-    id: newMessageId(),
-    role: 'assistant',
-    content: finalText,
-  }
-  const nextMessages = [...current.messages, assistantMessage]
-  await commitTurn(assistantMessage.id, () => {
-    saveMessages(nextMessages)
-    observeAssistantTurn(finalText, true)
-    lastProactiveAt = Date.now()
+    if (epoch !== continuousEpoch) return
+    const afterDecision = useChatStore.getState()
+    if (
+      !afterDecision.proactiveEnabled ||
+      afterDecision.phase !== 'ready' ||
+      afterDecision.busy ||
+      afterDecision.modelUpdating ||
+      afterDecision.input.trim()
+    ) {
+      return
+    }
+    addMindEnergy(-ENERGY_DECISION_COST)
+    if (!proactiveDecision.speak) {
+      clearBackgroundThought()
+      return
+    }
+    const finalText = sanitizeProactiveReply(backgroundThought)
+    const current = useChatStore.getState()
+    const duplicate =
+      !finalText ||
+      isDuplicateThought(
+        finalText,
+        current.messages.slice(-8).map((m) => m.content),
+      )
+    if (duplicate) {
+      clearBackgroundThought()
+      return
+    }
+    const assistantMessage: ChatMessage = {
+      id: newMessageId(),
+      role: 'assistant',
+      content: finalText,
+    }
+    const nextMessages = [...current.messages, assistantMessage]
+    addMindEnergy(-ENERGY_SPEAK_COST)
     lastActivityAt = Date.now()
-    useChatStore.setState({ messages: nextMessages, streaming: '', status: copy.statusReady })
-    clearBackgroundThought()
-    if (useChatStore.getState().autoSpeak) {
-      const speaker = createSpeechStream()
-      speechStream = speaker
-      speaker.push(finalText)
-      speaker.flush()
-      if (speechStream === speaker) speechStream = null
+    await commitTurn(assistantMessage.id, () => {
+      saveMessages(nextMessages)
+      observeAssistantTurn(finalText, true)
+      useChatStore.setState({ messages: nextMessages, streaming: '', status: copy.statusReady })
+      clearBackgroundThought()
+      if (useChatStore.getState().autoSpeak) {
+        const speaker = createSpeechStream()
+        speechStream = speaker
+        speaker.push(finalText)
+        speaker.flush()
+        if (speechStream === speaker) speechStream = null
+      }
+      if (useChatStore.getState().notifyEnabled && document.hidden) {
+        void showBrowserNotification(copy.notifyTitle, finalText)
+      }
+    })
+  } catch (err) {
+    addMindEnergy(-4)
+    console.warn('proactive decision failed', err)
+  } finally {
+    if (epoch === continuousEpoch) {
+      continuousRunning = false
+      scheduleContinuous()
     }
-    if (useChatStore.getState().notifyEnabled && document.hidden) {
-      void showBrowserNotification(copy.notifyTitle, finalText)
-    }
-  })
-  scheduleProactive()
-  scheduleContinuous()
+  }
 }

@@ -1221,6 +1221,7 @@ function SettingsForm() {
   const memoryCount = useChatStore((s) => s.memoryCount)
   const proactiveEnabled = useChatStore((s) => s.proactiveEnabled)
   const proactiveFrequency = useChatStore((s) => s.proactiveFrequency)
+  const thoughtEnergy = useChatStore((s) => s.thoughtEnergy)
   const notifyEnabled = useChatStore((s) => s.notifyEnabled)
   const notifyPermission = useChatStore((s) => s.notifyPermission)
   const setProactiveEnabled = useChatStore((s) => s.setProactiveEnabled)
@@ -1376,6 +1377,11 @@ function SettingsForm() {
           </div>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">{copy.freqHint}</p>
+        {proactiveEnabled ? (
+          <p className="text-xs leading-relaxed tabular-nums text-muted-foreground">
+            {copy.proactiveEnergyNow.replace('{{energy}}', String(thoughtEnergy))}
+          </p>
+        ) : null}
         <div className="flex items-center justify-between gap-3 border-t pt-3">
           <div className="min-w-0">
             <p className="text-sm">{copy.notifyLabel}</p>
