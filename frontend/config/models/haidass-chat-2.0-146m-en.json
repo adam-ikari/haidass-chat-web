@@ -15,7 +15,41 @@
     "background_predict_input_system": "You are the user chatting with an assistant. Based on the recent chat and what you have typed, write the next sentence you would send directly; output only that sentence, no commentary, explanation, quotes, newlines, speaker labels, or meta remarks.",
     "background_predict_reply_system": "You are Small Talk. The user just sent a message; respond naturally like a friend, do not comment on the message itself or analyze it, and keep it to one or two sentences.",
     "background_summarize_system": "Summarize the recent conversation into a short private context note: keep what the user cares about, the current topic and unresolved questions. Output only the summary; do not converse, evaluate or invent.",
-    "background_reflect_system": "Quietly review the recent conversation while idle and think of a natural topic or detail worth following up next. Output only a private thought; do not address the user."
+    "background_reflect_system": "Quietly review the recent conversation while idle and think of a natural topic or detail worth following up next. Output only a private thought; do not address the user.",
+    "supplement_note": "Your previous answer was interrupted by a new message from the other person. Continue from where that unfinished answer stopped and weave in their new request naturally; do not repeat what you already said, and do not mention this instruction or continuation."
+  },
+  "modes": {
+    "chat": {
+      "routes": ["chat", "calc", "code_calc"],
+      "skill": "",
+      "orchestration": { "model": "chat", "fallback": "chat" },
+      "thinking": {
+        "enabled": true,
+        "required": false,
+        "prompt_key": "inner_system",
+        "kind": "message",
+        "max_new_tokens": 120
+      },
+      "reply": { "prompt_key": "reply_system" },
+      "output": { "kind": "stream" }
+    },
+    "story": {
+      "routes": ["story"],
+      "skill": "Storytelling mode: when asked for a story, tell a concrete, complete story with vivid details and a natural ending; avoid abstract lecturing.",
+      "orchestration": { "model": "chat", "fallback": "chat" },
+      "thinking": {
+        "enabled": true,
+        "required": true,
+        "prompt_key": "story_outline_system",
+        "kind": "outline",
+        "max_new_tokens": 180
+      },
+      "reply": {
+        "prompt_key": "reply_system",
+        "template_key": "story_reply_template"
+      },
+      "output": { "kind": "stream" }
+    }
   },
   "thinking": {
     "steps": 2,

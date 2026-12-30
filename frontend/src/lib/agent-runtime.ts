@@ -59,6 +59,7 @@ export interface AgentResponse {
   active_requests?: string[]
   insights?: AgentInsights
   state?: unknown
+  result?: unknown
 }
 
 export type AgentEvent =
@@ -112,16 +113,19 @@ class AgentRuntimeClient {
     return run
   }
 
+  initialize(): void {
+    if (this.initialized) return
+    this.call({ op: 'init', profiles: [zhProfile, enProfile] })
+    this.initialized = true
+  }
+
   async ensureSession(
     session: string,
     modelId: string,
     snapshot?: unknown,
   ): Promise<void> {
     return this.serialize(() => {
-      if (!this.initialized) {
-        this.call({ op: 'init', profiles: [zhProfile, enProfile] })
-        this.initialized = true
-      }
+      this.initialize()
       if (this.opened.has(session)) return
       if (snapshot) {
         try {
@@ -139,6 +143,28 @@ class AgentRuntimeClient {
 
   async dispatch(session: string, event: AgentEvent): Promise<AgentResponse> {
     return this.serialize(() => this.call({ op: 'dispatch', session, event }))
+  }
+
+  async invokeModule<T = unknown>(
+    capability: string,
+    action: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<T> {
+    const response = await this.serialize(() =>
+      this.call({ op: 'module', capability, action, payload }),
+    )
+    return response.result as T
+  }
+
+  /** Synchronous module call for policy math used from synchronous state paths. */
+  invokeModuleSync<T = unknown>(
+    capability: string,
+    action: string,
+    payload: Record<string, unknown> = {},
+  ): T {
+    if (!this.initialized) throw new Error('agent runtime not initialized')
+    const response = this.call({ op: 'module', capability, action, payload })
+    return response.result as T
   }
 
   async snapshot(session: string): Promise<AgentResponse> {
@@ -177,15 +203,25 @@ async function loadClient(): Promise<AgentRuntimeClient> {
 }
 
 let clientPromise: Promise<AgentRuntimeClient> | null = null
+let loadedClient: AgentRuntimeClient | null = null
 
 export function getAgentRuntime(): Promise<AgentRuntimeClient> {
   if (!clientPromise) {
-    clientPromise = loadClient().catch((err) => {
-      clientPromise = null
-      throw err
-    })
+    clientPromise = loadClient()
+      .then((client) => {
+        loadedClient = client
+        return client
+      })
+      .catch((err) => {
+        clientPromise = null
+        throw err
+      })
   }
   return clientPromise
+}
+
+export function getLoadedAgentRuntime(): AgentRuntimeClient | null {
+  return loadedClient
 }
 
 export type { AgentRuntimeClient }

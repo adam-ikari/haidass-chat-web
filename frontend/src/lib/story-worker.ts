@@ -89,15 +89,25 @@ self.onmessage = async (event: MessageEvent<GenerateMessage>) => {
   const msg = event.data
   if (msg.type !== 'generate') return
   let tokens = 0
+  let finished = false
   try {
     const pipe = await loadPipe(msg.rootUrl)
+    const eosValues = [pipe.model?.generation_config?.eos_token_id, pipe.tokenizer?.eos_token_id]
+      .flatMap((value) => (Array.isArray(value) ? value : value == null ? [] : [value]))
+      .map(Number)
+    const eosIds = new Set(eosValues)
     let raw = ''
     const streamer = new TextStreamer(pipe.tokenizer, {
       skip_prompt: true,
       skip_special_tokens: true,
+      token_callback_function: (ids: bigint[]) => {
+        for (const id of ids) {
+          tokens++
+          if (eosIds.has(Number(id))) finished = true
+        }
+      },
       callback_function: (token: string) => {
         raw += token
-        tokens++
         self.postMessage({ type: 'token', id: msg.id, cumulative: raw, tokens })
       },
     })
@@ -109,7 +119,7 @@ self.onmessage = async (event: MessageEvent<GenerateMessage>) => {
       repetition_penalty: msg.repetitionPenalty,
       streamer,
     })
-    self.postMessage({ type: 'done', id: msg.id, text: raw.trim(), tokens })
+    self.postMessage({ type: 'done', id: msg.id, text: raw.trim(), tokens, finished })
   } catch (err) {
     self.postMessage({ type: 'error', id: msg.id, message: err instanceof Error ? err.message : String(err) })
   }

@@ -5,36 +5,37 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-30T11:50:40"
+updated: "2026-12-30T16:09:56"
 ---
 
 <!-- compiled_truth -->
 ## 前端架构与界面
 
 - React 19 + TS + Vite 8（base './'）+ Tailwind v4 + shadcn/ui + lucide-react；Zustand 5；WebGPU 优先、WASM SIMD 回退；输出 `web/`。
-- 品牌中文“闲聊”/英文“Small Talk”；语言仅影响 UI 与回复倾向，不限制输入；placeholder “说点什么…” / “Say something…”。
 - 组件 Header/ChatArea/Composer/ModelGate/LoadingPanel/ErrorPanel/SettingsDialog/InfoDialog/OnboardingDialog/ConfirmDialogs；Settings 含身份、主动对话、通知、记忆、调试、缓存、法律文案。
 - 下载同意与缓存自动进入；首次引导含名字输入/预设/随机（`hd-identity-<lang>`）与主动/通知开关（`hd-onboard-<key>`）；`onboardOpen` 暂停主动调度。
-- 移动端安全区、16px 输入、≥44px 触控、弹窗可滚动/吸底、深浅色跟随系统；内部 Settings 持久化（新增 `debugShowInner: boolean`，默认 false；`setSetting` 支持 boolean；`clampSettings` 保留布尔）。
+- 移动端安全区、16px 输入、≥44px 触控、弹窗可滚动/吸底、深浅色跟随系统；内部 Settings 持久化（`debugShowInner` 等）。
 
-## 提示词、内心活动与流式渲染
+## 对话执行与全双工
 
-- `context.ts`：`ContextInput{systemBlock,identityBlock}`；检索记忆后合并为单条 `system`（风格+身份+记忆）；原生 `<|im_start|>role\ncontent<|im_end|>\n` 历史；无伪造确认/指引轮；系统成本计入预算；`maxNew` 默认 512（上限 1024），2048 上下文，记忆预算 25%/480；不过滤助手纯 emoji。
-- `conversation.ts`：`buildChatSystem` 自然口语多聊几句；`buildInnerSystem` 私密第一人称内心反应；`observeInnerThought` 写 `hd-convo-<key>`；`buildReplySystem()` 只用干净风格提示（不注入内心想法）；`loadInnerActivityMap/saveInnerActivity` 管理 `hd-inner-<key>` 调试映射（≤100）；`resetConversationState` 同时清空两者。
-- `useChatStore.send`：阶段1 生成私密内心想法（默认状态“正在思考…”，不写 `streaming`/消息/上下文；若 `debugShowInner` 为真则逐 token 写 `pendingInner` 并 `await tick()` 供时间线实时显示）；阶段2 用干净 system 构建上下文并**逐 token `set({streaming})` + 每 token `await tick()`** 渲染；最终清洗后保存，并为助手消息 id 记录内心映射（`innerMap` + `hd-inner-<key>`）。
-- **调试时间线**：ChatArea 仅当 `settings.debugShowInner` 为真时渲染 `InnerActivityBubble`（`data-inner-activity="true"`，虚线框、label “内心活动 · 调试” / “Inner activity · debug”）：助手消息前显示其映射；阶段1 显示 pending inner（隐藏普通助手 pending 气泡避免重复）；阶段2 显示已定稿内心注记 + 普通流式助手气泡；关闭开关所有内心节点隐藏。内心活动始终不进入历史/上下文/记忆/通知/语音。
-- **全双工**：生成期间打字不 bargeIn；发送才打断当前生成并排队新消息（保留非空部分）；语音 interim/final 仍立即 bargeIn；ChatArea pending 气泡显示思考与实时流。
-- 主动生成：`buildProactiveSystem` + `proactiveCue`；生成中不写 `streaming`，逐 token yield，清洗后去重追加/通知；不把 maxNew 截成 64。
+- 每回合先解析 runtime `agent_mode.resolve` 得到 mode plan，执行角色只有模型执行器（`chat` / `story-expert` 等可用性由宿主声明）；思考系统、reply system/template、分段预算与续写间隔全部来自 plan。
+- 快答优先：runtime 返回的 `Thinking` 请求延后到快答完成后才启动，避免私有思考抢占模型 worker；快答立即流式显示，随后私有思考在 stage lane 后台运行，完整回复基于思考与快答前缀继续。
+- 全双工打断：`send` 在 busy 时立即计算 supplement policy（`duplex_input.plan_submit`）、保留已显示流为助手部分、递增会话轮次 epoch 并立刻启动新一轮；旧回合后续 await 全部按 epoch 丢弃，新输入气泡无等待出现并带 supplement 续写提示。输入队列仍支持多条 pending 消息。
+- 随时新对话：Header 新对话按钮在 busy/queued 时可用；确认后递增 epoch、取消前台/后台请求、清空消息/队列/记忆并立即回到欢迎页，旧异步结果不再回写。
+- 调试时间线：关闭 `debugShowInner` 时隐藏；开启后展示 JEV 裁决、私有思维与 `mind` 类后台持续思考（`hd-mind-trace-<key>` 持久化，≤80 条），待思考/后台活动带脉冲状态；不影响聊天历史/提示词/通知/语音。
 
-## 推理后端、记忆、PWA
+## 主动节奏与推理后端
 
+- 主动节奏频率为四档 `realtime`/`high`/`medium`/`low`（设置与引导均提供，文案实时/高/中/低）；`realtime` profile 目标能量 100、tau 9s、思考阈值 32、主动阈值 40、输入刺激 20、`minDelayMs=600`，空闲时持续思考并尽快回应；能量计算与下一次唤醒延迟由 runtime `background_mind` 模块执行，宿主仅存 profile 数值。
 - 151 MB int8 per-row；WebGPU WGSL / WASM SIMD128；采样屏蔽 36800/≥36802，64 token 重复惩罚，EOS(0)/`<|im_end|>`(36801)。
-- 记忆 schema v2：BGE 本地向量，标签“你/对方”，以 system 内容注入；新对话清空记忆与对话状态；内心想法不进入记忆/上下文。
+- 记忆 schema v2：BGE 本地向量；内心想法与后台候选不进入普通上下文；故事模式使用独立故事模型与 runtime `segmented_generation` plan，EOS 自然结束不硬截断。
+- 缓存统计：`estimateCacheBytes` 遍历 `haidass-model-v1` 的缓存条目累计 Content-Length（缺省读 blob 大小），设置徽标与清除确认使用实测 MB（首次加载核心约 256 MB），不再只显示固定近似值。
 - 语音见 [[streaming-voice-duplex]]；PWA 见 [[pwa-offline-shell]]；部署见 [[github-pages-deploy]]。
 
 ## 验证
 
-- agent-browser：确认页 0 请求/流量提示；缓存自动进入 0 权重下载；引导名字/随机/保存与 placeholder 验证；流式 DOM 文本从“那”逐步增长到 48 字；调试关闭 `[data-inner-activity]=0`，开启后旧+新内心活动显示（“绿”→“绿灯亮了…”流式增长）、重载仍显示 2 条、助手回复无内心/想法/思考/提示词/上下文；`innerMap` 2 条；截图/设置/移动端既有验证。
+- 真实浏览器（Playwright，1280x900 与 390x844）：模型就绪后发送“你好”，~123s（无 GPU 的 WASM CPU 环境）先显示快答“刚才那条消息我看完了，挺清楚的。”，随后出现私有思考；此时发送“请继续”，400ms 内日志同时出现已保留的快答助手消息与新用户消息，新回合约 148s 出现快答“嗯，我这边没问题。”；忙碌中点击新对话并确认，400ms 内回到欢迎页、busy=false、`hd-messages-zh=[]`，4s 后无旧内容回写。
+- 设置：四档单选项（实时/高/中/低）全部在 390px 视口内且无横向溢出，选中实时写入 `hd-proactive-freq-zh=realtime`；缓存徽标“已缓存（约 256 MB）”与页面缓存条目累计 256 MB 一致；种子 mind trace 在开启调试时显示“背景步骤/后台持续思考内容”。
 
 
 ## Timeline
@@ -271,4 +272,10 @@ updated: "2026-12-30T11:50:40"
   kind: note
   summary: "设置弹窗改为外层 overflow-hidden 保圆角/高度、内层滚动；非停止聊天轮始终生成 stage inner 以支持调试时间线显示（skipSlow 不再跳过），真实设置开关与 DOM 已验证。"
   source: "SettingsDialog.tsx, useChatStore.ts"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-30T16:09:56
+  kind: decision
+  summary: "记录全双工即时打断、快答优先、随时新对话、模式 plan、实测缓存统计与主动思维时间线"
+  source: "frontend/src/store/useChatStore.ts, frontend/src/components/, 浏览器验证"
   affects: [frontend-webgpu-duplex]

@@ -330,6 +330,31 @@ export async function getModelCacheState(): Promise<ModelCacheState> {
   }
 }
 
+export async function estimateCacheBytes(): Promise<number> {
+  const cache = await openModelCache()
+  if (!cache) return 0
+  let total = 0
+  try {
+    for (const req of await cache.keys()) {
+      const res = await cache.match(req).catch(() => undefined)
+      if (!res) continue
+      const len = Number(res.headers.get('content-length'))
+      if (Number.isFinite(len) && len > 0) {
+        total += len
+        continue
+      }
+      try {
+        total += (await res.blob()).size
+      } catch {
+        // ignore unreadable entry
+      }
+    }
+  } catch {
+    return total
+  }
+  return total
+}
+
 export async function deleteModelWeightsFromCache(): Promise<boolean> {
   const cache = await openModelCache()
   if (!cache) return false

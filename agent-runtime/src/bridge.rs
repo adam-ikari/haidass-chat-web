@@ -1,6 +1,7 @@
 //! JSON command bridge used by native and wasm shells.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::module::{AgentRuntime, ProfileRegistry};
 use crate::prompts::ModelPromptProfile;
@@ -8,6 +9,7 @@ use crate::runtime::Runtime;
 use crate::session::{
     Action, BackgroundInsights, HostEvent, RuntimeStatus, SessionSnapshot, VisibleMessage,
 };
+use crate::specialized::ModuleRequest;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -36,6 +38,12 @@ enum Command {
         session: String,
         snapshot: SessionSnapshot,
     },
+    Module {
+        capability: String,
+        action: String,
+        #[serde(default)]
+        payload: Value,
+    },
 }
 
 #[derive(Serialize)]
@@ -55,6 +63,8 @@ struct Response {
     insights: Option<BackgroundInsights>,
     #[serde(skip_serializing_if = "Option::is_none")]
     state: Option<SessionSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<Value>,
 }
 
 impl Response {
@@ -68,6 +78,7 @@ impl Response {
             active_requests: Vec::new(),
             insights: None,
             state: None,
+            result: None,
         }
     }
 }
@@ -85,6 +96,7 @@ fn snapshot(runtime: &Runtime, session: &str, actions: Vec<Action>) -> Response 
         active_requests: session.active_request_ids(),
         insights: Some(session.insights().clone()),
         state: None,
+        result: None,
     }
 }
 
@@ -116,6 +128,7 @@ pub fn handle_command(runtime: &mut Option<Runtime>, input: &[u8]) -> Vec<u8> {
                 active_requests: Vec::new(),
                 insights: None,
                 state: None,
+                result: None,
             }
         }
         Command::Open { session, model_id } => {
@@ -154,6 +167,7 @@ pub fn handle_command(runtime: &mut Option<Runtime>, input: &[u8]) -> Vec<u8> {
                     active_requests: Vec::new(),
                     insights: None,
                     state: None,
+                    result: None,
                 }
             } else {
                 Response::error("session not found")
@@ -181,6 +195,7 @@ pub fn handle_command(runtime: &mut Option<Runtime>, input: &[u8]) -> Vec<u8> {
                     active_requests: Vec::new(),
                     insights: None,
                     state: Some(session.snapshot()),
+                    result: None,
                 },
                 None => Response::error("session not found"),
             }
@@ -195,6 +210,34 @@ pub fn handle_command(runtime: &mut Option<Runtime>, input: &[u8]) -> Vec<u8> {
             };
             rt.restore_session(session.clone(), state);
             snapshot(rt, &session, Vec::new())
+        }
+        Command::Module {
+            capability,
+            action,
+            payload,
+        } => {
+            let Some(rt) = runtime.as_ref() else {
+                return serde_json::to_vec(&Response::error("runtime not initialized"))
+                    .unwrap_or_default();
+            };
+            match rt.invoke_module(&ModuleRequest {
+                capability,
+                action,
+                payload,
+            }) {
+                Ok(result) => Response {
+                    ok: true,
+                    error: None,
+                    actions: Vec::new(),
+                    status: None,
+                    visible: None,
+                    active_requests: Vec::new(),
+                    insights: None,
+                    state: None,
+                    result: Some(result),
+                },
+                Err(err) => Response::error(err),
+            }
         }
     };
     serde_json::to_vec(&response).unwrap_or_default()

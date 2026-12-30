@@ -187,6 +187,9 @@ async function runRequest(req: StreamRequest): Promise<void> {
     const settings = makeSettings(req)
     let reason: 'stop' | 'max' | 'sentence' = 'max'
     for (let step = 0; step < req.maxNewTokens; step++) {
+      // Yield to the worker event loop so cancel messages and the other lane's
+      // queued requests are processed between tokens instead of starving.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
       if (record.cancelled) {
         postCancelled(record, tokenIds)
         return

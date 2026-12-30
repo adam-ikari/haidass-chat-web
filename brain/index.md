@@ -1,8 +1,8 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-30T06:55:31.391Z._
+_Auto-generated. Last updated 2026-12-30T08:09:56.644Z._
 
-- [agent-runtime](pages/agent-runtime.md) — category: decision | tags: [agent, runtime, rust, full-duplex, long-cot, prompts] | ## 已实现的运行时核心
+- [agent-runtime](pages/agent-runtime.md) — category: decision | tags: [agent, runtime, rust, full-duplex, long-cot, prompts] | ## 运行时不变量与能力
 - [first-run-onboarding](pages/first-run-onboarding.md) — category: decision | tags: [onboarding, download, knowledge, permissions] | ## 首次下载
 - [frontend-webgpu-duplex](pages/frontend-webgpu-duplex.md) — category: decision | tags: [react, webgpu, zustand, duplex, persistence] | ## 前端架构与界面
 - [github-pages-deploy](pages/github-pages-deploy.md) — category: decision | tags: [deploy, github-pages, ci] | ## 部署方式

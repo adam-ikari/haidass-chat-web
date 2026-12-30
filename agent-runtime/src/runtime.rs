@@ -1,7 +1,13 @@
 use std::collections::HashMap;
 
+use serde_json::Value;
+
 use crate::module::AgentRuntime;
 use crate::session::{Action, HostEvent, Session, SessionSnapshot};
+use crate::specialized::{
+    AgentModeModule, BackgroundMindModule, DuplexInputModule, ModuleRequest,
+    SegmentedGenerationModule, SpecializedRegistry,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeError {
@@ -14,13 +20,20 @@ pub enum RuntimeError {
 pub struct Runtime {
     modules: AgentRuntime,
     sessions: HashMap<String, Session>,
+    specialized: SpecializedRegistry,
 }
 
 impl Runtime {
     pub fn new(modules: AgentRuntime) -> Self {
+        let mut specialized = SpecializedRegistry::new();
+        specialized.register(AgentModeModule);
+        specialized.register(BackgroundMindModule);
+        specialized.register(SegmentedGenerationModule);
+        specialized.register(DuplexInputModule);
         Self {
             modules,
             sessions: HashMap::new(),
+            specialized,
         }
     }
 
@@ -64,6 +77,14 @@ impl Runtime {
 
     pub fn session_ids(&self) -> Vec<&str> {
         self.sessions.keys().map(String::as_str).collect()
+    }
+
+    pub fn specialized(&self) -> &SpecializedRegistry {
+        &self.specialized
+    }
+
+    pub fn invoke_module(&self, request: &ModuleRequest) -> Result<Value, String> {
+        self.specialized.handle(request)
     }
 }
 

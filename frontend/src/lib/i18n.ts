@@ -82,6 +82,7 @@ export interface Copy {
   proactiveOn: string
   proactiveOff: string
   proactiveFreqLabel: string
+  freqRealtime: string
   freqHigh: string
   freqMedium: string
   freqLow: string
@@ -180,6 +181,7 @@ export interface Copy {
   traceKindJev: string
   traceKindThought: string
   traceKindVerify: string
+  traceKindMind: string
   traceJevTurnDecision: string
   traceJevQuickVerdict: string
   traceJevFullVerdict: string
@@ -187,6 +189,13 @@ export interface Copy {
   traceJevCorrectionVerdict: string
   traceJevAnswerVerification: string
   tracePrivateThought: string
+  traceMindCycle: string
+  traceMindPrediction: string
+  traceMindReflection: string
+  traceMindSummary: string
+  traceMindCandidate: string
+  traceMindProactiveDecision: string
+  traceMindProactiveSent: string
   traceDecision: (route: string, orchestration: string, knowledge: string, image: string, complexity: number) => string
   traceKnowledgeUse: string
   traceKnowledgeSkip: string
@@ -383,10 +392,11 @@ const zhResources = {
   proactiveOn: '已开启',
   proactiveOff: '已关闭',
   proactiveFreqLabel: '主动节奏',
+  freqRealtime: '实时',
   freqHigh: '高',
   freqMedium: '中',
   freqLow: '低',
-  freqHint: '这里调节思维能量的积累、消耗与活跃程度，不是固定倒计时：高更活跃，中均衡，低更克制；是否开口仍由当下判断与能量层级决定。',
+  freqHint: '这里调节思维能量的积累、消耗与活跃程度，不是固定倒计时：实时会持续思考并尽快回应，高更活跃，中均衡，低更克制；是否开口仍由当下判断与能量层级决定。',
   notifyLabel: '浏览器通知',
   notifyHint: '需要你先授权；页面打开且在后台时显示系统通知，提醒新回复或主动消息。关闭页面后不会通知。',
   notifyOn: '已开启',
@@ -481,6 +491,7 @@ const zhResources = {
   traceKindJev: '路由与裁决',
   traceKindThought: '私有思考',
   traceKindVerify: '回答校验',
+  traceKindMind: '持续思考',
   traceJevTurnDecision: 'JEV · 回合决策',
   traceJevQuickVerdict: 'JEV · 快答裁决',
   traceJevFullVerdict: 'JEV · 完整回复裁决',
@@ -488,6 +499,13 @@ const zhResources = {
   traceJevCorrectionVerdict: 'JEV · 更正文案裁决',
   traceJevAnswerVerification: 'JEV · 回答校验',
   tracePrivateThought: '私有思维链',
+  traceMindCycle: '后台思考',
+  traceMindPrediction: '后台预判',
+  traceMindReflection: '后台反思',
+  traceMindSummary: '后台总结',
+  traceMindCandidate: '主动候选',
+  traceMindProactiveDecision: '主动裁决',
+  traceMindProactiveSent: '主动发言',
   traceDecision: "路由 {{route}} · 编排 {{orchestration}} · 知识 {{knowledge}} · 图像 {{image}} · 复杂度 {{complexity}}",
   traceKnowledgeUse: '检索',
   traceKnowledgeSkip: '跳过',
@@ -684,10 +702,11 @@ const enResources = {
   proactiveOn: 'On',
   proactiveOff: 'Off',
   proactiveFreqLabel: 'Proactive rhythm',
+  freqRealtime: 'Live',
   freqHigh: 'High',
   freqMedium: 'Medium',
   freqLow: 'Low',
-  freqHint: 'Adjusts how thought energy builds, drains and acts, not a fixed countdown: High is more active, Medium balanced, Low more restrained. Whether to speak still depends on the current judgement and energy tier.',
+  freqHint: 'Adjusts how thought energy builds, drains and acts, not a fixed countdown: Live keeps thinking and responds promptly, High is more active, Medium balanced, Low more restrained. Whether to speak still depends on the current judgement and energy tier.',
   notifyLabel: 'Browser notifications',
   notifyHint: 'Requires your permission. Shows a system notification for replies or proactive messages while the page is open in the background. No notification after the page is closed.',
   notifyOn: 'On',
@@ -782,6 +801,7 @@ const enResources = {
   traceKindJev: 'Routing & verdicts',
   traceKindThought: 'Private thought',
   traceKindVerify: 'Answer check',
+  traceKindMind: 'Continuous thinking',
   traceJevTurnDecision: 'JEV · turn decision',
   traceJevQuickVerdict: 'JEV · quick verdict',
   traceJevFullVerdict: 'JEV · full answer verdict',
@@ -789,6 +809,13 @@ const enResources = {
   traceJevCorrectionVerdict: 'JEV · correction verdict',
   traceJevAnswerVerification: 'JEV · answer verification',
   tracePrivateThought: 'Private thought',
+  traceMindCycle: 'Background thinking',
+  traceMindPrediction: 'Background prediction',
+  traceMindReflection: 'Background reflection',
+  traceMindSummary: 'Background summary',
+  traceMindCandidate: 'Proactive candidate',
+  traceMindProactiveDecision: 'Proactive decision',
+  traceMindProactiveSent: 'Proactive message',
   traceDecision: "route {{route}} · orchestration {{orchestration}} · knowledge {{knowledge}} · image {{image}} · complexity {{complexity}}",
   traceKnowledgeUse: 'use',
   traceKnowledgeSkip: 'skip',

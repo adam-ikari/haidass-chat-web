@@ -67,6 +67,7 @@ async function duringModelUpdate<T>(task: () => Promise<T>): Promise<T> {
 }
 
 const FREQUENCIES: { value: ProactiveFrequency; label: string }[] = [
+  { value: 'realtime', label: copy.freqRealtime },
   { value: 'high', label: copy.freqHigh },
   { value: 'medium', label: copy.freqMedium },
   { value: 'low', label: copy.freqLow },
@@ -1218,6 +1219,7 @@ function SpeechSection() {
 
 function SettingsForm() {
   const cacheState = useChatStore((s) => s.cacheState)
+  const cacheBytes = useChatStore((s) => s.cacheBytes)
   const memoryCount = useChatStore((s) => s.memoryCount)
   const proactiveEnabled = useChatStore((s) => s.proactiveEnabled)
   const proactiveFrequency = useChatStore((s) => s.proactiveFrequency)
@@ -1438,7 +1440,9 @@ function SettingsForm() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Badge variant={cacheState === 'cached' ? 'secondary' : 'outline'} className="h-6 gap-1 px-2 font-normal">
             <Database className="size-3.5" aria-hidden="true" />
-            {cacheState === 'cached' ? copy.cacheCached(APPROX_MODEL_MB) : copy.cacheNone}
+            {cacheState === 'cached'
+              ? copy.cacheCached(cacheBytes > 0 ? Math.round(cacheBytes / 1e6) : APPROX_MODEL_MB)
+              : copy.cacheNone}
           </Badge>
           {cacheState === 'cached' ? (
             <Button

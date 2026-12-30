@@ -24,6 +24,7 @@ import { useChatStore } from '@/store/useChatStore'
 const copy = COPY[LANG]
 const TOTAL_STEPS = 4
 const FREQUENCIES: Array<{ value: ProactiveFrequency; label: string }> = [
+  { value: 'realtime', label: copy.freqRealtime },
   { value: 'high', label: copy.freqHigh },
   { value: 'medium', label: copy.freqMedium },
   { value: 'low', label: copy.freqLow },

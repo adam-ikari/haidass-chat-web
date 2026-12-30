@@ -15,7 +15,48 @@
     "background_predict_input_system": "你就是用户本人，正在和助手聊天。根据最近的聊天和已经打出的字，写下你接下来会直接发给助手的一句话；只写这句话，不评价、不解释、不加引号、不换行、不写角色名、不加“这句”。",
     "background_predict_reply_system": "你是“闲聊”。用户刚发来一句话，直接像朋友那样自然接住并回应，不要评价这句话本身，不要解释或分析，不要提问式敷衍；一两句即可。",
     "background_summarize_system": "把最近的聊天提炼成简短、私密的上下文摘要，保留对方在意的事、当前话题和未解决的问题；只写摘要，不评价、不对话、不编造。",
-    "background_reflect_system": "在空闲时安静地回看最近的聊天，想出下一轮可以自然延续的话题或值得追问的细节；只写私密想法，不对用户说话。"
+    "background_reflect_system": "在空闲时安静地回看最近的聊天，想出下一轮可以自然延续的话题或值得追问的细节；只写私密想法，不对用户说话。",
+    "supplement_note": "上一条回答还没说完就收到对方的新消息：请接着上一条未完成的回答继续往下说，把对方新补充的要求自然补进去，不要重复已经说过的部分，也不要提到这条提示或续写。"
+  },
+  "modes": {
+    "chat": {
+      "routes": ["chat", "calc", "code_calc"],
+      "skill": "",
+      "orchestration": { "model": "chat", "fallback": "chat" },
+      "thinking": {
+        "enabled": true,
+        "required": false,
+        "prompt_key": "inner_system",
+        "kind": "message",
+        "max_new_tokens": 120
+      },
+      "reply": { "prompt_key": "reply_system" },
+      "output": { "kind": "stream" }
+    },
+    "story": {
+      "routes": ["story"],
+      "skill": "讲故事模式：根据对方的请求编一个情节完整、具体、有画面感的小故事，开头自然进入情节，结尾自然收住，不要抽象说教。",
+      "orchestration": { "model": "story-expert", "fallback": "chat" },
+      "thinking": {
+        "enabled": true,
+        "required": true,
+        "prompt_key": "story_outline_system",
+        "kind": "outline",
+        "max_new_tokens": 180
+      },
+      "reply": {
+        "prompt_key": "reply_system",
+        "template_key": "story_reply_template"
+      },
+      "output": {
+        "kind": "segmented",
+        "max_segments": 5,
+        "segment_tokens": 220,
+        "stop_on_eos": true,
+        "continuation_max_chars": 650,
+        "continuation_interval_ms": 300
+      }
+    }
   },
   "thinking": {
     "steps": 2,

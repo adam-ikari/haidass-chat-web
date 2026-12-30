@@ -210,6 +210,16 @@ export class ChatClient {
     }
   }
 
+  /** Cancel only background/stage work so foreground chat is never interrupted. */
+  cancelStage(): void {
+    if (!this.worker) return
+    for (const pending of this.pending.values()) {
+      if (pending.lane !== 'stage') continue
+      if (pending.cancelAt === null) pending.cancelAt = performance.now()
+      this.worker.postMessage({ type: 'cancel', id: pending.id })
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true

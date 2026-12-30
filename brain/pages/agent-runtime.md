@@ -5,28 +5,31 @@ category: decision
 status: active
 tags: [agent, runtime, rust, full-duplex, long-cot, prompts]
 created: "2026-12-30T13:03:45"
-updated: "2026-12-30T14:07:10"
+updated: "2026-12-30T16:09:56"
 ---
 
 <!-- compiled_truth -->
-## 已实现的运行时核心
+## 运行时不变量与能力
 
-- `session.rs`：Sans-I/O 事件→动作状态机；`HostEvent`（Submit/Interrupt/ModelDelta/ModelDone/ModelError/BackgroundTick）与 `Action`（Generate/Cancel/VisibleDraft/CommitMessage/ThoughtDelta/ThoughtFinished/BackgroundDelta/BackgroundStepFinished/BackgroundFinished/BackgroundFailed/SetStatus/Failed）。
-- 全双工并发：模型请求带 `request_id`、`turn_id`、`lane`（Chat/Stage）、`kind`（Quick/Full/Thinking/Background）；Submit/Interrupt 与模型流交错，取消进行中请求，过期事件忽略。
-- 可见输出不变量：已提交文本只能前缀扩展；草稿中断、模型错误、快答最终为空或变短时保留已显示内容；快答转前缀后完整回复续写，不把旧快答删掉。
-- 长思维链（对话中）：`ThinkingPolicy { steps, max_new_tokens, required }` 在 Stage lane 链式执行多步私有思考，required 时完整回复等待，concurrent 时并行；`thought_context` 传递思考链，只产生 ThoughtDelta/ThoughtFinished 调试动作，不进入可见消息；打断/新输入取消思考。
-- 长思维链（空闲持续思考）：`BackgroundPolicy { enabled, idle_after_ms, steps }` 按 profile 定义本地模型组合步骤（`predict_input`/`predict_reply`/`summarize`/`proactive_candidate`/`reflect`），每步可用 `model_id` 切换本地模型；无前台活动且空闲达到阈值时由 `BackgroundTick` 启动顺序多步周期，实时发出私密 `BackgroundDelta`/`BackgroundStepFinished`，结束时发 `BackgroundFinished` + `BackgroundInsights`（预测输入、预测回复、摘要、主动候选、反思、完成周期数）；永不自动写入可见聊天；用户新输入/打断取消背景周期并忽略过期响应，模型错误发 `BackgroundFailed` 清理。
-- Prompt 外部注入：`SessionConfig.prompts` 来自外部 profile；`GenerateRequest.system_prompt` 按阶段选择快答/思考/完整回复或背景步骤 prompt，宿主只拼用户上下文与执行模型。
-- 状态持久化：`SessionSnapshot` 保存配置、已提交可见消息、背景 insights、最后用户输入；`Session::snapshot/restore`（运行时插件注入）恢复后空闲开始、消息 ID 不复用；`Runtime::restore_session` 与 JSON bridge `export`/`restore` 提供宿主保存能力。
-- 模块与外部 profile：`AgentRuntime` 组合 `OutputPolicy` 链、`QuickReplyPolicy`、`PromptProvider`；`open_session(model_id)` 从外部 `ModelPromptProfile` 创建 `Session`；profile 含 `model_id`、`language`、`supports_quick_reply`、`thinking`、`background`、各阶段 prompt（`frontend/config/models/*.json`，含预测/总结/反思 prompt）。
-- `runtime.rs`：多会话门面（open_session/restore_session/close_session/dispatch/session_ids）。
-- `bridge.rs` + `wasm.rs`：JSON 命令 `init/open/dispatch/close/snapshot/export/restore`；wasm 线性内存 ABI（`ar_alloc/ar_free/ar_request/ar_output_ptr/ar_output_len`）；产物 `frontend/public/haidass_agent_runtime.wasm`；snapshot 响应含可见消息、状态、活动请求与 `insights`。
-- 宿主适配：`frontend/src/lib/agent-runtime.ts` 串行调用 wasm JSON ABI、打开/恢复/导出会话；`useChatStore` 的空闲背景长思维链已走 `background_tick`→`Generate`→`model_done/model_error`→`BackgroundInsights`，快照写入 localStorage，新对话关闭运行时会话。前台可见回复/快答/打断仍由旧 TS 回合编排执行，待后续收窄。
-- 测试：Rust 36 项测试通过；Bun/Node 实例化 wasm 验证对话、空闲背景多步模型组合、导出/恢复及 TS 适配层。
+- Sans-I/O 事件→动作状态机：`HostEvent`（Submit/Interrupt/ModelDelta/ModelDone/ModelError/BackgroundTick）与 `Action`（Generate/Cancel/VisibleDraft/CommitMessage/ThoughtDelta/ThoughtFinished/BackgroundDelta/BackgroundStepFinished/BackgroundFinished/BackgroundFailed/SetStatus/Failed）。
+- 全双工：请求带 `request_id`/`turn_id`/`lane`（Chat/Stage）/`kind`（Quick/Full/Thinking/Background）；提交、打断与模型流可交错；取消在途请求，过期事件忽略；已提交文本只允许前缀扩展，快答被保留为完整回复前缀。
+- 长思维链：对话中按 `ThinkingPolicy` 在 Stage lane 多步私有生成，仅产生 ThoughtDelta/ThoughtFinished 调试动作，不进入可见消息；空闲按 `BackgroundPolicy` 顺序执行本地模型组合步骤（预测/总结/候选/反思），实时发私密 Background 动作；都不自动写可见消息。
+- 外部 profile：`ModelPromptProfile` 含 `model_id`、`language`、`thinking`、`background`、`modes`、`prompts`；`frontend/config/models/haidass-chat-2.0-146m-{zh,en}.json` 是唯一来源，运行时不硬编码 prompt、模式或路由判断。
+- 快照：`SessionSnapshot` 保存配置、消息、背景 insights、最后输入；`Session::snapshot/restore` 与 bridge `export`/`restore` 供宿主持久化。
+- 多会话：`Runtime` 提供 open/restore/close/dispatch/session_ids；桥接命令 `init/open/dispatch/close/snapshot/export/restore/module`，wasm ABI 为 `ar_alloc/ar_free/ar_request/ar_output_ptr/ar_output_len`；产物 `frontend/public/haidass_agent_runtime.wasm`。
 
-## 尚未完成
+## 可插拔特化模块（`specialized.rs`）
 
-- `useChatStore.ts` 前台快答/完整回复/打断仍保留旧 TypeScript 回合编排；下一步将可见回复也转发到 wasm runtime，删除重复 TS 策略。
+- `SpecializedModule`：`capability()` + `handle(ModuleRequest{capability,action,payload})`；`SpecializedRegistry` 按 capability 分发，未知模块/动作返回错误；`Runtime::invoke_module` 作为唯一调用入口；bridge `Command::Module` 读取 `result: Option<Value>`。
+- `agent_mode`（`AgentModeModule`）：`resolve` 接收 `{route, modes, prompts, available_models}`，按 route 选模式、按可用模型与 fallback 选执行模型、拼 skill + prompt、生成 reply template（替换 `{{reply_system}}`、保留 `{{outline}}`），返回 `{id, skill, model, preferred_model, fallback_used, thinking{...}, reply_system, reply_template, output{kind,max_segments,segment_tokens,stop_on_eos,continuation_max_chars,continuation_interval_ms}}`。模式 = skill + 模型编排 + 思维链 + 输出策略的配置包；新增模式只改 profile JSON。
+- `background_mind`：`clamp/relax/stimulate/spend/reset_for_message/tier/next_delay`；`next_delay` 接收可选 `min_delay_ms`（clamp 100..1800000），为实时档提供低延迟下限。
+- `segmented_generation`：`plan`/`next_prompt`，按 EOS/最大段数决定是否继续及拼接续写提示；故事模式由它分段。
+- `duplex_input`：`plan_submit`，忙时输入返回触发打断与 supplement 续写提示；宿主只执行返回计划。
+
+## 测试
+
+- Rust 41 项测试通过，覆盖事件动作、多步思维链、背景周期、快照导出、模块分发、`agent_mode` 解析、真实 zh/en profile 的 `modes` 解析、实时档 `min_delay_ms`。
+- 浏览器验证：快答先于私有思考显示（`debugShowInner` 时间线出现“私有思考”前可见快答）；忙碌中发送新输入立即显示新气泡并保留已显示部分；随时新对话立即清空且 4 秒后无旧输出回写；设置四档主动节奏（实时/高/中/低）可选且移动端 390px 不溢出；缓存统计按实测缓存字节显示（256 MB 与缓存条目一致）。
 
 
 ## Timeline
@@ -101,4 +104,10 @@ updated: "2026-12-30T14:07:10"
   kind: decision
   summary: "前端国际化改由独立 i18next 插件驱动：zh/en 文案转为插值资源，COPY 兼容层通过 i18next.t 解析；保留现有 COPY[LANG] 调用接口。"
   source: "frontend/src/lib/i18n.ts, frontend/package.json"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T16:09:56
+  kind: decision
+  summary: "补充可插拔特化模块框架、外部模式配置与实时档背景节奏"
+  source: "agent-runtime/src/specialized.rs, frontend/config/models/, 用户 2026-12-30 指示"
   affects: [agent-runtime]

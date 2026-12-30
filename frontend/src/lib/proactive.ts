@@ -1,6 +1,6 @@
 import { LANG, MODEL_KEY } from './config'
 
-export type ProactiveFrequency = 'high' | 'medium' | 'low'
+export type ProactiveFrequency = 'realtime' | 'high' | 'medium' | 'low'
 export type NotificationPermissionState = NotificationPermission | 'unsupported'
 
 const NOTIFY_KEY = `hd-notify-${MODEL_KEY}`
@@ -42,7 +42,7 @@ export function saveProactiveEnabled(enabled: boolean): void {
 export function loadProactiveFrequency(): ProactiveFrequency {
   try {
     const raw = localStorage.getItem(FREQ_KEY)
-    if (raw === 'high' || raw === 'medium' || raw === 'low') return raw
+    if (raw === 'realtime' || raw === 'high' || raw === 'medium' || raw === 'low') return raw
   } catch {
     // ignore
   }

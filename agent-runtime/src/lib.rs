@@ -15,6 +15,7 @@ pub mod prompts;
 pub mod quick_reply;
 pub mod runtime;
 pub mod session;
+pub mod specialized;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -27,6 +28,10 @@ pub use module::{
 pub use prompts::{ModelPromptProfile, PromptConfig};
 pub use quick_reply::{join_continuation, keep_quick_reply};
 pub use runtime::{Runtime, RuntimeError};
+pub use specialized::{
+    BackgroundMindModule, DuplexInputModule, ModuleRequest, SegmentedGenerationModule,
+    SpecializedModule, SpecializedRegistry,
+};
 pub use session::{
     Action, BackgroundInsights, BackgroundPolicy, BackgroundPurpose, BackgroundStep, GenerateKind,
     GenerateRequest, HostEvent, Lane, RuntimeStatus, Session, SessionConfig, ThinkingPolicy,

@@ -22,6 +22,7 @@ export function ConfirmDialogs() {
   const confirmNewChat = useChatStore((s) => s.confirmNewChat)
   const clearCache = useChatStore((s) => s.clearCache)
   const clearMemory = useChatStore((s) => s.clearMemory)
+  const cacheBytes = useChatStore((s) => s.cacheBytes)
   const confirmStoryDownload = useChatStore((s) => s.confirmStoryDownload)
   const cancelStoryDownload = useChatStore((s) => s.cancelStoryDownload)
   const storyMb = `${(STORY_MODEL.totalBytes / 1e6).toFixed(0)} MB`
@@ -88,7 +89,9 @@ export function ConfirmDialogs() {
         <AlertDialogContent className="sm:max-w-md">
           <AlertDialogHeader>
             <AlertDialogTitle>{copy.clearCacheTitle}</AlertDialogTitle>
-            <AlertDialogDescription>{copy.clearCacheDesc(APPROX_MODEL_MB)}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {copy.clearCacheDesc(cacheBytes > 0 ? Math.round(cacheBytes / 1e6) : APPROX_MODEL_MB)}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="min-h-11 sm:min-h-0" onClick={() => openAlert(null)}>

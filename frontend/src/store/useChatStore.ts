@@ -12,7 +12,12 @@ import {
   type Settings,
 } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
-import { MODEL_PROMPT_PROFILE, PROMPTS } from '@/lib/prompt-config'
+import {
+  MODEL_PROMPT_PROFILE,
+  PROMPTS,
+  type ModeConfig,
+  type ModePlan,
+} from '@/lib/prompt-config'
 import {
   getAgentRuntime,
   type AgentAction,
@@ -21,12 +26,14 @@ import {
   type AgentRuntimeClient,
 } from '@/lib/agent-runtime'
 import {
+  appendMindTrace,
   loadDebugTraceMap,
+  loadMindTrace,
   makeTraceEntry,
   saveDebugTrace,
   type DebugTraceEntry,
 } from '@/lib/debug-trace'
-import { deleteModelWeightsFromCache, getModelCacheState } from '@/lib/cache'
+import { deleteModelWeightsFromCache, estimateCacheBytes, getModelCacheState } from '@/lib/cache'
 import { loadRuntime } from '@/lib/loader'
 import { HaidassTokenizer } from '@/lib/tokenizer'
 import type { BackendKind } from '@/lib/engine/types'
@@ -83,10 +90,7 @@ import {
   sanitizeStoryOutline,
 } from '@/lib/dialogue'
 import {
-  buildInnerSystem,
   buildReplySystem,
-  buildStoryOutlineSystem,
-  buildStoryReplySystem,
   clearBackgroundThought,
   loadConversationState,
   loadInnerActivityMap,
@@ -114,6 +118,7 @@ import {
   ENERGY_STIMULUS_INPUT,
   ENERGY_THINK_COST,
   energyAfterUserMessage,
+  energyTier,
   nextMindDelay,
   relaxEnergy,
   spendEnergy,
@@ -150,7 +155,8 @@ let tokenizer: HaidassTokenizer | null = null
 let embedder: TokenEmbedder | null = null
 let speechStream: SpeechStream | null = null
 let stopRequested = false
-let queuedSend: string | null = null
+let conversationEpoch = 0
+let queuedSupplementByMessage = new Map<string, string>()
 let initPromise: Promise<void> | null = null
 let lastActivityAt = Date.now()
 let modelUpdateDepth = 0
@@ -365,6 +371,82 @@ function cleanPrediction(raw: string): string {
     .slice(0, 120)
 }
 
+const AVAILABLE_MODE_MODELS = ['chat', ...(LANG === 'zh' ? ['story-expert'] : [])]
+
+function fallbackModePlan(route: string, modes: Record<string, ModeConfig>): ModePlan {
+  const entries = Object.entries(modes)
+  const selected =
+    entries.find(([, mode]) => mode.routes.includes(route)) ??
+    entries.find(([id]) => id === route) ??
+    entries[0]
+  if (!selected) throw new Error(`no mode configured for route ${route}`)
+  const [id, mode] = selected
+  const available = AVAILABLE_MODE_MODELS
+  const preferred = mode.orchestration.model
+  const fallback = mode.orchestration.fallback ?? ''
+  const model = available.includes(preferred)
+    ? preferred
+    : available.includes(fallback)
+      ? fallback
+      : available[0]
+  const skill = (mode.skill ?? '').trim()
+  const compose = (base: string): string => {
+    if (!skill) return base
+    return base.trim() ? `${base.trim()}\n${skill}` : skill
+  }
+  const prompts = PROMPTS as unknown as Record<string, string>
+  const replySystem = compose(prompts[mode.reply.prompt_key] ?? '')
+  const templateKey = mode.reply.template_key ?? ''
+  const replyTemplate = templateKey
+    ? (prompts[templateKey] ?? '').replace('{{reply_system}}', replySystem)
+    : ''
+  const thinking = mode.thinking ?? { enabled: false }
+  const thinkingSystem = thinking.enabled
+    ? compose(prompts[thinking.prompt_key ?? ''] ?? '')
+    : ''
+  const output = mode.output
+  return {
+    id,
+    skill,
+    model,
+    preferred_model: preferred,
+    fallback_used: model !== preferred,
+    thinking: {
+      enabled: !!thinking.enabled,
+      required: !!thinking.required,
+      kind: thinking.kind ?? 'message',
+      max_new_tokens: thinking.max_new_tokens ?? 120,
+      system: thinkingSystem,
+    },
+    reply_system: replySystem,
+    reply_template: replyTemplate,
+    output: {
+      kind: output.kind,
+      max_segments: output.max_segments ?? 1,
+      segment_tokens: output.segment_tokens ?? 0,
+      stop_on_eos: output.stop_on_eos ?? true,
+      continuation_max_chars: output.continuation_max_chars ?? 650,
+      continuation_interval_ms: output.continuation_interval_ms ?? 300,
+    },
+  }
+}
+
+async function resolveModePlan(route: string): Promise<ModePlan> {
+  const modes = MODEL_PROMPT_PROFILE.modes ?? {}
+  try {
+    const runtime = await getAgentRuntime()
+    return await runtime.invokeModule<ModePlan>('agent_mode', 'resolve', {
+      route,
+      modes,
+      prompts: PROMPTS,
+      available_models: AVAILABLE_MODE_MODELS,
+    })
+  } catch (err) {
+    console.warn('agent mode module unavailable, using profile fallback', err)
+    return fallbackModePlan(route, modes)
+  }
+}
+
 function cleanInnerThought(raw: string): string {
   return raw
     .replace(/<\|[^>]*\|>/g, '')
@@ -423,7 +505,45 @@ function clearContinuousTimer(): void {
 }
 
 function pauseContinuous(): void {
+  const wasRunning = continuousRunning
   clearContinuousTimer()
+  if (wasRunning) chatClient?.cancelStage()
+}
+
+function recordMindEntry(label: string, text: string, meta?: string): void {
+  const entry = makeTraceEntry('mind', label, text, meta)
+  const next = appendMindTrace(entry, useChatStore.getState().mindTrace)
+  useChatStore.setState({ mindTrace: next })
+}
+
+const MIND_PURPOSE_LABELS: Record<string, string> = {
+  predict_input: copy.traceMindPrediction,
+  predict_reply: copy.traceMindPrediction,
+  summarize: copy.traceMindSummary,
+  proactive_candidate: copy.traceMindCandidate,
+  reflect: copy.traceMindReflection,
+}
+
+function traceBackgroundActions(actions: AgentAction[] | undefined, energy: number): void {
+  if (!actions?.length) return
+  const tier = energyTier(energy)
+  for (const raw of actions) {
+    if (raw.type !== 'background_step_finished') continue
+    const action = raw as {
+      cycle_id?: unknown
+      step?: unknown
+      purpose?: unknown
+      text?: unknown
+    }
+    const purpose = typeof action.purpose === 'string' ? action.purpose : ''
+    const label = MIND_PURPOSE_LABELS[purpose] ?? copy.traceMindCycle
+    const text = typeof action.text === 'string' && action.text.trim() ? action.text.trim() : '—'
+    recordMindEntry(
+      label,
+      text,
+      `cycle=${String(action.cycle_id ?? '')} · step=${String(action.step ?? '')} · purpose=${purpose} · tier=${tier}`,
+    )
+  }
 }
 
 function scheduleContinuous(minDelay = 0): void {
@@ -454,7 +574,10 @@ function scheduleContinuous(minDelay = 0): void {
 }
 
 async function runMindWake(): Promise<void> {
-  if (continuousRunning) return
+  if (continuousRunning) {
+    scheduleContinuous(1_500)
+    return
+  }
   const state = useChatStore.getState()
   if (
     !state.proactiveEnabled ||
@@ -462,8 +585,12 @@ async function runMindWake(): Promise<void> {
     state.busy ||
     state.onboardOpen ||
     state.modelUpdating
-  )
+  ) {
+    if (state.phase === 'ready' && state.proactiveEnabled) {
+      scheduleContinuous(1_500)
+    }
     return
+  }
   const level = publishMindEnergy()
   const thought = loadConversationState().backgroundThought.trim()
   if (thought && !state.input.trim()) {
@@ -527,6 +654,7 @@ async function runContinuous(): Promise<void> {
   if (!tokenizer || !state.manifest) return
   const epoch = continuousEpoch
   continuousRunning = true
+  useChatStore.setState({ mindActive: true })
   const shouldStop = () => {
     const now = useChatStore.getState()
     return (
@@ -616,11 +744,17 @@ async function runContinuous(): Promise<void> {
           message: err instanceof Error ? err.message : String(err),
         })
       }
+      traceBackgroundActions(next.actions, mindEnergy)
       response = next
     }
     if (shouldStop()) return
     const insights = response.insights
     if (insights) {
+      recordMindEntry(
+        copy.traceMindCycle,
+        copy.proactiveEnergyNow.replace('{{energy}}', String(Math.round(publishMindEnergy()))),
+        `tier=${energyTier(mindEnergy)} · cycles=${insights.completed_cycles}`,
+      )
       const prediction = cleanPrediction(insights.prediction_input ?? '')
       const reply = sanitizeAssistantReply(insights.prediction_reply ?? '')
       if (prediction) {
@@ -654,6 +788,7 @@ async function runContinuous(): Promise<void> {
     addMindEnergy(-4)
     if (continuousFailures === 1) console.warn('continuous background activity failed', err)
   } finally {
+    useChatStore.setState({ mindActive: false })
     if (epoch === continuousEpoch) {
       continuousRunning = false
       const backoff =
@@ -667,6 +802,7 @@ async function runContinuous(): Promise<void> {
 
 function noteUserActivity(stimulus = 0): void {
   lastActivityAt = Date.now()
+  if (continuousRunning) pauseContinuous()
   if (stimulus > 0) addMindEnergy(stimulus)
   scheduleContinuous()
 }
@@ -690,6 +826,9 @@ export interface ChatState {
   pendingTrace: DebugTraceEntry[]
   pendingInner: string
   innerActive: boolean
+  queuedUserMessages: ChatMessage[]
+  mindTrace: DebugTraceEntry[]
+  mindActive: boolean
   streaming: string
   busy: boolean
   turnPhase: TurnPhase
@@ -702,6 +841,7 @@ export interface ChatState {
   gateCached: boolean
   gateOutdated: boolean
   cacheState: 'cached' | 'not-cached'
+  cacheBytes: number
   modelCacheEpoch: number
   modelUpdateAvailable: boolean
   modelUpdatesPending: boolean
@@ -762,7 +902,7 @@ export interface ChatState {
   cancelCalcModelPrompt: () => void
   confirmVisionModelDownload: () => Promise<void>
   cancelVisionPrompt: () => void
-  send: (textOverride?: string, resume?: boolean) => Promise<void>
+  send: (textOverride?: string, resume?: boolean, queuedMessage?: ChatMessage) => Promise<void>
   bargeIn: () => void
   requestNewChat: () => void
   openAlert: (kind: AlertKind) => void
@@ -797,6 +937,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   pendingTrace: [],
   pendingInner: '',
   innerActive: false,
+  queuedUserMessages: [],
+  mindTrace: loadMindTrace(),
+  mindActive: false,
   streaming: '',
   busy: false,
   turnPhase: 'idle',
@@ -809,6 +952,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   gateCached: false,
   gateOutdated: false,
   cacheState: 'not-cached',
+  cacheBytes: 0,
   modelCacheEpoch: 0,
   modelUpdateAvailable: false,
   modelUpdatesPending: false,
@@ -853,6 +997,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         gateOutdated: state === 'outdated',
         cacheState: state === 'cached' ? 'cached' : 'not-cached',
       })
+      void estimateCacheBytes().then((cacheBytes) => set({ cacheBytes }))
       if (state === 'cached') await get().loadModel()
       else set({ phase: 'gate' })
     })()
@@ -866,7 +1011,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     embedder = null
     cancelSpeech()
     stopRequested = false
-    queuedSend = null
+    queuedSupplementByMessage.clear()
     set({
       phase: 'loading',
       error: null,
@@ -874,12 +1019,20 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       genError: null,
       streaming: '',
       busy: false,
+      queuedUserMessages: [],
+      mindActive: false,
       status: '',
       readyStatus: '',
       loadText: copy.loadingPreparing,
       loadPct: 0,
       loadDownloading: false,
     })
+    try {
+      const runtime = await getAgentRuntime()
+      runtime.initialize()
+    } catch (err) {
+      console.warn('agent runtime unavailable during model load', err)
+    }
     try {
       const rt = await loadRuntime({
         onMeta: () => set({ loadText: copy.loadingTokenizer, loadPct: 0 }),
@@ -955,6 +1108,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         memoryCount,
         onboardOpen: !hasSeenOnboarding(),
       })
+      void estimateCacheBytes().then((cacheBytes) => set({ cacheBytes }))
       lastActivityAt = Date.now()
       scheduleContinuous(1200)
       window.setTimeout(() => {
@@ -994,6 +1148,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       gateCached: false,
       gateOutdated: false,
       cacheState: 'not-cached',
+      cacheBytes: 0,
       modelCacheEpoch: get().modelCacheEpoch + 1,
       status: copy.cacheCleared,
       readyStatus: copy.cacheCleared,
@@ -1034,7 +1189,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (modelUpdateDepth === 0) return
     modelUpdateDepth -= 1
     if (modelUpdateDepth > 0) return
-    set({ modelUpdating: false, status: get().readyStatus || '' })
+    set({
+      modelUpdating: false,
+      status: get().readyStatus || '',
+      modelCacheEpoch: get().modelCacheEpoch + 1,
+    })
+    void estimateCacheBytes().then((cacheBytes) => set({ cacheBytes }))
     scheduleContinuous()
     void get().checkModelUpdates()
   },
@@ -1210,30 +1370,85 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     get().endModelUpdate()
   },
 
-  send: async (textOverride, resume = false) => {
+  send: async (textOverride, resume = false, queuedMessage) => {
     const state = get()
     if (state.phase !== 'ready' || state.modelUpdating || !chatClient || !tokenizer || !state.manifest) return
-    const pending = resume ? [] : state.pendingAttachments.slice(0, MAX_ATTACHMENTS)
-    const rawContent = (textOverride ?? state.input).trim()
+    const pending = queuedMessage
+      ? (queuedMessage.attachments ?? [])
+      : resume
+        ? []
+        : state.pendingAttachments.slice(0, MAX_ATTACHMENTS)
+    const rawContent = queuedMessage
+      ? queuedMessage.content.trim()
+      : (textOverride ?? state.input).trim()
     const content = rawContent || (pending.length ? copy.imageMessageFallback : '')
     if (!content) return
     lastActivityAt = Date.now()
     pauseContinuous()
     if (state.busy) {
+      const userMsg: ChatMessage = {
+        id: newMessageId(),
+        role: 'user',
+        content,
+        attachments: pending.length ? pending : undefined,
+      }
+      let supplement = ''
+      try {
+        const runtime = await getAgentRuntime()
+        const plan = await runtime.invokeModule<{ supplement?: string }>(
+          'duplex_input',
+          'plan_submit',
+          {
+            active: true,
+            partial: state.streaming,
+            queued_count: state.queuedUserMessages.length,
+          },
+        )
+        if (typeof plan.supplement === 'string') supplement = plan.supplement
+      } catch (err) {
+        console.warn('duplex input policy unavailable', err)
+      }
+      queuedSupplementByMessage.set(userMsg.id, supplement)
+      const partial = state.streaming.trim()
+      const keptMessages: ChatMessage[] = partial
+        ? [
+            ...state.messages,
+            { id: newMessageId(), role: 'assistant', content: partial },
+          ]
+        : state.messages
+      conversationEpoch += 1
+      saveMessages(keptMessages)
       cancelSpeech()
-      queuedSend = content
-      set({ input: '', genError: null })
+      set({
+        messages: keptMessages,
+        streaming: '',
+        busy: false,
+        pendingTrace: [],
+        pendingInner: '',
+        innerActive: false,
+        queuedUserMessages: [],
+        input: '',
+        pendingAttachments: [],
+        attachmentError: null,
+        genError: null,
+      })
       stopRequested = true
       chatClient?.cancelAll()
+      void get().send(undefined, false, userMsg)
       return
     }
     resetMindEnergyForMessage()
     clearBackgroundThought()
+    const supplement = queuedMessage
+      ? (queuedSupplementByMessage.get(queuedMessage.id) ?? '')
+      : ''
+    if (queuedMessage) queuedSupplementByMessage.delete(queuedMessage.id)
+    const supplementMode = supplement !== ''
     const tok = tokenizer
     const manifest = state.manifest
     const settings = state.settings
     const maxSeq = manifest.maxSeq || 2048
-    const userMsg: ChatMessage = {
+    const userMsg: ChatMessage = queuedMessage ?? {
       id: newMessageId(),
       role: 'user',
       content,
@@ -1241,6 +1456,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     }
     const baseMessages = resume ? state.messages : [...state.messages, userMsg]
     const turnId = userMsg.id
+    const turnEpoch = conversationEpoch
     activeTurn = transitionTurn(initialTurn(''), { type: 'START', id: turnId })
     const advanceTurn = (event: TurnEvent) => {
       activeTurn = transitionTurn(activeTurn, event)
@@ -1263,6 +1479,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     const visibleStream = new StableTextStream()
     let visibleText = ''
     const setVisible = (full: string, status?: string) => {
+      if (turnEpoch !== conversationEpoch) return
       advanceTurn({ type: 'DRAFT_DELTA', text: full })
       const next = visibleStream.push(full)
       if (next !== visibleText) {
@@ -1352,6 +1569,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         hasImage: pending.length > 0,
         knowledgeEnabled,
       })
+      if (turnEpoch !== conversationEpoch) return
       recordTrace(
         'jev',
         copy.traceJevTurnDecision,
@@ -1364,6 +1582,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         ),
         `source=${decision.source} · route_conf=${decision.routeQuestion.confidence.toFixed(2)} · orchestration_conf=${decision.orchestrationQuestion.confidence.toFixed(2)}${decision.arbitrated ? ' · arbitrated' : ''}`,
       )
+      const modePlan = await resolveModePlan(decision.route)
+      if (turnEpoch !== conversationEpoch) return
       advanceTurn({ type: 'PHASE', phase: 'drafting' })
       let factsBlock = ''
       let referenceBlock = ''
@@ -1453,8 +1673,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         })()
       }
       observeUserTurn(content)
-      const isStory = decision.route === 'story'
       const orchestration = decision.orchestration
+      const replySystem = (): string => {
+        const base = modePlan.reply_system || buildReplySystem()
+        return supplementMode && PROMPTS.supplement_note
+          ? `${base}\n${PROMPTS.supplement_note}`
+          : base
+      }
 
       // Immediate preliminary reply: use the model's pre-generated inner
       // activity and conversation predictions as hidden hints, generate a
@@ -1473,12 +1698,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         full: AgentGenerateRequest | null
       } = { quick: null, full: null }
       const runtimeCancelled = new Set<string>()
+      const pendingThinking: AgentGenerateRequest[] = []
       const takeRuntimeQuick = (): AgentGenerateRequest | null => {
         const quick = runtimeRequests.quick
         runtimeRequests.quick = null
         return quick
       }
-      const useRuntime = !isStory && !localAnswer && !stopRequested
+      const useRuntime =
+        modePlan.model === 'chat' && !localAnswer && !stopRequested && !supplementMode
 
       const queueRuntime = (
         event: AgentEvent,
@@ -1513,7 +1740,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             history: baseMessages,
             settings: innerSettings,
             maxSeq,
-            systemBlock: `${buildInnerSystem()}${req.thought_context ? `\n${req.thought_context}` : ''}`,
+            systemBlock: `${modePlan.thinking.system}${req.thought_context ? `\n${req.thought_context}` : ''}`,
             identityBlock,
             factsBlock: factsBlock || undefined,
             referenceBlock: referenceBlock || undefined,
@@ -1582,8 +1809,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             } else if (req.kind === 'Full') {
               runtimeRequests.full = req
             } else if (req.kind === 'Thinking') {
-              const start = () => runRuntimeThinking(req)
-              innerTask = innerTask ? innerTask.then(start, start) : start()
+              pendingThinking.push(req)
             }
           } else if (action.type === 'cancel') {
             runtimeCancelled.add((action as { request_id: string }).request_id)
@@ -1641,7 +1867,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
       if (runtimeClient) {
         const quickReq = takeRuntimeQuick()
-        if (orchestration === 'full_direct' || orchestration === 'story_serial') {
+        if (modePlan.model !== 'chat') {
           if (quickReq) {
             await queueRuntime({
               type: 'model_done',
@@ -1697,7 +1923,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 history: baseMessages,
                 settings: quickSettings,
                 maxSeq,
-                systemBlock: `${buildReplySystem()}\n${quickNote}`,
+                systemBlock: `${replySystem()}\n${quickNote}`,
                 identityBlock,
                 factsBlock: factsBlock || undefined,
                 referenceBlock: referenceBlock || undefined,
@@ -1764,9 +1990,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       } else if (
         !localAnswer &&
         !stopRequested &&
-        MODEL_PROMPT_PROFILE.supports_quick_reply &&
-        orchestration !== 'full_direct' &&
-        orchestration !== 'story_serial'
+        modePlan.model === 'chat' &&
+        MODEL_PROMPT_PROFILE.supports_quick_reply
       ) {
         set({ status: copy.thinking })
         const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
@@ -1806,7 +2031,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               history: baseMessages,
               settings: quickSettings,
               maxSeq,
-              systemBlock: `${buildReplySystem()}\n${quickNote}`,
+              systemBlock: `${replySystem()}\n${quickNote}`,
               identityBlock,
               factsBlock: factsBlock || undefined,
               referenceBlock: referenceBlock || undefined,
@@ -1859,6 +2084,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           : quickShown
       ).trim()
 
+      if (turnEpoch !== conversationEpoch) return
+      if (pendingThinking.length && !stopRequested) {
+        for (const req of pendingThinking.splice(0)) {
+          const start = () => runRuntimeThinking(req)
+          innerTask = innerTask ? innerTask.then(start, start) : start()
+        }
+      }
+
       let skipSlow = false
       if (localAnswer && !stopRequested) {
         finalText = localAnswer
@@ -1879,7 +2112,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const runInnerThought = async (): Promise<string> => {
         const innerSettings = {
           ...settings,
-          maxNew: Math.min(settings.maxNew, isStory ? 180 : 120),
+          maxNew: Math.min(settings.maxNew, modePlan.thinking.max_new_tokens),
         }
         const innerCtx = await buildContext({
           tokenizer: tok,
@@ -1887,7 +2120,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           history: baseMessages,
           settings: innerSettings,
           maxSeq,
-          systemBlock: isStory ? buildStoryOutlineSystem() : buildInnerSystem(),
+          systemBlock: modePlan.thinking.system,
           identityBlock,
         })
         memoryCount = innerCtx.memoryCount
@@ -1909,7 +2142,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           console.warn('inner thought failed', err)
         }
         if (stopRequested) return ''
-        const thought = isStory ? sanitizeStoryOutline(rawInner) : sanitizeAssistantReply(rawInner)
+        const thought =
+          modePlan.thinking.kind === 'outline'
+            ? sanitizeStoryOutline(rawInner)
+            : sanitizeAssistantReply(rawInner)
         if (thought) {
           observeInnerThought(thought)
           recordTrace(
@@ -1934,7 +2170,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             innerActive: !quickKeptText,
             pendingInner: '',
           })
-          if (isStory) {
+          if (modePlan.thinking.required) {
             innerThought = await runInnerThought()
           } else {
             innerTask = runInnerThought().then((thought) => {
@@ -1950,7 +2186,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // as multiple streamed assistant messages. Each part is interruptible.
       const precomputedAssistantMessages: ChatMessage[] = []
       let storySerial = false
-      if (!stopRequested && isStory && orchestration === 'story_serial' && LANG === 'zh') {
+      if (!stopRequested && modePlan.model === 'story-expert' && modePlan.output.kind === 'segmented') {
         let storyReady = await isStoryModelCached()
         if (!storyReady) {
           if (await askStoryDownloadConfirm()) {
@@ -1972,17 +2208,31 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
         if (storyReady) {
         storySerial = true
-        let prompt = (innerThought || content).replace(/\s+/g, ' ').trim()
+        let prompt = (supplement ? `${supplement.slice(-650)} ${content}` : innerThought || content)
+          .replace(/\s+/g, ' ')
+          .trim()
         if (!prompt) prompt = content
         if (!prompt.startsWith('从前')) prompt = `从前，${prompt}`
         let combined = ''
         let storyTokens = 0
+        const maxStoryParts = Math.max(1, modePlan.output.max_segments)
+        const storyMaxTokens = modePlan.output.segment_tokens || STORY_MODEL.maxNewTokens
+        const continuationMaxChars = modePlan.output.continuation_max_chars
+        const continuationInterval = modePlan.output.continuation_interval_ms
+        let storyRuntime: Awaited<ReturnType<typeof getAgentRuntime>> | null = null
         try {
-          for (let part = 0; part < 3 && !stopRequested; part++) {
+          storyRuntime = await getAgentRuntime()
+        } catch {
+          storyRuntime = null
+        }
+        let segment = 0
+        try {
+          while (!stopRequested) {
+            if (turnEpoch !== conversationEpoch) return
             resetVisible()
             const partResult = await generateStoryPart({
               prompt,
-              maxNewTokens: part === 0 ? 150 : 120,
+              maxNewTokens: storyMaxTokens,
               temperature: Math.max(0.7, settings.temperature),
               topP: settings.topP,
               repetitionPenalty: 1.12,
@@ -1995,10 +2245,31 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 )
               },
             })
+            if (turnEpoch !== conversationEpoch) return
             if (stopRequested) break
+            let storyPlan = {
+              continue: !partResult.finished && segment + 1 < maxStoryParts,
+              next_segment: segment + 1,
+            }
+            if (storyRuntime) {
+              try {
+                storyPlan = await storyRuntime.invokeModule<{
+                  continue: boolean
+                  next_segment: number
+                }>('segmented_generation', 'plan', {
+                  segment,
+                  max_segments: maxStoryParts,
+                  finished: partResult.finished,
+                })
+              } catch (err) {
+                console.warn('segmented generation policy unavailable', err)
+              }
+            }
             let text = sanitizeAssistantReply(partResult.text)
             if (text.startsWith(prompt)) text = text.slice(prompt.length).trim()
-            if (text.length > 100) {
+            // Only trim a token-limited intermediate segment; a natural EOS
+            // segment already contains the story's own ending.
+            if (storyPlan.continue && text.length > 100) {
               const cut = Math.max(
                 text.lastIndexOf('。'),
                 text.lastIndexOf('！'),
@@ -2015,18 +2286,34 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             })
             combined += (combined ? '\n\n' : '') + text
             storyTokens += partResult.tokens
-            const nextPrompt = (prompt + text).replace(/\s+/g, ' ')
-            prompt = nextPrompt.length > 650 ? nextPrompt.slice(-650) : nextPrompt
             await tick()
             visibleStream.reset()
             visibleText = ''
             speechFed = ''
+            if (turnEpoch !== conversationEpoch) break
             set({
               messages: [...baseMessages, ...precomputedAssistantMessages],
               streaming: '',
             })
-            if (part < 2 && !stopRequested) {
-              await new Promise((resolve) => window.setTimeout(resolve, 300))
+            if (!storyPlan.continue) break
+            if (storyRuntime) {
+              try {
+                const next = await storyRuntime.invokeModule<{ prompt: string }>(
+                  'segmented_generation',
+                  'next_prompt',
+                  { prompt, segment: text, max_chars: continuationMaxChars },
+                )
+                prompt = next.prompt
+              } catch (err) {
+                console.warn('segmented generation prompt policy unavailable', err)
+                break
+              }
+            } else {
+              break
+            }
+            segment = storyPlan.next_segment
+            if (!stopRequested) {
+                await new Promise((resolve) => window.setTimeout(resolve, continuationInterval))
             }
           }
         } catch (err) {
@@ -2050,8 +2337,16 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // Phase 2: generate a visible candidate, then let the local semantic
       // decision model adjudicate it; a rejected candidate is regenerated once
       // with a stricter hidden instruction and both candidates are arbitrated.
+      const storySupplement =
+        supplementMode && PROMPTS.supplement_note ? `\n${PROMPTS.supplement_note}` : ''
+      const modeReplySystem =
+        modePlan.reply_template && innerThought
+          ? modePlan.reply_template.replace('{{outline}}', innerThought)
+          : replySystem()
       const baseReplySystem =
-        isStory && innerThought ? buildStoryReplySystem(innerThought) : buildReplySystem()
+        modePlan.reply_template && innerThought
+          ? `${modeReplySystem}${storySupplement}`
+          : modeReplySystem
       const buildSlowSystem = async (systemText: string): Promise<string> => {
         const memory = await retrieveRelevantMemory(content, 360, (text) => tok.encode(text).length)
         memoryUsed = memory.tokens
@@ -2110,7 +2405,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (!visible) return
           setVisible(visible, status)
         }
-        if (!stopRequested && !isStory && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
+        if (!stopRequested && modePlan.model === 'chat' && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
           try {
             if (!keepQuickVisible) set({ status: copy.thinking })
             await tick()
@@ -2270,9 +2565,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               { id: newMessageId(), role: 'user' as const, content: cue },
             ]
             let candidate = ''
-            if (!stopRequested && !isStory && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
+            if (!stopRequested && modePlan.model === 'chat' && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
               try {
-                const system = await buildSlowSystem(buildReplySystem())
+                const system = await buildSlowSystem(replySystem())
                 const res = await generateSlowReply({
                   system,
                   history: corrHistory,
@@ -2293,7 +2588,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 history: corrHistory,
                 settings: corrSettings,
                 maxSeq,
-                systemBlock: buildReplySystem(),
+                systemBlock: replySystem(),
                 identityBlock,
                 factsBlock: factsBlock || undefined,
                 referenceBlock: referenceBlock || undefined,
@@ -2329,6 +2624,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
 
       await awaitThinking()
+      if (turnEpoch !== conversationEpoch) return
       if (runtimeClient) {
         if (stopRequested) {
           await queueRuntime({ type: 'interrupt' })
@@ -2345,9 +2641,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
       }
       await awaitThinking()
+      if (turnEpoch !== conversationEpoch) return
       const stopped = stopRequested
       if (stopped) advanceTurn({ type: 'CANCEL' })
       else advanceTurn({ type: 'PHASE', phase: 'verifying' })
+      if (turnEpoch !== conversationEpoch) return
       if (!finalText && stopped) {
         cancelSpeech()
         const partial = get().streaming.trim()
@@ -2360,6 +2658,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             ]
           : kept
         await commitTurn(turnId, () => {
+          if (turnEpoch !== conversationEpoch) return
           saveMessages(nextMessages)
           persistTrace(partialId)
           set({
@@ -2407,6 +2706,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         advanceTurn({ type: 'PHASE', phase: 'committing' })
         const nextMessages = [...baseMessages, ...assistantMessages]
         await commitTurn(turnId, async () => {
+          if (turnEpoch !== conversationEpoch) return
           saveMessages(nextMessages)
           for (const part of assistantMessages) observeAssistantTurn(part.content)
           let nextInnerMap = get().innerMap
@@ -2427,7 +2727,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             )
           }
           persistTrace(assistantId)
-          if (isStory && finalText && assistantMessages.length > 0) {
+          if (modePlan.output.kind === 'segmented' && finalText && assistantMessages.length > 0) {
             try {
               await addMessagesToMemory(assistantMessages)
               memoryCount = getMemoryCount()
@@ -2455,6 +2755,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         if (!stopped) advanceTurn({ type: 'COMMIT' })
       }
     } catch (err) {
+      if (turnEpoch !== conversationEpoch) return
       console.error(err)
       if (runtimeClient) {
         try {
@@ -2493,25 +2794,36 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           // runtime session best-effort cleanup
         }
       }
-      const recentMetrics = getStreamMetrics().recent
-      set({ turnMetrics: recentMetrics[recentMetrics.length - 1] ?? null })
-      stopRequested = false
-      const next = queuedSend
-      queuedSend = null
-      const updating = get().modelUpdating
-      set({ busy: false })
-      if (next !== null) {
-        if (updating) set({ input: next })
-        else void get().send(next)
-      } else {
-        scheduleContinuous()
+      if (turnEpoch === conversationEpoch) {
+        const recentMetrics = getStreamMetrics().recent
+        set({ turnMetrics: recentMetrics[recentMetrics.length - 1] ?? null })
+        stopRequested = false
+        const updating = get().modelUpdating
+        const pendingQueue = get().queuedUserMessages
+        if (pendingQueue.length > 0 && !updating) {
+          const [next, ...rest] = pendingQueue
+          set({ busy: false, queuedUserMessages: rest })
+          void get().send(undefined, false, next)
+        } else if (pendingQueue.length > 0 && updating) {
+          const [next, ...rest] = pendingQueue
+          set({ busy: false, queuedUserMessages: rest, input: next.content })
+          scheduleContinuous()
+        } else {
+          set({ busy: false })
+          scheduleContinuous()
+        }
       }
     }
   },
 
   requestNewChat: () => {
     const state = get()
-    if (state.busy || state.messages.length === 0) return
+    if (
+      !state.busy &&
+      state.messages.length === 0 &&
+      state.queuedUserMessages.length === 0
+    )
+      return
     set({ alert: 'newChat' })
   },
 
@@ -2519,18 +2831,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   confirmNewChat: async () => {
     const state = get()
-    if (state.busy) return
-    stopRequested = false
-    queuedSend = null
+    const wasBusy = state.busy
+    conversationEpoch += 1
+    stopRequested = wasBusy
+    queuedSupplementByMessage.clear()
+    pauseContinuous()
     cancelSpeech()
     chatClient?.cancelAll()
     clearMemoryStore()
     resetConversationState()
-    await resetAgentRuntimeSession()
     predictedInput = ''
     predictedReply = ''
     saveMessages([])
-    await clearAttachments()
     set({
       messages: [],
       pendingAttachments: [],
@@ -2542,15 +2854,23 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       pendingTrace: [],
       pendingInner: '',
       innerActive: false,
+      queuedUserMessages: [],
+      mindActive: false,
       streaming: '',
+      busy: false,
       genError: null,
       alert: null,
       memoryCount: 0,
       status: get().readyStatus || state.status,
     })
     resetMindEnergyForMessage()
-    noteUserActivity()
-    scheduleContinuous(1500)
+    if (!wasBusy) {
+      stopRequested = false
+      noteUserActivity()
+      scheduleContinuous(1500)
+    }
+    void resetAgentRuntimeSession()
+    void clearAttachments()
   },
 
   clearMemory: () => {
@@ -2657,12 +2977,21 @@ async function runProactive(): Promise<void> {
   }
   const epoch = continuousEpoch
   continuousRunning = true
+  useChatStore.setState({ mindActive: true })
   try {
     const proactiveDecision = await decideProactive(
       backgroundThought,
       state.messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
     )
     if (epoch !== continuousEpoch) return
+    const decisionEntry = makeTraceEntry(
+      'jev',
+      copy.traceMindProactiveDecision,
+      `action=${proactiveDecision.action} · reason=${proactiveDecision.reason}`,
+      `source=${proactiveDecision.source} · confidence=${proactiveDecision.confidence.toFixed(2)} · margin=${proactiveDecision.margin.toFixed(3)}`,
+    )
+    const nextMindTrace = appendMindTrace(decisionEntry, useChatStore.getState().mindTrace)
+    useChatStore.setState({ mindTrace: nextMindTrace })
     const afterDecision = useChatStore.getState()
     if (
       !afterDecision.proactiveEnabled ||
@@ -2698,6 +3027,7 @@ async function runProactive(): Promise<void> {
     const nextMessages = [...current.messages, assistantMessage]
     addMindEnergy(-ENERGY_SPEAK_COST)
     lastActivityAt = Date.now()
+    recordMindEntry(copy.traceMindProactiveSent, finalText, `energy=${Math.round(mindEnergy)}`)
     await commitTurn(assistantMessage.id, () => {
       saveMessages(nextMessages)
       observeAssistantTurn(finalText, true)
@@ -2718,6 +3048,7 @@ async function runProactive(): Promise<void> {
     addMindEnergy(-4)
     console.warn('proactive decision failed', err)
   } finally {
+    useChatStore.setState({ mindActive: false })
     if (epoch === continuousEpoch) {
       continuousRunning = false
       scheduleContinuous()

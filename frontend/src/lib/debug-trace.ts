@@ -1,6 +1,6 @@
 import { MODEL_KEY } from './config'
 
-export type DebugTraceKind = 'jev' | 'thought' | 'verify'
+export type DebugTraceKind = 'jev' | 'thought' | 'verify' | 'mind'
 
 export interface DebugTraceEntry {
   id: string
@@ -11,6 +11,10 @@ export interface DebugTraceEntry {
 }
 
 const STORAGE_KEY = `hd-debug-trace-${MODEL_KEY}`
+const MIND_STORAGE_KEY = `hd-mind-trace-${MODEL_KEY}`
+const MAX_MIND_TRACE = 80
+
+export type MindTraceEntry = DebugTraceEntry
 
 let sequence = 0
 
@@ -30,6 +34,19 @@ export function makeTraceEntry(
   }
 }
 
+function parseEntries(value: unknown): DebugTraceEntry[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (item): item is DebugTraceEntry =>
+      !!item &&
+      typeof item === 'object' &&
+      typeof (item as DebugTraceEntry).id === 'string' &&
+      typeof (item as DebugTraceEntry).kind === 'string' &&
+      typeof (item as DebugTraceEntry).label === 'string' &&
+      typeof (item as DebugTraceEntry).text === 'string',
+  )
+}
+
 export function loadDebugTraceMap(): Record<string, DebugTraceEntry[]> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -39,15 +56,7 @@ export function loadDebugTraceMap(): Record<string, DebugTraceEntry[]> {
     const result: Record<string, DebugTraceEntry[]> = {}
     for (const [messageId, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (!messageId || !Array.isArray(value)) continue
-      const entries = value.filter(
-        (item): item is DebugTraceEntry =>
-          !!item &&
-          typeof item === 'object' &&
-          typeof (item as DebugTraceEntry).id === 'string' &&
-          typeof (item as DebugTraceEntry).kind === 'string' &&
-          typeof (item as DebugTraceEntry).label === 'string' &&
-          typeof (item as DebugTraceEntry).text === 'string',
-      )
+      const entries = parseEntries(value)
       if (entries.length > 0) result[messageId] = entries
     }
     return result
@@ -72,4 +81,35 @@ export function saveDebugTrace(
     // storage disabled; map still updates in store
   }
   return map
+}
+export function loadMindTrace(): DebugTraceEntry[] {
+  try {
+    const raw = localStorage.getItem(MIND_STORAGE_KEY)
+    if (!raw) return []
+    return parseEntries(JSON.parse(raw))
+  } catch {
+    return []
+  }
+}
+
+export function appendMindTrace(
+  entry: DebugTraceEntry,
+  current: DebugTraceEntry[] = [],
+): DebugTraceEntry[] {
+  const next = [...current, entry].slice(-MAX_MIND_TRACE)
+  try {
+    localStorage.setItem(MIND_STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    // storage disabled; keep the in-memory timeline
+  }
+  return next
+}
+
+export function clearMindTrace(): DebugTraceEntry[] {
+  try {
+    localStorage.removeItem(MIND_STORAGE_KEY)
+  } catch {
+    // storage disabled
+  }
+  return []
 }

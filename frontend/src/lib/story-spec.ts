@@ -30,6 +30,6 @@ export const STORY_MODEL: SmallModelSpec = {
   dtype: 'q8',
   files: STORY_MODEL_FILES,
   totalBytes: STORY_MODEL_FILES.reduce((sum, file) => sum + file.bytes, 0),
-  maxNewTokens: 150,
+  maxNewTokens: 220,
   timeoutMs: 45000,
 }

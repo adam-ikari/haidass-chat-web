@@ -14,8 +14,58 @@ export interface PromptConfig {
   background_reflect_system?: string
   quick_reply_note: string
   continue_cue: string
+  supplement_note?: string
   revision_note_leak: string
   revision_note_revise: string
+}
+
+export interface ModeThinkingConfig {
+  enabled: boolean
+  required?: boolean
+  prompt_key?: string
+  kind?: string
+  max_new_tokens?: number
+}
+
+export interface ModeConfig {
+  routes: string[]
+  skill?: string
+  orchestration: { model: string; fallback?: string }
+  thinking?: ModeThinkingConfig
+  reply: { prompt_key: string; template_key?: string }
+  output: {
+    kind: string
+    max_segments?: number
+    segment_tokens?: number
+    stop_on_eos?: boolean
+    continuation_max_chars?: number
+    continuation_interval_ms?: number
+  }
+}
+
+export interface ModePlan {
+  id: string
+  skill: string
+  model: string
+  preferred_model: string
+  fallback_used: boolean
+  thinking: {
+    enabled: boolean
+    required: boolean
+    kind: string
+    max_new_tokens: number
+    system: string
+  }
+  reply_system: string
+  reply_template: string
+  output: {
+    kind: string
+    max_segments: number
+    segment_tokens: number
+    stop_on_eos: boolean
+    continuation_max_chars: number
+    continuation_interval_ms: number
+  }
 }
 
 export interface ModelPromptProfile {
@@ -24,6 +74,7 @@ export interface ModelPromptProfile {
   supports_quick_reply: boolean
   thinking?: { steps: number; max_new_tokens: number; required: boolean }
   background?: { enabled: boolean; idle_after_ms: number; steps: unknown[] }
+  modes?: Record<string, ModeConfig>
   prompts: PromptConfig
 }
 

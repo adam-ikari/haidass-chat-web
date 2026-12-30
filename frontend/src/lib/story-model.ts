@@ -24,6 +24,7 @@ export interface StoryPartOptions {
 export interface StoryPartResult {
   text: string
   tokens: number
+  finished: boolean
 }
 
 interface PendingJob {
@@ -55,7 +56,7 @@ function ensureWorker(): Worker {
   w.onmessage = (event: MessageEvent) => {
     const msg = event.data as
       | { type: 'token'; id: number; cumulative: string; tokens: number }
-      | { type: 'done'; id: number; text: string; tokens: number }
+      | { type: 'done'; id: number; text: string; tokens: number; finished: boolean }
       | { type: 'error'; id: number; message: string }
     if (!msg || typeof msg !== 'object' || !('id' in msg)) return
     const job = jobs.get(msg.id)
@@ -72,7 +73,7 @@ function ensureWorker(): Worker {
     } else if (msg.type === 'done') {
       window.clearInterval(job.timer)
       jobs.delete(msg.id)
-      job.resolve({ text: msg.text, tokens: msg.tokens })
+      job.resolve({ text: msg.text, tokens: msg.tokens, finished: msg.finished })
     } else if (msg.type === 'error') {
       window.clearInterval(job.timer)
       jobs.delete(msg.id)
@@ -103,7 +104,7 @@ export async function deleteStoryModel(): Promise<void> {
 
 /** Generate one streamed part of a story in a Web Worker so UI/audio stay responsive. */
 export function generateStoryPart(opts: StoryPartOptions): Promise<StoryPartResult> {
-  if (opts.shouldStop?.()) return Promise.resolve({ text: '', tokens: 0 })
+  if (opts.shouldStop?.()) return Promise.resolve({ text: '', tokens: 0, finished: false })
   const w = ensureWorker()
   const id = nextJobId++
   const rootUrl = new URL('./', window.location.href).href

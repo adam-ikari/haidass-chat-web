@@ -154,13 +154,22 @@ const KIND_STYLE: Record<
     line: 'bg-border',
     dot: 'bg-secondary-foreground/60',
   },
+  mind: {
+    icon: Sparkles,
+    node: 'border-dashed border-primary/40 bg-primary/10 text-primary',
+    card: 'border-dashed border-primary/20 bg-primary/[0.03]',
+    badge: 'border-dashed border-primary/25 bg-primary/5 text-foreground',
+    line: 'bg-primary/15',
+    dot: 'bg-primary/60',
+  },
 }
 
-const KIND_ORDER: ThoughtEntry['kind'][] = ['jev', 'thought', 'verify']
+const KIND_ORDER: ThoughtEntry['kind'][] = ['jev', 'thought', 'verify', 'mind']
 const KIND_LABEL: Record<ThoughtEntry['kind'], string> = {
   jev: copy.traceKindJev,
   thought: copy.traceKindThought,
   verify: copy.traceKindVerify,
+  mind: copy.traceKindMind,
 }
 
 function ThoughtPanel({
@@ -177,7 +186,7 @@ function ThoughtPanel({
   const scrollRef = useRef<HTMLDivElement>(null)
   const showPendingInner = innerActive || pendingInner.length > 0
   const total = entries.length + (showPendingInner ? 1 : 0)
-  const counts: Record<ThoughtEntry['kind'], number> = { jev: 0, thought: 0, verify: 0 }
+  const counts: Record<ThoughtEntry['kind'], number> = { jev: 0, thought: 0, verify: 0, mind: 0 }
   for (const entry of entries) counts[entry.kind] = (counts[entry.kind] ?? 0) + 1
   useEffect(() => {
     const el = scrollRef.current
@@ -351,6 +360,8 @@ export function ThoughtSidebar({ className }: { className?: string }) {
   const pendingTrace = useChatStore((s) => s.pendingTrace)
   const pendingInner = useChatStore((s) => s.pendingInner)
   const innerActive = useChatStore((s) => s.innerActive)
+  const mindTrace = useChatStore((s) => s.mindTrace)
+  const mindActive = useChatStore((s) => s.mindActive)
   const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
   if (!debugShowInner) return null
   const toEntry = (entry: DebugTraceEntry, pending = false): ThoughtEntry => ({
@@ -374,9 +385,21 @@ export function ThoughtSidebar({ className }: { className?: string }) {
     .filter(([id]) => !messageIds.has(id))
     .flatMap(([, trace]) => trace.map((entry) => toEntry(entry)))
   const thoughts: ThoughtEntry[] = [
+    ...mindTrace.map((entry) => toEntry(entry)),
     ...fromMessages,
     ...orphanTraces,
     ...pendingTrace.map((entry) => toEntry(entry, true)),
+    ...(mindActive
+      ? [
+          {
+            id: 'mind-pending',
+            kind: 'mind' as const,
+            label: copy.traceKindMind,
+            text: copy.thinking,
+            pending: true,
+          },
+        ]
+      : []),
   ]
   return (
     <ThoughtPanel
@@ -391,6 +414,7 @@ export function ThoughtSidebar({ className }: { className?: string }) {
 export function ChatArea() {
   const messages = useChatStore((s) => s.messages)
   const streaming = useChatStore((s) => s.streaming)
+  const queuedUserMessages = useChatStore((s) => s.queuedUserMessages)
   const busy = useChatStore((s) => s.busy)
   const genError = useChatStore((s) => s.genError)
   const [assistantName, setAssistantName] = useState(() => loadIdentity().ai)
@@ -476,6 +500,12 @@ export function ChatArea() {
             assistantName={assistantName}
           />
         ) : null}
+
+        {queuedUserMessages.map((m) => (
+          <Fragment key={m.id}>
+            <MessageBubble message={m} assistantName={assistantName} />
+          </Fragment>
+        ))}
 
         {genError ? (
           <div

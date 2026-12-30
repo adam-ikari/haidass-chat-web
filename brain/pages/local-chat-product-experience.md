@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [ui, brand, proactive, notifications, identity, legal, i18n]
 created: "2026-12-29T13:45:11"
-updated: "2026-12-30T14:55:07"
+updated: "2026-12-30T16:09:56"
 ---
 
 <!-- compiled_truth -->
@@ -262,3 +262,9 @@ updated: "2026-12-30T14:55:07"
   summary: "反转旧结论：后台持续思考与主动开口不再使用 15 秒/30 秒/2 分钟/10 分钟固定定时器，改为思维能量层级驱动的动态唤醒（能量积累/消耗/阈值+JEV 判断）"
   source: "2026-12-30 后台思考能量层级控制"
   affects: [local-chat-product-experience, frontend-webgpu-duplex]
+
+- time: 2026-12-30T16:09:56
+  kind: decision
+  summary: "主动节奏新增实时档；缓存统计改为实测缓存字节；新对话与打断不阻塞"
+  source: "SettingsDialog.tsx, OnboardingDialog.tsx, energy.ts, cache.ts, useChatStore.ts"
+  affects: [local-chat-product-experience, frontend-webgpu-duplex, agent-runtime]
