@@ -16,6 +16,7 @@
     "@langchain/core": "^1.5.7",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
+    "i18next": "^27.2.17",
     "lucide-react": "^1.96.0",
     "onnxruntime-web": "^1.31.1",
     "radix-ui": "^1.10.1",

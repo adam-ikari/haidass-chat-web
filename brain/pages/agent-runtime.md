@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [agent, runtime, rust, full-duplex, long-cot, prompts]
 created: "2026-12-30T13:03:45"
-updated: "2026-12-30T14:02:10"
+updated: "2026-12-30T14:07:10"
 ---
 
 <!-- compiled_truth -->
@@ -95,4 +95,10 @@ updated: "2026-12-30T14:02:10"
   kind: decision
   summary: "调试思维链侧栏改为展示 JEV 路由/裁决/校验与私有思考结构化轨迹；侧栏与 header/对话/输入框同列挤压保持垂直对齐，对话区 busy 时始终显示思考占位；模态框改为内部 body 滚动；修复完整回复模型 tokenizer.json 字节数（19226111）导致分块下载必然失败。"
   source: "frontend/src/components/ChatArea.tsx, frontend/src/App.tsx, frontend/src/lib/debug-trace.ts, frontend/src/lib/slow-spec.ts, frontend/src/lib/i18n.ts"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T14:07:10
+  kind: decision
+  summary: "前端国际化改由独立 i18next 插件驱动：zh/en 文案转为插值资源，COPY 兼容层通过 i18next.t 解析；保留现有 COPY[LANG] 调用接口。"
+  source: "frontend/src/lib/i18n.ts, frontend/package.json"
   affects: [agent-runtime]
