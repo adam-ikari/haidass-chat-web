@@ -1,4 +1,4 @@
-import { LANG, MODEL_KEY } from './config'
+import { LANG } from './config'
 import { deleteSmallModel, downloadSmallModel, getSmallModelStatus } from './small-model'
 import { SPEECH_MODEL } from './speech-spec'
 
@@ -30,9 +30,18 @@ type LocalSpeechState = 'available' | 'downloadable' | 'downloading' | 'unavaila
 
 let asrDownloading = false
 
-export function speechLocale(): string {
-  return LANG === 'zh' ? 'zh-CN' : 'en-US'
-}
+export {
+  autoSpeakStorageKey,
+  createSpeechStream,
+  getSpokenEchoSource,
+  isAssistantSpeaking,
+  isSpeechSynthesisSupported,
+  loadAutoSpeak,
+  saveAutoSpeak,
+  speechLocale,
+  stopAllSpeech,
+  type SpeechStream,
+} from './speech-output'
 
 export function isSpeechRecognitionSupported(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false
@@ -404,195 +413,4 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   }
 }
 
-export function isSpeechSynthesisSupported(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    'speechSynthesis' in window &&
-    typeof SpeechSynthesisUtterance !== 'undefined'
-  )
-}
 
-export function autoSpeakStorageKey(): string {
-  return `hd-autospeak-${MODEL_KEY}`
-}
-
-export function loadAutoSpeak(): boolean {
-  try {
-    const raw = localStorage.getItem(autoSpeakStorageKey())
-    return raw === null ? true : raw === '1'
-  } catch {
-    return true
-  }
-}
-
-export function saveAutoSpeak(enabled: boolean): void {
-  try {
-    localStorage.setItem(autoSpeakStorageKey(), enabled ? '1' : '0')
-  } catch {
-    // storage disabled
-  }
-}
-
-export interface SpeechStream {
-  /** Feed incremental assistant text; completed sentences are spoken immediately. */
-  push(delta: string): void
-  /** Flush the remaining buffered text when generation completes. */
-  flush(): void
-  cancel(): void
-  readonly cancelled: boolean
-  /** Utterances dropped because the bounded TTS queue was full. */
-  readonly dropped: number
-}
-
-let speechEpoch = 0
-let activeSpeechText = ''
-let lastSpokenText = ''
-let lastSpokenAt = 0
-
-/** Current spoken text plus recently finished speech, used to reject mic echo during full-duplex listening. */
-export function getSpokenEchoSource(): string {
-  if (!activeSpeechText && performance.now() - lastSpokenAt > 1800) return ''
-  return activeSpeechText || lastSpokenText
-}
-
-export function isAssistantSpeaking(): boolean {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false
-  try {
-    return window.speechSynthesis.speaking || window.speechSynthesis.pending
-  } catch {
-    return false
-  }
-}
-
-export function stopAllSpeech(): void {
-  speechEpoch++
-  if (activeSpeechText) lastSpokenText = activeSpeechText
-  activeSpeechText = ''
-  lastSpokenAt = performance.now()
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
-  try {
-    window.speechSynthesis.cancel()
-  } catch {
-    // ignore
-  }
-}
-
-function isSpeechBoundary(buffer: string, index: number, start: number, final: boolean): boolean {
-  const ch = buffer[index]
-  if ('。！？!?；;\n'.includes(ch)) return true
-  if (ch === '.') {
-    const next = buffer[index + 1]
-    if (next === undefined) return final
-    return /\s/.test(next)
-  }
-  if ('，,：:'.includes(ch)) return index - start >= 18
-  return false
-}
-
-function extractSpeech(
-  buffer: string,
-  final: boolean,
-): { chunks: string[]; rest: string } {
-  const chunks: string[] = []
-  let start = 0
-  for (let i = 0; i < buffer.length; i++) {
-    if (!isSpeechBoundary(buffer, i, start, final)) continue
-    const piece = buffer.slice(start, i + 1).trim()
-    if (piece && /[\p{L}\p{N}]/u.test(piece)) chunks.push(piece)
-    start = i + 1
-  }
-  return { chunks, rest: buffer.slice(start) }
-}
-
-const MAX_QUEUED_UTTERANCES = 3
-
-export function createSpeechStream(lang = speechLocale()): SpeechStream {
-  const epoch = speechEpoch
-  let cancelled = false
-  let buffer = ''
-  let speaking = false
-  const queue: string[] = []
-  let dropped = 0
-  activeSpeechText = ''
-  lastSpokenText = ''
-
-  const alive = () => !cancelled && epoch === speechEpoch
-
-  const speak = (text: string) => {
-    if (!alive() || !text.trim() || !isSpeechSynthesisSupported()) return
-    speaking = true
-    activeSpeechText = `${activeSpeechText}${text}`
-    lastSpokenText = activeSpeechText
-    lastSpokenAt = performance.now()
-    let done = false
-    let watchdog = 0
-    const finish = () => {
-      if (done) return
-      done = true
-      window.clearTimeout(watchdog)
-      speaking = false
-      pump()
-    }
-    try {
-      const utterance = new SpeechSynthesisUtterance(text)
-      utterance.lang = lang
-      utterance.rate = 1
-      utterance.onend = finish
-      utterance.onerror = finish
-      if (window.speechSynthesis.paused) window.speechSynthesis.resume()
-      window.speechSynthesis.speak(utterance)
-      watchdog = window.setTimeout(finish, Math.max(3000, text.length * 180))
-    } catch {
-      speaking = false
-    }
-  }
-
-  const pump = () => {
-    if (!alive() || speaking) return
-    const next = queue.shift()
-    if (next) speak(next)
-  }
-
-  const enqueue = (text: string) => {
-    if (!alive() || !text.trim()) return
-    if (queue.length >= MAX_QUEUED_UTTERANCES) {
-      queue.shift()
-      dropped += 1
-    }
-    queue.push(text)
-    pump()
-  }
-
-  return {
-    get cancelled() {
-      return !alive()
-    },
-    get dropped() {
-      return dropped
-    },
-    push(delta: string) {
-      if (!alive() || !delta) return
-      buffer += delta
-      const { chunks, rest } = extractSpeech(buffer, false)
-      buffer = rest
-      for (const chunk of chunks) enqueue(chunk)
-    },
-    flush() {
-      if (!alive()) return
-      const { chunks, rest } = extractSpeech(buffer, true)
-      buffer = ''
-      for (const chunk of chunks) enqueue(chunk)
-      if (rest.trim()) enqueue(rest)
-    },
-    cancel() {
-      if (!alive()) return
-      cancelled = true
-      buffer = ''
-      speaking = false
-      queue.length = 0
-      if (activeSpeechText) lastSpokenText = activeSpeechText
-      activeSpeechText = ''
-      stopAllSpeech()
-    },
-  }
-}

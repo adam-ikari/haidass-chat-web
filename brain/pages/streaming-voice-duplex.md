@@ -5,18 +5,24 @@ category: decision
 status: active
 tags: [speech, tts, asr, duplex, web-speech]
 created: "2026-12-29T11:58:12"
-updated: "2026-12-30T11:11:46"
+updated: "2026-12-31T00:14:44"
 ---
 
 <!-- compiled_truth -->
 ## 需求与实现
 
-- 语音识别与朗读都要流式、全双工：AI 输出可被用户随时打断，语音输入与朗读并行。
-- **流式 ASR**：`startRecognition` 连续 `interimResults`；interim 实时回填输入框，final 自动发送；900ms 静音自动提交；`onstart` 前显示启动中；8 秒启动超时、连续 3 次 no-speech 自动关闭；不支持时禁用。
-- **流式 TTS**：`createSpeechStream` 按句切分（。！？!?；; 换行、≥18 字符逗号）边生成边 `speechSynthesis.speak`，生成结束 `flush`；全局 epoch 取消旧流。
-- **文字全双工更新**：生成期间打字不再调用 `bargeIn`，用户可以边看流式回复边写下一句；按 Enter/发送才打断当前生成（`stopRequested`）并保留已生成部分、把新消息放入 `queuedSend`，当前轮结束后立即发送。语音 interim/final 和点击麦克风仍立即 `bargeIn`。
-- 生成循环每个 token `await tick()` 让 UI 逐字渲染；自动朗读跟随流式文本；新对话/加载/清缓存中止语音。
-- 验证：语音 stub 既有测试（连续识别/自动提交/打断/超时/静音停止）仍适用；文字发送打断与排队逻辑保持。
+- 语音识别与朗读都要流式、全双工：AI 输出可被用户随时打断，语音输入与朗读并行；全程本地，无云端回退。
+- **流式 ASR**：`speech.ts` 的 `startRecognition` 使用本地 Whisper（Transformers.js 在 `speech-worker` 中，非浏览器 SpeechRecognition）；`getUserMedia` 开启 `echoCancellation/noiseSuppression/autoGainControl`，WebAudio 采样，RMS VAD（预滚、750ms 静音 finalize、900ms interim、12s 上限）；interim 回填输入框，final 自动发送；麦克风开启后持续监听直到手动停止；真实 interim/final 触发 `bargeIn()`。
+- **流式 TTS**：`speech-output.ts` 的 `createSpeechStream` 按句切分（。！？!?；; 换行、≥18 字符逗号），逐句 `speechSynthesis.speak`；`onstart/onboundary` 刷新可听时间，`onend/onerror` 与看门狗推进队列。队列上限 3 条 utterance；生成快于朗读时不再丢句，超出部分合并进队尾（`第 4 句 第 5 句 …`），保证完整朗读。`cancel` 清空队列并调用 `stopAllSpeech`。
+- **回显抑制**：`Composer` 的 `isLikelyEcho` 只使用 `getSpokenEchoSource()`（当前正在播放的 utterance + 最近 1.8s 内已播放的尾部 ≤600 字符），不再把尚未朗读的流式文本/历史消息视为回声；排队未说内容不会误拦截真实打断。transcript 包含于 source 或二元组命中 ≥0.65 判为回声。
+- **打断与排队**：文字输入不打断生成，发送/回车才打断并排队；语音 interim/final 和点击麦克风立即 `bargeIn`（停止朗读与当前生成，保留已显示部分）。自动朗读跟随稳定流式片段；`hd-autospeak-<MODEL_KEY>` 持久化；新对话/暂停/停止通过 `cancelSpeech` 同时取消流与系统朗读。
+- **模块拆分**：ASR 留在 `speech.ts`（依赖 small-model/worker），TTS/autoSpeak/回显源在 `speech-output.ts`（无重依赖，便于独立验证）；`speech.ts` 重新导出原 API，调用方保持 `@/lib/speech`。
+
+## 验证
+
+- 独立构建 `speech-output.ts` + Playwright stub `speechSynthesis`：一次推送 6 句并 flush，全部文本保留（队列 3 条上限触发合并，历史 utterance 依次播放无丢句）；播放中 `getSpokenEchoSource()` 仅返回当前句，不含尚未朗读的后续句；`cancel()` 调用一次系统 cancel、标记 cancelled，残留 onend 不会重启播放；cancel 后回显源保留最近可听尾部。
+- 真实浏览器（390×844，构建产物）：语音输入按钮与“朗读回复”按钮可见（朗读默认开启）、无横向溢出、控制台日志为空。
+- 既有验证约束：文字发送打断排队、忙碌时新对话、整页暂停保留对话/思维链与语音取消逻辑保持。
 
 
 ## Timeline
@@ -74,3 +80,15 @@ updated: "2026-12-30T11:11:46"
   summary: "TTS 队列不再由 store 浅推：createSpeechStream 内部最多缓存 3 条 utterance，按 onend/onerror 串行播放并带看门狗，超限丢最旧，cancel 清空；流式文本仅稳定片段驱动朗读。"
   source: "frontend/src/lib/speech.ts, store/useChatStore.ts"
   affects: [streaming-voice-duplex]
+
+- time: 2026-12-31T00:14:44
+  kind: decision
+  summary: "同步本地流式语音实现、TTS 队列不丢文本与可听回声源"
+  source: "2026-12-31 语音全双工收口"
+  affects: [streaming-voice-duplex]
+
+- time: 2026-12-31T00:14:44
+  kind: decision
+  summary: "TTS 队列由丢最旧改为合并队尾，保证生成快于朗读时不丢句；回显源仅取当前播放 utterance + 最近 1.8s 已播放尾部（≤600 字符），排队未朗读文本不再误判为回声；TTS 拆至 speech-output.ts 并由 speech.ts 重导出；Composer 删除未使用回声时间戳状态。"
+  source: "frontend/src/lib/speech-output.ts, speech.ts, Composer.tsx; Playwright stub + 390px 浏览器验证"
+  affects: [streaming-voice-duplex, frontend-webgpu-duplex]

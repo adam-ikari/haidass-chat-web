@@ -14,7 +14,6 @@ import {
   installLocalSpeech,
   SPEECH_MODEL,
   getSpokenEchoSource,
-  isAssistantSpeaking,
   startRecognition,
   type RecognitionController,
   type RecognitionPhase,
@@ -129,19 +128,8 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
     [],
   )
 
-  const lastEchoAtRef = useRef(0)
-  const echoSource = () => {
-    const parts = [
-      getSpokenEchoSource(),
-      useChatStore.getState().streaming,
-      [...useChatStore.getState().messages].reverse().find((m) => m.role === 'assistant')?.content ?? '',
-    ]
-    return parts.join(' ').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-  }
-
   const isLikelyEcho = (transcript: string): boolean => {
-    if (!isAssistantSpeaking() && !getSpokenEchoSource()) return false
-    const source = echoSource()
+    const source = getSpokenEchoSource().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
     const text = transcript.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
     if (!source || !text) return false
     if (source.includes(text)) return true
@@ -179,20 +167,14 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
     baseRef.current = useChatStore.getState().input.trim()
     const controller = startRecognition({
       onInterim: (transcript) => {
-        if (isLikelyEcho(transcript)) {
-          lastEchoAtRef.current = performance.now()
-          return
-        }
+        if (isLikelyEcho(transcript)) return
         useChatStore.getState().bargeIn()
         const base = baseRef.current
         const sep = base && LANG === 'en' ? ' ' : ''
         setInput(base ? `${base}${sep}${transcript}` : transcript)
       },
       onFinal: (transcript) => {
-        if (isLikelyEcho(transcript)) {
-          lastEchoAtRef.current = performance.now()
-          return
-        }
+        if (isLikelyEcho(transcript)) return
         useChatStore.getState().bargeIn()
         const base = baseRef.current
         const sep = base && LANG === 'en' ? ' ' : ''
