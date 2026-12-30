@@ -1,4 +1,4 @@
-import { MessagesSquare, Pause, Settings2, SquarePen } from 'lucide-react'
+import { Brain, MessagesSquare, Pause, Settings2, SquarePen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
@@ -9,8 +9,11 @@ const copy = COPY[LANG]
 export function Header() {
   const phase = useChatStore((s) => s.phase)
   const settingsOpen = useChatStore((s) => s.settingsOpen)
+  const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
+  const mobileThoughtOpen = useChatStore((s) => s.mobileThoughtOpen)
   const modelUpdatesPending = useChatStore((s) => s.modelUpdatesPending)
   const openSettings = useChatStore((s) => s.openSettings)
+  const openMobileThought = useChatStore((s) => s.openMobileThought)
   const pausePage = useChatStore((s) => s.pausePage)
   const requestNewChat = useChatStore((s) => s.requestNewChat)
 
@@ -34,6 +37,19 @@ export function Header() {
         </div>
         {phase === 'ready' ? (
           <div className="flex shrink-0 items-center gap-1.5">
+            {debugShowInner ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-11 w-11 gap-1.5 px-0 xl:hidden"
+                onClick={() => openMobileThought(true)}
+                aria-label={copy.innerActivityLabel}
+                aria-expanded={mobileThoughtOpen}
+              >
+                <Brain className="size-4" aria-hidden="true" />
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="ghost"

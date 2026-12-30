@@ -11,9 +11,11 @@ import {
   ShieldCheck,
   Sparkles,
   Workflow,
+  X,
   Zap,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { LANG } from '@/lib/config'
 import { isEmojiOnly } from '@/lib/expression'
@@ -326,7 +328,15 @@ function ThoughtBranch({
   )
 }
 
-function ThoughtPanel({ nodes, className }: { nodes: ThoughtNode[]; className?: string }) {
+function ThoughtPanel({
+  nodes,
+  className,
+  onClose,
+}: {
+  nodes: ThoughtNode[]
+  className?: string
+  onClose?: () => void
+}) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const scrollRef = useRef<HTMLDivElement>(null)
   const nearBottom = useRef(true)
@@ -373,6 +383,18 @@ function ThoughtPanel({ nodes, className }: { nodes: ThoughtNode[]; className?: 
             <Sparkles className="size-2.5 motion-safe:animate-pulse" aria-hidden="true" />
           </span>
         ) : null}
+        {onClose ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-11 shrink-0 sm:size-7"
+            aria-label={copy.close}
+            onClick={onClose}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </Button>
+        ) : null}
       </header>
       <div
         ref={scrollRef}
@@ -409,7 +431,13 @@ function ThoughtPanel({ nodes, className }: { nodes: ThoughtNode[]; className?: 
   )
 }
 
-export function ThoughtSidebar({ className }: { className?: string }) {
+export function ThoughtSidebar({
+  className,
+  onClose,
+}: {
+  className?: string
+  onClose?: () => void
+}) {
   const messages = useChatStore((s) => s.messages)
   const innerMap = useChatStore((s) => s.innerMap)
   const thoughtTraceMap = useChatStore((s) => s.thoughtTraceMap)
@@ -443,7 +471,39 @@ export function ThoughtSidebar({ className }: { className?: string }) {
     ],
   )
   if (!debugShowInner) return null
-  return <ThoughtPanel nodes={nodes} className={className} />
+  return <ThoughtPanel nodes={nodes} className={className} onClose={onClose} />
+}
+
+export function MobileThoughtDialog() {
+  const open = useChatStore((s) => s.mobileThoughtOpen)
+  const openMobileThought = useChatStore((s) => s.openMobileThought)
+  const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
+
+  useEffect(() => {
+    if (!debugShowInner && open) openMobileThought(false)
+  }, [debugShowInner, open, openMobileThought])
+
+  if (!debugShowInner) return null
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) openMobileThought(false)
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:h-[85dvh] sm:max-h-[85dvh] sm:w-auto sm:max-w-lg xl:hidden"
+      >
+        <DialogTitle className="sr-only">{copy.innerActivityLabel}</DialogTitle>
+        <ThoughtSidebar
+          className="h-full min-h-0 w-full flex-1 border-0 bg-background"
+          onClose={() => openMobileThought(false)}
+        />
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 export function ChatArea() {

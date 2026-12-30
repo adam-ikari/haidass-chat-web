@@ -1,5 +1,5 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
-import { Database, Download, RefreshCw, Trash2 } from 'lucide-react'
+import { Brain, Database, Download, RefreshCw, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -1232,6 +1232,7 @@ function SettingsForm() {
   const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
   const setSetting = useChatStore((s) => s.setSetting)
   const openAlert = useChatStore((s) => s.openAlert)
+  const openMemory = useChatStore((s) => s.openMemory)
   const openInfo = useChatStore((s) => s.openInfo)
   const settingsTab = useChatStore((s) => s.settingsTab)
   const setSettingsTab = useChatStore((s) => s.setSettingsTab)
@@ -1416,18 +1417,30 @@ function SettingsForm() {
           >
             {copy.memoryCount(memoryCount)}
           </Badge>
-          {memoryCount > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
-              onClick={() => openAlert('clearMemory')}
+              className="h-11 gap-1.5 px-3 sm:h-9"
+              onClick={() => openMemory(true)}
             >
-              <Trash2 className="size-4" aria-hidden="true" />
-              {copy.clearMemory}
+              <Brain className="size-4" aria-hidden="true" />
+              {copy.memoryOpen}
             </Button>
-          ) : null}
+            {memoryCount > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+                onClick={() => openAlert('clearMemory')}
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+                {copy.clearMemory}
+              </Button>
+            ) : null}
+          </div>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">{copy.memoryHint}</p>
       </div>

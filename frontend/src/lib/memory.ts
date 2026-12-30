@@ -40,6 +40,25 @@ export interface RetrievedMemory {
   tokens: number
 }
 
+export interface MemoryItem {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  ts: number
+}
+
+export interface MemoryInfo {
+  count: number
+  embedderId: string
+  dim: number
+  fallback: boolean
+}
+
+export interface MemorySearchHit {
+  item: MemoryItem
+  score: number
+}
+
 export function memoryStorageKey(): string {
   return `hd-memory-${MODEL_KEY}`
 }
@@ -192,6 +211,58 @@ export async function initMemory(
 
 export function getMemoryCount(): number {
   return vectorStore?.memoryVectors.length ?? 0
+}
+
+function memoryItemFromVector(item: {
+  id?: string
+  content: string
+  metadata?: Record<string, unknown>
+}, index = 0): MemoryItem {
+  return {
+    id: item.id ?? `mem-${index}`,
+    role: item.metadata?.role === 'assistant' ? 'assistant' : 'user',
+    content: item.content,
+    ts: typeof item.metadata?.ts === 'number' ? item.metadata.ts : 0,
+  }
+}
+
+/** Return persisted chunks currently loaded into the local vector store. */
+export function listMemoryItems(): MemoryItem[] {
+  if (!vectorStore) return []
+  return vectorStore.memoryVectors
+    .map((item, index) => memoryItemFromVector(item, index))
+    .sort((a, b) => b.ts - a.ts)
+}
+
+/** Describe how the current memory vectors are produced. */
+export function getMemoryInfo(): MemoryInfo {
+  return {
+    count: vectorStore?.memoryVectors.length ?? 0,
+    embedderId,
+    dim: embedderDim,
+    fallback: embedderId === FALLBACK_EMBEDDER,
+  }
+}
+
+/** Run the same semantic similarity search used for prompt memory retrieval. */
+export async function searchMemoryItems(query: string, limit = 20): Promise<MemorySearchHit[]> {
+  if (!vectorStore || !embeddings || !query.trim()) return []
+  const total = vectorStore.memoryVectors.length
+  if (!total) return []
+  const hits = await vectorStore.similaritySearchWithScore(
+    query,
+    Math.min(Math.max(1, limit), total),
+  )
+  return hits
+    .map(([doc, score]) => ({
+      item: memoryItemFromVector({
+        id: doc.id,
+        content: doc.pageContent,
+        metadata: doc.metadata,
+      }),
+      score,
+    }))
+    .sort((a, b) => b.score - a.score)
 }
 
 export function disposeMemoryRuntime(): void {

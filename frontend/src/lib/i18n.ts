@@ -64,6 +64,24 @@ export interface Copy {
   memorySectionTitle: string
   memoryCount: (count: number) => string
   memoryHint: string
+  memoryOpen: string
+  memoryPageTitle: string
+  memoryPageDesc: string
+  memoryPageSemantic: string
+  memoryPageFallback: string
+  memoryPageDims: (dim: number) => string
+  memoryPageSearchLabel: string
+  memoryPageSearchPlaceholder: string
+  memoryPageSearchButton: string
+  memoryPageSearchClear: string
+  memoryPageSearching: string
+  memoryPageSearchError: string
+  memoryPageSearchResults: string
+  memoryPageAll: string
+  memoryPageEmptyTitle: string
+  memoryPageEmptyHint: string
+  memoryPageNoMatches: string
+  memoryPageRelevance: string
   clearMemory: string
   memoryCleared: string
   clearMemoryTitle: string
@@ -401,6 +419,24 @@ const zhResources = {
   memorySectionTitle: '对话记忆',
   memoryCount: "已记住 {{count}} 段对话",
   memoryHint: '聊久以后，较早的对话会保存在这台设备上，需要时带回参考；不会生成摘要，也不会上传。',
+  memoryOpen: '查看记忆',
+  memoryPageTitle: '记忆',
+  memoryPageDesc: '较早的对话会切成小段，用本地语义向量保存；这里可以查看，并试试它们如何被找回。',
+  memoryPageSemantic: '本地语义向量',
+  memoryPageFallback: '轻量回退向量',
+  memoryPageDims: '{{dim}} 维',
+  memoryPageSearchLabel: '查找相关记忆',
+  memoryPageSearchPlaceholder: '输入一句话，看看哪段记忆最相关…',
+  memoryPageSearchButton: '查找',
+  memoryPageSearchClear: '清除查找',
+  memoryPageSearching: '正在查找相关记忆…',
+  memoryPageSearchError: '查找失败，请稍后再试。',
+  memoryPageSearchResults: '相关记忆',
+  memoryPageAll: '全部记忆',
+  memoryPageEmptyTitle: '还没有记住的对话',
+  memoryPageEmptyHint: '聊得更久后，较早的对话会切成小段保存在这里，需要时按语义带回参考。',
+  memoryPageNoMatches: '没有找到相关记忆。',
+  memoryPageRelevance: '相关度',
   clearMemory: '清空记忆',
   memoryCleared: '已清空记住的对话。',
   clearMemoryTitle: '清空已记住的对话？',
@@ -518,7 +554,7 @@ const zhResources = {
   debugInnerOn: '已开启',
   debugInnerOff: '关闭显示',
   innerActivityLabel: '思维链',
-  innerActivityEmpty: '暂无思维链记录。开始对话或等待后台思考后，推理路径会按分支显示在这里。',
+  innerActivityEmpty: '暂无思维链记录。开始对话或等待后台思考后，过程会按发生顺序显示在这里。',
   thoughtTotal: '{{count}} 条',
   thoughtRootReply: '回复',
   thoughtRootCurrent: '当前回合',
@@ -526,7 +562,7 @@ const zhResources = {
   thoughtCycle: '第 {{n}} 轮',
   thoughtExpand: '展开 {{label}}',
   thoughtCollapse: '折叠 {{label}}',
-  thoughtTreeHint: '按分支查看推理路径；点击分支标题可折叠或展开。',
+  thoughtTreeHint: '按发生顺序查看推理过程；点击条目可折叠或展开。',
   traceKindDuplex: '双工输入',
   traceKindFast: '快答模型',
   traceKindSlow: '完整模型',
@@ -738,6 +774,24 @@ const enResources = {
   memorySectionTitle: 'Conversation memory',
   memoryCount: "{{count}} conversations remembered",
   memoryHint: 'After a longer chat, earlier conversations are saved on this device and brought back when relevant. No summaries are written and nothing is uploaded.',
+  memoryOpen: 'View memory',
+  memoryPageTitle: 'Memory',
+  memoryPageDesc: 'Older turns are split into chunks and stored as local semantic vectors. Browse them here and see how they are recalled.',
+  memoryPageSemantic: 'Local semantic vectors',
+  memoryPageFallback: 'Lightweight fallback vectors',
+  memoryPageDims: '{{dim}} dims',
+  memoryPageSearchLabel: 'Find related memories',
+  memoryPageSearchPlaceholder: 'Type a phrase to see which memory matches…',
+  memoryPageSearchButton: 'Search',
+  memoryPageSearchClear: 'Clear search',
+  memoryPageSearching: 'Searching memories…',
+  memoryPageSearchError: 'Search failed. Please try again.',
+  memoryPageSearchResults: 'Relevant memories',
+  memoryPageAll: 'All memories',
+  memoryPageEmptyTitle: 'Nothing remembered yet',
+  memoryPageEmptyHint: 'After longer chats, older turns are split into small chunks and saved here to be recalled by meaning when relevant.',
+  memoryPageNoMatches: 'No relevant memories found.',
+  memoryPageRelevance: 'Relevance',
   clearMemory: 'Clear memory',
   memoryCleared: 'Cleared remembered conversations.',
   clearMemoryTitle: 'Clear remembered conversations?',
@@ -855,7 +909,7 @@ const enResources = {
   debugInnerOn: 'On',
   debugInnerOff: 'Off',
   innerActivityLabel: 'Thought chain',
-  innerActivityEmpty: 'No thought chain yet. Start a chat or wait for background thinking, and the reasoning path will appear here as branches.',
+  innerActivityEmpty: 'No thought chain yet. Start a chat or wait for background thinking, and the steps will appear here in order.',
   thoughtTotal: '{{count}} items',
   thoughtRootReply: 'Reply',
   thoughtRootCurrent: 'Current turn',
@@ -863,7 +917,7 @@ const enResources = {
   thoughtCycle: 'Round {{n}}',
   thoughtExpand: 'Expand {{label}}',
   thoughtCollapse: 'Collapse {{label}}',
-  thoughtTreeHint: 'Browse the reasoning path by branch; click a branch title to collapse or expand it.',
+  thoughtTreeHint: 'Browse the reasoning process in order; click an item to collapse or expand it.',
   traceKindDuplex: 'Duplex input',
   traceKindFast: 'Fast model',
   traceKindSlow: 'Full model',
@@ -1041,6 +1095,7 @@ const DYNAMIC_SPECS: Record<string, readonly string[]> = {
   "statusDone": ["_tokens", "secs"],
   "memoryUsedNote": ["count"],
   "memoryCount": ["count"],
+  "memoryPageDims": ["dim"],
   "onboardStepLabel": ["step", "total"],
   "onboardModelCoreDesc": ["mb"],
   "onboardModelStoryDesc": ["mb"],

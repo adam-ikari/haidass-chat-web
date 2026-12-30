@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [langchain, vector-memory, embeddings, context]
 created: "2026-12-29T11:58:12"
-updated: "2026-12-30T07:59:18"
+updated: "2026-12-31T07:52:22"
 ---
 
 <!-- compiled_truth -->
@@ -26,7 +26,7 @@ updated: "2026-12-30T07:59:18"
 - **身份与表情**：身份隐藏轮次在记忆轮次之前注入（见 [[local-chat-product-experience]]）；助手纯 emoji 消息从上下文过滤。
 - **安全截断**：只剩最新一条仍超预算时仅截断其内容（保留头 65% + 尾 35% 与 `…`），完整保留 `<|im_start|>role`、`<|im_end|>`、助手头；身份/记忆成本计入前缀预算。
 - **Jev 语义路由**：`decision.ts` 复用同一 BGE base，`decision-vectors.ts` 已用 base 离线重生成（556 KB）；`DECISION_VECTORS['bge-base-zh-v1.5']` / `['bge-base-en-v1.5']` 提供 route/knowledge/image/complexity/orchestration 原型向量；embedderId 缺失时回退运行时嵌入（token fallback）。
-- **UI**：设置“对话记忆”只显示已记住段数并可清空（二次确认）；新对话同时清空当前模型记忆；清除缓存不影响记忆；状态行使用“带回了 N 段记忆”等纯文案。界面模型大小按配置派生（zh 103 + 151 = 254 MB，en 111 + 151 = 262 MB），清除缓存说明动态插值。
+- **UI**：设置“对话记忆”显示已记住段数，可“查看记忆”或清空（二次确认）；记忆页为宽版弹窗，列出条目角色/时间/内容、向量类型与维度，并可用同一 `MemoryVectorStore` 做语义搜索；打开记忆页时先关闭设置，不叠加二级模态框。新对话同时清空当前模型记忆；清除缓存不影响记忆；状态行使用“带回了 N 段记忆”等纯文案。界面模型大小按配置派生（zh 103 + 151 = 254 MB，en 111 + 151 = 262 MB），清除缓存说明动态插值。
 
 ## 验证
 
@@ -67,4 +67,16 @@ updated: "2026-12-30T07:59:18"
   kind: decision
   summary: "升级本地嵌入/语义路由模型为 BGE base v1.5 (768维)，加入 embed 缓存版本 meta、HTTP 缓存刷新、旧记忆与旧知识包向量自动重嵌入"
   source: "2026-12-30 BGE base 升级"
+  affects: [langchain-vector-memory]
+
+- time: 2026-12-31T07:52:22
+  kind: decision
+  summary: "新增记忆可视化页面与语义搜索说明"
+  source: "2026-12-31 记忆可视化页面"
+  affects: [langchain-vector-memory]
+
+- time: 2026-12-31T07:52:22
+  kind: note
+  summary: "新增只读记忆页：列出条目角色/时间/内容、向量类型与维度，复用 MemoryVectorStore 做语义搜索；设置→对话→查看记忆打开时关闭设置，避免二级模态框叠加。"
+  source: "2026-12-31 记忆可视化页面"
   affects: [langchain-vector-memory]

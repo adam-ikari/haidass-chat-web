@@ -26,6 +26,18 @@
       "bytes": 4090,
       "entryCount": 10,
       "source": "Privacy and usage guide"
+    },
+    {
+      "id": "poetry-zh",
+      "name": "唐诗宋词",
+      "description": "唐诗与宋词名篇选读，含原文与白话释义，可在对话中按需参考。",
+      "version": "2026.12.31",
+      "language": "zh",
+      "format": "jsonl",
+      "file": "poetry-zh.jsonl",
+      "bytes": 119034,
+      "entryCount": 245,
+      "source": "水墨唐诗、宋词（chinese-poetry 数据集整理）"
     }
   ]
 }

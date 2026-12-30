@@ -30,5 +30,6 @@ MIT License，Copyright (c) 2026 Small Talk contributors。完整文本见 [LICE
 - Geist 字体 (`@fontsource-variable/geist`)：SIL Open Font License 1.1。
 - Vite、oxlint、TypeScript（仅构建开发使用）：各自 MIT / Apache-2.0 等许可。
 - 内置基础知识库（`frontend/public/knowledge/guide-zh.jsonl`、`guide-en.jsonl`）：由本项目编写，MIT License。
+- 唐诗宋词知识包（`frontend/public/knowledge/poetry-zh.jsonl`）：整理自 [chinese-poetry](https://github.com/chinese-poetry/chinese-poetry)（含“水墨唐诗”与“宋词”数据），MIT License。
 
 各组件的完整许可文本随其软件包提供，也可在对应项目源代码仓库查看。

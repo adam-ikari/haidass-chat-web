@@ -828,6 +828,8 @@ export interface ChatState {
   settingsOpen: boolean
   settingsTarget: 'update' | null
   settingsTab: 'chat' | 'models' | 'about'
+  memoryOpen: boolean
+  mobileThoughtOpen: boolean
   infoDoc: LegalDocId | null
   alert: AlertKind
   memoryCount: number
@@ -858,6 +860,8 @@ export interface ChatState {
   clearCacheAndRetry: () => Promise<void>
   clearCache: () => Promise<void>
   openSettings: (open: boolean, target?: 'update') => void
+  openMemory: (open: boolean) => void
+  openMobileThought: (open: boolean) => void
   setSettingsTab: (tab: 'chat' | 'models' | 'about') => void
   clearSettingsTarget: () => void
   confirmStoryDownload: () => void
@@ -947,6 +951,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   settingsOpen: false,
   settingsTarget: null,
   settingsTab: 'chat',
+  memoryOpen: false,
+  mobileThoughtOpen: false,
   infoDoc: null,
   alert: null,
   memoryCount: 0,
@@ -1240,6 +1246,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       notifyPermission: permission,
       notifyEnabled: loadNotifyEnabled() && permission === 'granted',
     })
+  },
+
+  openMemory: (open) => {
+    if (open) {
+      set({ memoryOpen: true, settingsOpen: false, settingsTarget: null, mobileThoughtOpen: false })
+      return
+    }
+    set({ memoryOpen: false })
+  },
+
+  openMobileThought: (open) => {
+    set({ mobileThoughtOpen: open })
   },
 
   setSettingsTab: (tab) => set({ settingsTab: tab }),
@@ -1766,6 +1784,59 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           ? `${base}\n${PROMPTS.supplement_note}`
           : base
       }
+      const buildSlowSystem = async (systemText: string): Promise<string> => {
+        const memory = await retrieveRelevantMemory(content, 360, (text) => tok.encode(text).length)
+        memoryUsed = memory.tokens
+        memoryCount = memory.count
+        const groundingNote =
+          LANG === 'zh'
+            ? '涉及事实、资料或知识时，只依据下面提供的参考、计算结果和对话内容；没有依据就直说不知道，不编造。'
+            : 'For facts, references, or knowledge, use only the provided references, computed results, and conversation; say you do not know instead of inventing.'
+        return composeSystem(`${systemText}\n${groundingNote}`, identityBlock, {
+          facts: factsBlock || undefined,
+          reference: referenceBlock || undefined,
+          observation: observationBlock || undefined,
+          memory: memory.text || undefined,
+        })
+      }
+      const slowSampling = (value: Settings) => ({
+        temperature: Math.max(0.6, value.temperature),
+        topP: Math.max(0.9, value.topP),
+        repetitionPenalty: Math.max(1.05, value.repPenalty),
+      })
+      let earlySlowPromise: Promise<{
+        text: string
+        tokens: number
+        raw: string
+        source: 'slow'
+      } | null> | null = null
+      const startEarlySlow = (): void => {
+        earlySlowPromise = (async () => {
+          try {
+            if (!(await isSlowModelCached()) || cancelled()) return null
+            if (calcTask) factsBlock = (await calcTask) || factsBlock
+            if (knowledgeTask) referenceBlock = await knowledgeTask
+            if (visionTask) observationBlock = await visionTask
+            if (cancelled()) return null
+            const system = await buildSlowSystem(replySystem())
+            set({ memoryCount })
+            const res = await generateSlowReply({
+              system,
+              history: baseMessages,
+              maxNewTokens: Math.min(settings.maxNew, 300),
+              ...slowSampling(settings),
+              shouldStop: () => cancelled(),
+            })
+            if (cancelled()) return null
+            const raw = sanitizeAssistantReply(res.text)
+            if (!raw) return null
+            return { text: raw, tokens: res.tokens, raw, source: 'slow' as const }
+          } catch (err) {
+            console.warn('early slow model reply failed, falling back', err)
+            return null
+          }
+        })()
+      }
 
       // Immediate preliminary reply: use the model's pre-generated inner
       // activity and conversation predictions as hidden hints, generate a
@@ -1923,6 +1994,17 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             set({ pendingInner: '', innerActive: false })
           }
         }
+      }
+
+      if (
+        plan.quick.enabled &&
+        !plan.quick.keep_on_accept &&
+        !localAnswer &&
+        modePlan.model === 'chat' &&
+        !modePlan.reply_template &&
+        chatClient?.kind === 'webgpu'
+      ) {
+        startEarlySlow()
       }
 
       if (useRuntime) {
@@ -2394,26 +2476,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         modePlan.reply_template && innerThought
           ? `${modeReplySystem}${storySupplement}`
           : modeReplySystem
-      const buildSlowSystem = async (systemText: string): Promise<string> => {
-        const memory = await retrieveRelevantMemory(content, 360, (text) => tok.encode(text).length)
-        memoryUsed = memory.tokens
-        memoryCount = memory.count
-        const groundingNote =
-          LANG === 'zh'
-            ? '涉及事实、资料或知识时，只依据下面提供的参考、计算结果和对话内容；没有依据就直说不知道，不编造。'
-            : 'For facts, references, or knowledge, use only the provided references, computed results, and conversation; say you do not know instead of inventing.'
-        return composeSystem(`${systemText}\n${groundingNote}`, identityBlock, {
-          facts: factsBlock || undefined,
-          reference: referenceBlock || undefined,
-          observation: observationBlock || undefined,
-          memory: memory.text || undefined,
-        })
-      }
-      const slowSampling = (value: Settings) => ({
-        temperature: Math.max(0.6, value.temperature),
-        topP: Math.max(0.9, value.topP),
-        repetitionPenalty: Math.max(1.05, value.repPenalty),
-      })
       const keepQuickVisible = quickKeptText !== ''
       const continueFrom = quickKeptText
       const joinContinuation = (prefix: string, next: string): string => {
@@ -2556,13 +2618,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           `stage=slow · ${quickKeptText ? 'check and complete fast reply' : 'generate full reply'}${slowParallel ? ' · parallel=inner' : ''}`,
           { status: 'running', parallel: slowParallel },
         )
-        const first = await generateVisible(baseReplySystem, continueFrom)
+        const early = earlySlowPromise ? await earlySlowPromise : null
+        const first = early ?? await generateVisible(baseReplySystem, continueFrom)
+        if (early && quickKeptText && first.text) slowReplacedQuick = true
         updateTrace(slowEntry, {
-          label: quickKeptText && first.source === 'slow'
+          label: quickKeptText && first.source === 'slow' && !early
             ? copy.traceSlowSupplement
             : copy.traceSlowReply,
           text: first.text || '—',
-          meta: `stage=slow · model=${first.source} · tokens=${first.tokens}${quickKeptText ? ' · fast=kept' : ''}`,
+          meta: `stage=slow · model=${first.source} · tokens=${first.tokens}${quickKeptText ? ` · fast=${early ? 'replaced' : 'kept'}` : ''}`,
           durationMs: performance.now() - slowStartedAt,
           status: first.text ? 'done' : 'skipped',
           parallel: slowParallel,

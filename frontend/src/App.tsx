@@ -5,7 +5,7 @@ import { ModelGate } from '@/components/ModelGate'
 import { LoadingPanel } from '@/components/LoadingPanel'
 import { ErrorPanel } from '@/components/ErrorPanel'
 import { PausedPanel } from '@/components/PausedPanel'
-import { ChatArea, ThoughtSidebar } from '@/components/ChatArea'
+import { ChatArea, MobileThoughtDialog, ThoughtSidebar } from '@/components/ChatArea'
 import { Composer } from '@/components/Composer'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { InfoDialog } from '@/components/InfoDialog'
@@ -13,6 +13,7 @@ import { ConfirmDialogs } from '@/components/ConfirmDialogs'
 import { OnboardingDialog } from '@/components/OnboardingDialog'
 import { CalcPromptDialog } from '@/components/CalcPromptDialog'
 import { VisionPromptDialog } from '@/components/VisionPromptDialog'
+import { MemoryDialog } from '@/components/MemoryDialog'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
 import { useChatStore } from '@/store/useChatStore'
@@ -95,9 +96,6 @@ export default function App() {
               </div>
             ) : null}
             <ChatArea />
-            {phase === 'ready' ? (
-              <ThoughtSidebar className="max-h-[38%] w-full border-t border-border xl:hidden" />
-            ) : null}
             <Composer textareaRef={textareaRef} />
           </>
         ) : null}
@@ -107,6 +105,8 @@ export default function App() {
         <ThoughtSidebar className="hidden w-[320px] border-l border-border xl:flex" />
       ) : null}
       <SettingsDialog />
+      <MemoryDialog />
+      <MobileThoughtDialog />
       <InfoDialog />
       <ConfirmDialogs />
       <OnboardingDialog />

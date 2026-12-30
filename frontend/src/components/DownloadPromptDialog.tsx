@@ -82,7 +82,7 @@ export function DownloadPromptDialog({
         aria-labelledby={titleId}
         aria-describedby={descId}
         tabIndex={-1}
-        className="w-full max-w-sm rounded-xl border bg-popover p-4 text-popover-foreground shadow-lg outline-none"
+        className="w-full max-w-sm overflow-hidden rounded-xl border bg-popover p-4 text-popover-foreground shadow-lg outline-none"
       >
         <h2 id={titleId} className="text-base font-semibold">
           {title}

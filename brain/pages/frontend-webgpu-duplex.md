@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-31T00:41:05"
+updated: "2026-12-31T07:52:22"
 ---
 
 <!-- compiled_truth -->
@@ -20,8 +20,10 @@ updated: "2026-12-31T00:41:05"
 
 - 每回合先解析 runtime `agent_mode.resolve` 得到 mode plan，执行角色只有模型执行器（`chat` / `story-expert` 等可用性由宿主声明）；思考系统、reply system/template、分段预算与续写间隔全部来自 plan。
 - 快答优先：runtime 返回的 `Thinking` 请求延后到快答完成后才启动，避免私有思考抢占模型 worker；快答立即流式显示，随后私有思考在 stage lane 后台运行，完整回复基于思考与快答前缀继续。
+- 快答/慢模型并行：WebGPU 且慢模型已缓存时，`quick_then_full` 轮在快答生成期间提前启动慢模型完整回答，快答通过后继续显示快答；慢模型完成后以完整回答替换快答并只提交一条助手消息。慢模型未缓存、非 WebGPU 或 `quick_only` 不提前启动，仍走原有回退/更正/跳过流程。
 - 全双工打断：`send` 在 busy 时立即计算 supplement policy（`duplex_input.plan_submit`）、保留已显示流为助手部分、递增会话轮次 epoch 并立刻启动新一轮；旧回合后续 await 全部按 epoch 丢弃，新输入气泡无等待出现并带 supplement 续写提示。输入队列仍支持多条 pending 消息。
-- 思维链时间线：仅 `debugShowInner` 开启时在侧栏显示；`buildThoughtForest` 将每条 assistant 回复（含 `innerMap` 回退）、历史 orphan、持续思考（按 `meta` 中 `cycle=` 分轮）、当前 pending 回合构建成森林。回复根下按记录顺序平铺展示（双工输入 → 回合决策 → 快答模型 → 私有思维链 / 慢模型补充或更正 → 回答校验），保留根节点与 mind 周期分组；条目支持 kind `duplex|fast|slow|jev|thought|verify|mind`、status `running|done|skipped|error`、`parallel` 标记、`durationMs` 耗时显示与递归折叠（button aria-expanded、折叠按钮含项数），头部显示总条数与 pending 脉冲；去除线性编号、下拉统计与“调试/JEV”面向用户文案。数据模型保持无 parentId。
+- 思维链时间线：仅 `debugShowInner` 开启时显示；桌面（xl+）为 320px 侧栏，移动端不再在对话下方占半屏，改为 Header 顶栏 Brain 按钮打开全高弹窗（`100dvh - 1rem`，头部关闭按钮）；`buildThoughtForest` 将每条 assistant 回复（含 `innerMap` 回退）、历史 orphan、持续思考（按 `meta` 中 `cycle=` 分轮）、当前 pending 回合构建成森林。回复根下按记录顺序平铺展示（双工输入 → 回合决策 → 快答模型 → 私有思维链 / 慢模型补充或更正 → 回答校验），保留根节点与 mind 周期分组；条目支持 kind `duplex|fast|slow|jev|thought|verify|mind`、status `running|done|skipped|error`、`parallel` 标记、`durationMs` 耗时显示与递归折叠（button aria-expanded、折叠按钮含项数），头部显示总条数与 pending 脉冲；去除线性编号、下拉统计与“调试/JEV”面向用户文案。数据模型保持无 parentId。
+- 弹窗与记忆页：Dialog/AlertDialog/DownloadPrompt 统一 `overflow-hidden` 裁切圆角并避免页脚/滚动条溢出；记忆页从设置打开时关闭设置，移动端宽度扣 2rem、无横向溢出。
 - 快答/慢模型协作可见：fast 开始记录 running，完成后更新 tokens/耗时/status；慢模型（slow-worker 或回退主模型）补充或生成完整回答时记录 slow trace，与私有思考并行时标“并行”并显示耗时；慢裁决拒绝时用 `PROMPTS.quick_correction_cue` 要求核对并更正/补全快答，采用则替换可见快答且只提交最终助手消息（旧快答不再提交）；正常接受时慢模型以续写方式补充快答并合并为单条消息；`quick_only` 跳过慢模型时记录 slow skipped。
 - 双工打断 trace：busy 时旧回合 pendingTrace 保留到 partial assistant 并追加 `双工打断` 条目；新回合根记录 `双工输入`（携带 supplement 续写）；旧 partial 回复保留自己的思维链。
 
@@ -335,4 +337,22 @@ updated: "2026-12-31T00:41:05"
   kind: decision
   summary: "思维链改为按记录顺序平铺时间线，新增双工输入/快答/慢模型补充/慢模型更正快答/并行/耗时条目；双工打断保留旧回合 trace，quick_only 记录慢模型跳过"
   source: "thought-trace/thought-tree/ChatArea/useChatStore; Playwright 1440 与 360 验证"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-31T07:52:22
+  kind: decision
+  summary: "更新移动端思维链全高弹窗、弹窗圆角裁切与快答/慢模型并行"
+  source: "2026-12-31 界面与并行修正"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-31T07:52:22
+  kind: note
+  summary: "移动端思维链改为 Header 按钮打开全高弹窗（不再半屏挤压对话）；Dialog/AlertDialog/DownloadPrompt 统一 overflow-hidden 保圆角；WebGPU 慢模型在 quick_then_full 快答期间提前启动，完成后替换快答为单条助手消息。"
+  source: "2026-12-31 界面与并行修正"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-31T07:52:22
+  kind: note
+  summary: "新增可选知识包 poetry-zh（唐诗宋词）：245 条（176 首唐诗含部分白话释义 + 69 首宋词），约 0.12 MB，整理自 chinese-poetry（MIT）；不随首次安装自动安装。"
+  source: "2026-12-31 唐诗宋词知识包"
   affects: [frontend-webgpu-duplex]
