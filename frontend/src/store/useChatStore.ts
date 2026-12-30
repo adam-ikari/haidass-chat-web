@@ -24,14 +24,14 @@ import {
 } from '@/lib/agent-runtime'
 import {
   appendMindTrace,
-  clearDebugTrace,
   clearMindTrace,
-  loadDebugTraceMap,
+  clearThoughtTrace,
   loadMindTrace,
-  makeTraceEntry,
-  saveDebugTrace,
-  type DebugTraceEntry,
-} from '@/lib/debug-trace'
+  loadThoughtTraceMap,
+  makeThoughtTraceEntry,
+  saveThoughtTrace,
+  type ThoughtTraceEntry,
+} from '@/lib/thought-trace'
 import { deleteModelWeightsFromCache, estimateCacheBytes, getModelCacheState } from '@/lib/cache'
 import { loadRuntime } from '@/lib/loader'
 import { HaidassTokenizer } from '@/lib/tokenizer'
@@ -96,7 +96,6 @@ import {
 import {
   buildReplySystem,
   clearBackgroundThought,
-  clearConversationThoughts,
   clearInnerActivity,
   loadConversationState,
   loadInnerActivityMap,
@@ -481,7 +480,7 @@ function pauseContinuous(): void {
 }
 
 function recordMindEntry(label: string, text: string, meta?: string): void {
-  const entry = makeTraceEntry('mind', label, text, meta)
+  const entry = makeThoughtTraceEntry('mind', label, text, meta)
   const next = appendMindTrace(entry, useChatStore.getState().mindTrace)
   useChatStore.setState({ mindTrace: next })
 }
@@ -795,12 +794,12 @@ export interface ChatState {
   settings: Settings
   messages: ChatMessage[]
   innerMap: Record<string, string>
-  debugTraceMap: Record<string, DebugTraceEntry[]>
-  pendingTrace: DebugTraceEntry[]
+  thoughtTraceMap: Record<string, ThoughtTraceEntry[]>
+  pendingTrace: ThoughtTraceEntry[]
   pendingInner: string
   innerActive: boolean
   queuedUserMessages: ChatMessage[]
-  mindTrace: DebugTraceEntry[]
+  mindTrace: ThoughtTraceEntry[]
   mindActive: boolean
   streaming: string
   busy: boolean
@@ -913,7 +912,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   settings: defaultSettings(),
   messages: initialMessages,
   innerMap: loadInnerActivityMap(),
-  debugTraceMap: loadDebugTraceMap(),
+  thoughtTraceMap: loadThoughtTraceMap(),
   pendingTrace: [],
   pendingInner: '',
   innerActive: false,
@@ -1125,17 +1124,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     disposeMemoryEmbedder()
     disposeMemoryRuntime()
     disposeAgentRuntime()
-    try {
-      localStorage.removeItem(agentSnapshotKey(`continuous-${MODEL_KEY}`))
-    } catch {
-      // storage disabled
-    }
-    clearDebugTrace()
-    clearMindTrace()
-    clearInnerActivity()
-    clearConversationThoughts()
-    predictedInput = ''
-    predictedReply = ''
     set({
       phase: 'paused',
       settingsOpen: false,
@@ -1149,11 +1137,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       streaming: '',
       queuedUserMessages: [],
       innerActive: false,
-      pendingInner: '',
-      pendingTrace: [],
-      mindTrace: [],
-      innerMap: {},
-      debugTraceMap: {},
       mindActive: false,
       status: '',
       readyStatus: '',
@@ -1549,15 +1532,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     let runtimeClient: AgentRuntimeClient | null = null
     let runtimeSession = ''
     let runtimeQueue: Promise<void> = Promise.resolve()
-    const turnTrace: DebugTraceEntry[] = []
+    const turnTrace: ThoughtTraceEntry[] = []
     const recordTrace = (
-      kind: DebugTraceEntry['kind'],
+      kind: ThoughtTraceEntry['kind'],
       label: string,
       text: string,
       meta?: string,
     ): void => {
       if (turnEpoch !== conversationEpoch) return
-      const entry = makeTraceEntry(kind, label, text, meta)
+      const entry = makeThoughtTraceEntry(kind, label, text, meta)
       turnTrace.push(entry)
       set({ pendingTrace: [...turnTrace] })
     }
@@ -1574,19 +1557,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         `source=${verdict.source} · confidence=${verdict.confidence.toFixed(2)} · margin=${verdict.margin.toFixed(3)}`,
       )
     }
-    const persistTrace = (messageId: string): Record<string, DebugTraceEntry[]> => {
-      if (turnEpoch !== conversationEpoch) return get().debugTraceMap
+    const persistTrace = (messageId: string): Record<string, ThoughtTraceEntry[]> => {
+      if (turnEpoch !== conversationEpoch) return get().thoughtTraceMap
       const liveThought = get().pendingInner.trim()
       if (liveThought && !turnTrace.some((entry) => entry.kind === 'thought')) {
-        turnTrace.push(makeTraceEntry('thought', copy.tracePrivateThought, liveThought))
+        turnTrace.push(makeThoughtTraceEntry('thought', copy.tracePrivateThought, liveThought))
       }
       if (turnTrace.length > 0) {
-        const nextTraceMap = saveDebugTrace(messageId, turnTrace, get().debugTraceMap)
-        set({ debugTraceMap: nextTraceMap, pendingTrace: [] })
+        const nextTraceMap = saveThoughtTrace(messageId, turnTrace, get().thoughtTraceMap)
+        set({ thoughtTraceMap: nextTraceMap, pendingTrace: [] })
         return nextTraceMap
       }
       set({ pendingTrace: [] })
-      return get().debugTraceMap
+      return get().thoughtTraceMap
     }
 
     set({
@@ -2692,7 +2675,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             !turnTrace.some((entry) => entry.kind === 'thought')
           ) {
             turnTrace.push(
-              makeTraceEntry(
+              makeThoughtTraceEntry(
                 'thought',
                 copy.tracePrivateThought,
                 innerThought,
@@ -2811,6 +2794,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     chatClient?.cancelAll()
     clearMemoryStore()
     resetConversationState()
+    clearThoughtTrace()
+    clearMindTrace()
+    clearInnerActivity()
     predictedInput = ''
     predictedReply = ''
     saveMessages([])
@@ -2820,8 +2806,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       attachmentError: null,
       calcPrompt: null,
       calcPromptBusy: false,
-      innerMap: state.innerMap,
-      debugTraceMap: state.debugTraceMap,
+      innerMap: {},
+      thoughtTraceMap: {},
+      mindTrace: [],
       pendingTrace: [],
       pendingInner: '',
       innerActive: false,
@@ -2953,7 +2940,7 @@ async function runProactive(): Promise<void> {
       state.messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
     )
     if (epoch !== continuousEpoch) return
-    const decisionEntry = makeTraceEntry(
+    const decisionEntry = makeThoughtTraceEntry(
       'jev',
       copy.traceMindProactiveDecision,
       `action=${proactiveDecision.action} · reason=${proactiveDecision.reason}`,

@@ -17,7 +17,7 @@ import { COPY } from '@/lib/i18n'
 import type { ChatMessage, ChatMessageAttachment } from '@/lib/inference'
 import { loadAttachmentBlob } from '@/lib/attachments'
 import { useChatStore } from '@/store/useChatStore'
-import type { DebugTraceEntry } from '@/lib/debug-trace'
+import type { ThoughtTraceEntry } from '@/lib/thought-trace'
 
 const copy = COPY[LANG]
 
@@ -119,7 +119,7 @@ function MessageBubble({
 
 interface ThoughtEntry {
   id: string
-  kind: DebugTraceEntry['kind']
+  kind: ThoughtTraceEntry['kind']
   label: string
   text: string
   meta?: string
@@ -356,7 +356,7 @@ function ThoughtPanel({
 export function ThoughtSidebar({ className }: { className?: string }) {
   const messages = useChatStore((s) => s.messages)
   const innerMap = useChatStore((s) => s.innerMap)
-  const debugTraceMap = useChatStore((s) => s.debugTraceMap)
+  const thoughtTraceMap = useChatStore((s) => s.thoughtTraceMap)
   const pendingTrace = useChatStore((s) => s.pendingTrace)
   const pendingInner = useChatStore((s) => s.pendingInner)
   const innerActive = useChatStore((s) => s.innerActive)
@@ -364,7 +364,7 @@ export function ThoughtSidebar({ className }: { className?: string }) {
   const mindActive = useChatStore((s) => s.mindActive)
   const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
   if (!debugShowInner) return null
-  const toEntry = (entry: DebugTraceEntry, pending = false): ThoughtEntry => ({
+  const toEntry = (entry: ThoughtTraceEntry, pending = false): ThoughtEntry => ({
     id: entry.id,
     kind: entry.kind,
     label: entry.label,
@@ -375,13 +375,13 @@ export function ThoughtSidebar({ className }: { className?: string }) {
   const messageIds = new Set(messages.map((m) => m.id))
   const fromMessages = messages.flatMap((m): ThoughtEntry[] => {
     if (m.role !== 'assistant') return []
-    const trace = debugTraceMap[m.id]
+    const trace = thoughtTraceMap[m.id]
     if (trace?.length) return trace.map((entry) => toEntry(entry))
     return innerMap[m.id]
       ? [{ id: `inner-${m.id}`, kind: 'thought', label: copy.traceKindThought, text: innerMap[m.id] }]
       : []
   })
-  const orphanTraces = Object.entries(debugTraceMap)
+  const orphanTraces = Object.entries(thoughtTraceMap)
     .filter(([id]) => !messageIds.has(id))
     .flatMap(([, trace]) => trace.map((entry) => toEntry(entry)))
   const thoughts: ThoughtEntry[] = [

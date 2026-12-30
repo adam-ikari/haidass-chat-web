@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-30T22:53:06"
+updated: "2026-12-30T22:57:56"
 ---
 
 <!-- compiled_truth -->
@@ -302,4 +302,10 @@ updated: "2026-12-30T22:53:06"
   kind: decision
   summary: "整页暂停时同步清空思维链：清除 debugTraceMap/mindTrace/innerMap 与对应 localStorage、对话状态中的 innerThoughts/pendingThoughts/prediction/backgroundThought，以及连续-thinking 的 runtime 快照；保留聊天记录与会话话题。"
   source: "frontend/src/store/useChatStore.ts, frontend/src/lib/debug-trace.ts, frontend/src/lib/conversation.ts"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-30T22:57:56
+  kind: reversal
+  summary: "更正：整页暂停保留对话、思维链与 runtime 快照；仅新建对话清空思维链（内存与 localStorage 的 thoughtTraceMap/mindTrace/innerMap，并重置 conversation 状态）。debugTrace 统一更名为 thoughtTrace（文件 thought-trace.ts，state thoughtTraceMap，类型 ThoughtTraceEntry，存储键 hd-thought-trace-* 兼容迁移旧 hd-debug-trace-*）。"
+  source: "frontend/src/store/useChatStore.ts, frontend/src/lib/thought-trace.ts, frontend/src/lib/conversation.ts, frontend/src/components/ChatArea.tsx"
   affects: [frontend-webgpu-duplex]
