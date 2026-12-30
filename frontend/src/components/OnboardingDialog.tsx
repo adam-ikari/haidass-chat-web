@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Bell, BookOpen, Cpu, Dices, Gauge, MessageCircle, Mic, Volume2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import {
   Dialog,
   DialogContent,
@@ -60,19 +61,13 @@ function SwitchRow({
         </p>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
       </div>
-      <Button
-        type="button"
-        role="switch"
-        aria-checked={checked && !disabled}
-        aria-label={label}
-        variant={checked && !disabled ? 'secondary' : 'outline'}
-        size="sm"
-        className="h-11 shrink-0 px-3 sm:h-9"
+      <Switch
+        checked={checked}
         disabled={disabled}
-        onClick={onToggle}
-      >
-        {checked && !disabled ? copy.notifyOn : copy.notifyOff}
-      </Button>
+        onCheckedChange={() => onToggle()}
+        aria-label={label}
+        className="shrink-0"
+      />
     </div>
   )
 }

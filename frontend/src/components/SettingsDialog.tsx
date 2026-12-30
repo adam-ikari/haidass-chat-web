@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import { APPROX_MODEL_MB, LANG } from '@/lib/config'
 import { loadIdentity, saveIdentity, type IdentitySettings } from '@/lib/identity'
@@ -316,17 +317,12 @@ function KnowledgeSection() {
                   ) : null}
                   {installed ? (
                     <>
-                      <Button
-                        type="button"
-                        variant={installed.enabled ? 'secondary' : 'outline'}
-                        size="sm"
-                        className="h-11 px-3 sm:h-9"
+                      <Switch
+                        checked={installed.enabled}
                         disabled={busyId !== null}
-                        aria-pressed={installed.enabled}
-                        onClick={() => void toggle(state)}
-                      >
-                        {installed.enabled ? copy.knowledgeDisable : copy.knowledgeEnable}
-                      </Button>
+                        aria-label={copy.knowledgeEnable}
+                        onCheckedChange={() => void toggle(state)}
+                      />
                       <Button
                         type="button"
                         variant="outline"
@@ -993,17 +989,17 @@ function VisionSection() {
             </Button>
           ) : (
             <>
-              <Button
-                type="button"
-                variant={enabled ? 'secondary' : 'outline'}
-                size="sm"
-                className="h-11 px-3 sm:h-9"
-                disabled={busy}
-                aria-pressed={enabled}
-                onClick={() => void toggle()}
-              >
-                {enabled ? copy.visionDisable : copy.visionEnable}
-              </Button>
+              <div className="flex h-11 items-center gap-2 sm:h-9">
+                <span className="text-xs text-muted-foreground">
+                  {enabled ? copy.visionEnabled : copy.visionDisabled}
+                </span>
+                <Switch
+                  checked={enabled}
+                  disabled={busy}
+                  aria-label={copy.visionEnable}
+                  onCheckedChange={() => void toggle()}
+                />
+              </div>
               <Button
                 type="button"
                 variant="outline"
@@ -1209,18 +1205,12 @@ function SpeechSection() {
           <p className="text-sm">{copy.autoSpeak}</p>
           <p className="text-xs leading-relaxed text-muted-foreground">{copy.autoSpeakHint}</p>
         </div>
-        <Button
-          type="button"
-          role="switch"
-          aria-checked={autoSpeak}
+        <Switch
+          checked={autoSpeak}
           aria-label={copy.autoSpeak}
-          variant={autoSpeak ? 'secondary' : 'outline'}
-          size="sm"
-          className="h-11 shrink-0 px-3 sm:h-9"
-          onClick={() => setAutoSpeak(!autoSpeak)}
-        >
-          {autoSpeak ? copy.proactiveOn : copy.proactiveOff}
-        </Button>
+          onCheckedChange={setAutoSpeak}
+          className="shrink-0"
+        />
       </div>
     </div>
   )
@@ -1352,18 +1342,12 @@ function SettingsForm() {
             <p className="text-sm">{copy.proactiveLabel}</p>
             <p className="text-xs leading-relaxed text-muted-foreground">{copy.proactiveHint}</p>
           </div>
-          <Button
-            type="button"
-            role="switch"
-            aria-checked={proactiveEnabled}
+          <Switch
+            checked={proactiveEnabled}
             aria-label={copy.proactiveLabel}
-            variant={proactiveEnabled ? 'secondary' : 'outline'}
-            size="sm"
-            className="h-11 shrink-0 px-3 sm:h-9"
-            onClick={() => setProactiveEnabled(!proactiveEnabled)}
-          >
-            {proactiveEnabled ? copy.proactiveOn : copy.proactiveOff}
-          </Button>
+            onCheckedChange={setProactiveEnabled}
+            className="shrink-0"
+          />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-sm">{copy.proactiveFreqLabel}</span>
@@ -1403,17 +1387,13 @@ function SettingsForm() {
               <p className="text-xs leading-relaxed text-muted-foreground">{copy.notifyDenied}</p>
             ) : null}
           </div>
-          <Button
-            type="button"
-            variant={notifyEnabled ? 'secondary' : 'outline'}
-            size="sm"
-            className="h-11 shrink-0 px-3 sm:h-9"
-            aria-pressed={notifyEnabled}
+          <Switch
+            checked={notifyEnabled}
             disabled={notifyPermission === 'unsupported'}
-            onClick={() => void setNotifyEnabled(!notifyEnabled)}
-          >
-            {notifyEnabled ? copy.notifyOn : copy.notifyOff}
-          </Button>
+            aria-label={copy.notifyLabel}
+            onCheckedChange={(next) => void setNotifyEnabled(next)}
+            className="shrink-0"
+          />
         </div>
       </div>
       ) : null}
@@ -1485,18 +1465,12 @@ function SettingsForm() {
             <p className="text-sm">{copy.debugInnerLabel}</p>
             <p className="text-xs leading-relaxed text-muted-foreground">{copy.debugInnerHint}</p>
           </div>
-          <Button
-            type="button"
-            role="switch"
-            aria-checked={debugShowInner}
+          <Switch
+            checked={debugShowInner}
             aria-label={copy.debugInnerLabel}
-            variant={debugShowInner ? 'secondary' : 'outline'}
-            size="sm"
-            className="h-11 shrink-0 px-3 sm:h-9"
-            onClick={() => setSetting('debugShowInner', !debugShowInner)}
-          >
-            {debugShowInner ? copy.debugInnerOn : copy.debugInnerOff}
-          </Button>
+            onCheckedChange={(next) => setSetting('debugShowInner', next)}
+            className="shrink-0"
+          />
         </div>
       </div>
       ) : null}
