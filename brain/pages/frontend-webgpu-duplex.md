@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-30T10:31:18"
+updated: "2026-12-30T11:11:46"
 ---
 
 <!-- compiled_truth -->
@@ -248,3 +248,9 @@ updated: "2026-12-30T10:31:18"
   summary: "方向调整为可移植 Rust 独立推理运行时：前端只做 UI/输入，运行时核心、模型/会话/lane/协议/turn 提交与指标迁入 Rust；停止在 TS store/worker 中继续堆叠模型或调度逻辑。"
   source: "2026-12-30 用户目标"
   affects: [frontend-webgpu-duplex, rust-portable-runtime]
+
+- time: 2026-12-30T11:11:46
+  kind: decision
+  summary: "浏览器侧收口：可见流式只暴露稳定片段并保持 append-only，草稿不入 store/DOM；engine/backend.ts 以 EngineRegistry 按 WebGPU→WASM 顺序加载，worker 无后端分支；输入/语音草稿经 inputSession.updateDraft 记录修订；无 WebGPU 时回退 WASM 正常生成。TTS utterance 队列下沉到语音流并有界。"
+  source: "frontend/src/lib/stable-stream.ts, engine/backend.ts, speech.ts, store/useChatStore.ts"
+  affects: [frontend-webgpu-duplex]

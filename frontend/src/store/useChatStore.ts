@@ -22,7 +22,8 @@ import type { TokenEmbedder } from '@/lib/embedder'
 import { newMessageId, type ChatMessage } from '@/lib/inference'
 import { initialTurn, transitionTurn, type TurnEvent, type TurnPhase, type TurnState } from '@/lib/turn-state'
 import { commitTurn } from '@/lib/turn-commit'
-import { inputSession, ttsQueue, proactiveQueue } from '@/lib/input-session'
+import { inputSession } from '@/lib/input-session'
+import { StableTextStream } from '@/lib/stable-stream'
 import { getStreamMetrics, type StreamMetric } from '@/lib/stream-metrics'
 import { buildContext, composeSystem } from '@/lib/context'
 import { buildCalculationBlock, evaluateMathRequest } from '@/lib/calculator'
@@ -877,6 +878,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   setInput: (value) => {
+    inputSession.updateDraft(value)
     noteUserActivity()
     set({ input: value, genError: null })
   },
@@ -1038,13 +1040,31 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     speechStream = speaker
     let speechFed = ''
     const feedSpeech = (text: string) => {
-      if (!speaker || !text) return
-      let common = 0
-      const min = Math.min(text.length, speechFed.length)
-      while (common < min && text.charCodeAt(common) === speechFed.charCodeAt(common)) common++
-      if (text.length > common) ttsQueue.push({ text: text.slice(common), at: performance.now() })
+      if (!speaker || !text || text === speechFed) return
+      if (!text.startsWith(speechFed)) return
+      speaker.push(text.slice(speechFed.length))
       speechFed = text
-      for (let item = ttsQueue.shift(); item; item = ttsQueue.shift()) speaker.push(item.text)
+    }
+    const visibleStream = new StableTextStream()
+    let visibleText = ''
+    const setVisible = (full: string, status?: string) => {
+      advanceTurn({ type: 'DRAFT_DELTA', text: full })
+      const next = visibleStream.push(full)
+      if (next !== visibleText) {
+        const delta = next.slice(visibleText.length)
+        visibleText = next
+        if (delta) advanceTurn({ type: 'SEGMENT_STABLE', text: delta })
+        if (next) feedSpeech(next)
+        set(status === undefined ? { streaming: next } : { streaming: next, status })
+      } else if (status !== undefined) {
+        set({ status })
+      }
+    }
+    const resetVisible = () => {
+      visibleStream.reset()
+      visibleText = ''
+      speechFed = ''
+      set({ streaming: '' })
     }
 
     set({
@@ -1184,17 +1204,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           const specText = sanitizeAssistantReply(specReply)
           if (specText) {
             quickShown = specText
-            set({ streaming: specText, status: copy.thinking })
+            resetVisible()
+            setVisible(specText, copy.thinking)
             const specVerdict = await judgeAnswer(content, specText)
             if (!stopRequested && specVerdict.accepted) {
               quickAccepted = true
               quickAcceptedText = specText
               quickTokens = 0
-              set({ streaming: specText, status: copy.thinking })
+              set({ status: copy.thinking })
             }
           }
         }
         if (!quickAccepted && !stopRequested) {
+          resetVisible()
           try {
             const quickCtx = await buildContext({
               tokenizer: tok,
@@ -1221,7 +1243,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 const partial = sanitizeAssistantReply(text.trim())
                 if (partial && partial !== quickShown) {
                   quickShown = partial
-                  set({ streaming: partial, status: copy.thinking })
+                  setVisible(partial, copy.thinking)
                 }
               },
             })
@@ -1232,7 +1254,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 quickAccepted = true
                 quickAcceptedText = quickText
                 quickTokens = res.tokens
-                set({ streaming: quickText, status: copy.thinking })
+                setVisible(quickText, copy.thinking)
               }
             }
           } catch (err) {
@@ -1348,6 +1370,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         let storyTokens = 0
         try {
           for (let part = 0; part < 3 && !stopRequested; part++) {
+            resetVisible()
             const partResult = await generateStoryPart({
               prompt,
               maxNewTokens: part === 0 ? 150 : 120,
@@ -1357,11 +1380,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               shouldStop: () => stopRequested,
               onToken: (cumulative) => {
                 const full = combined ? `${combined}\n\n${cumulative}` : cumulative
-                feedSpeech(full)
-                set({
-                  streaming: cumulative,
-                  status: copy.statusGenerating(Math.ceil(full.length / 1.5)),
-                })
+                setVisible(
+                  cumulative,
+                  copy.statusGenerating(Math.ceil(full.length / 1.5)),
+                )
               },
             })
             if (stopRequested) break
@@ -1387,6 +1409,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             const nextPrompt = (prompt + text).replace(/\s+/g, ' ')
             prompt = nextPrompt.length > 650 ? nextPrompt.slice(-650) : nextPrompt
             await tick()
+            visibleStream.reset()
+            visibleText = ''
+            speechFed = ''
             set({
               messages: [...baseMessages, ...precomputedAssistantMessages],
               streaming: '',
@@ -1447,8 +1472,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const joinContinuation = (prefix: string, next: string): string => {
         if (!prefix) return next
         if (!next) return prefix
-        const needsSpace = /[A-Za-z0-9]$/.test(prefix) && /^[A-Za-z0-9]/.test(next)
-        return `${prefix}${needsSpace ? ' ' : ''}${next}`
+        const rest = next.startsWith(prefix) ? next.slice(prefix.length).trimStart() : next
+        if (!rest) return prefix
+        const needsSpace = /[A-Za-z0-9.,!?;:]$/.test(prefix) && /^[A-Za-z0-9]/.test(rest)
+        return `${prefix}${needsSpace ? ' ' : ''}${rest}`
       }
       const generateVisible = async (
         systemText: string,
@@ -1462,14 +1489,20 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               { id: newMessageId(), role: 'user' as const, content: continueCue },
             ]
           : baseMessages
-        const compose = (part: string): string =>
-          continuationOf ? joinContinuation(continuationOf, part) : part
+        const compose = (part: string): string => {
+          if (!continuationOf) return part
+          let rest = part.trimStart()
+          while (rest.startsWith(continuationOf)) {
+            rest = rest.slice(continuationOf.length).trimStart()
+          }
+          return joinContinuation(continuationOf, rest)
+        }
+        if (!keepQuickVisible) resetVisible()
         const streamVisible = (part: string, status: string) => {
           if (keepQuickVisible && !continuationOf) return
           const visible = compose(part)
           if (!visible) return
-          feedSpeech(visible)
-          set({ streaming: visible, status })
+          setVisible(visible, status)
         }
         if (!stopRequested && !isStory && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
           try {
@@ -1591,7 +1624,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             } else if (first.text) {
               chosenText = first.text
               chosenTokens = first.tokens
-              set({ streaming: first.text })
+              resetVisible()
+              setVisible(first.text)
             }
           }
         }
@@ -2016,10 +2050,9 @@ async function runProactive(): Promise<void> {
     useChatStore.setState({ messages: nextMessages, streaming: '', status: copy.statusReady })
     clearBackgroundThought()
     if (useChatStore.getState().autoSpeak) {
-      proactiveQueue.push({ text: finalText, at: performance.now() })
       const speaker = createSpeechStream()
       speechStream = speaker
-      for (let item = proactiveQueue.shift(); item; item = proactiveQueue.shift()) speaker.push(item.text)
+      speaker.push(finalText)
       speaker.flush()
       if (speechStream === speaker) speechStream = null
     }

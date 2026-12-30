@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [speech, tts, asr, duplex, web-speech]
 created: "2026-12-29T11:58:12"
-updated: "2026-12-30T10:21:01"
+updated: "2026-12-30T11:11:46"
 ---
 
 <!-- compiled_truth -->
@@ -67,4 +67,10 @@ updated: "2026-12-30T10:21:01"
   kind: note
   summary: "主模型生成移入 chat-worker，delta token id 协议与 cancel；prefill 每 8/16 token 让出事件循环，取消在 prefill/解码间生效并返回 cancelLatencyMs；stage lane 独立会话用于预判/后台生成。"
   source: "2026-12-30 全双工实现"
+  affects: [streaming-voice-duplex]
+
+- time: 2026-12-30T11:11:46
+  kind: note
+  summary: "TTS 队列不再由 store 浅推：createSpeechStream 内部最多缓存 3 条 utterance，按 onend/onerror 串行播放并带看门狗，超限丢最旧，cancel 清空；流式文本仅稳定片段驱动朗读。"
+  source: "frontend/src/lib/speech.ts, store/useChatStore.ts"
   affects: [streaming-voice-duplex]

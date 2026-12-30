@@ -1,6 +1,5 @@
 import { defaultSettings, type Settings } from './config'
-import { probeWebGpu, WebGpuModel } from './engine/webgpu'
-import { WasmModel } from './engine/wasm'
+import { engineRegistry } from './engine/backend'
 import type { BackendKind, InferenceEngine } from './engine/types'
 import { isStopToken, sampleNext } from './inference'
 import type { StreamRequest, WorkerCommand, WorkerEvent } from './stream-protocol'
@@ -44,29 +43,12 @@ async function initModel(weights: ArrayBuffer, maxSeq: number): Promise<void> {
   if (initPromise) return initPromise
   initPromise = (async () => {
     const raw = new Uint8Array(weights)
-    const wlen = raw.byteLength
-    const probe = await probeWebGpu()
-    if (probe) {
-      try {
-        const model = await WebGpuModel.create(probe.device, raw)
-        chatSession = await model.createSession(maxSeq)
-        stageSession = await model.createSession(STAGE_MAX_SEQ)
-        kind = 'webgpu'
-        fallbackReason = null
-        self.postMessage({ type: 'ready', kind, fallbackReason, maxSeq, stageMaxSeq: STAGE_MAX_SEQ })
-        return
-      } catch (err) {
-        probe.device.destroy()
-        fallbackReason = err instanceof Error ? err.message : String(err)
-      }
-    }
     const wasmUrl = new URL('../haidass_engine.wasm', self.location.href).href
-    const { model, writeWeights } = await WasmModel.create(wlen, maxSeq, wasmUrl)
-    writeWeights(raw, 0)
-    model.finishInit()
-    chatSession = model.firstSession()
-    stageSession = model.createSession(STAGE_MAX_SEQ)
-    kind = 'wasm'
+    const loaded = await engineRegistry.load(raw, maxSeq, { wasmUrl })
+    chatSession = await loaded.model.createSession(maxSeq)
+    stageSession = await loaded.model.createSession(STAGE_MAX_SEQ)
+    kind = loaded.kind
+    fallbackReason = loaded.fallbackReason
     self.postMessage({ type: 'ready', kind, fallbackReason, maxSeq, stageMaxSeq: STAGE_MAX_SEQ })
   })()
   return initPromise

@@ -440,6 +440,8 @@ export interface SpeechStream {
   flush(): void
   cancel(): void
   readonly cancelled: boolean
+  /** Utterances dropped because the bounded TTS queue was full. */
+  readonly dropped: number
 }
 
 let speechEpoch = 0
@@ -502,10 +504,15 @@ function extractSpeech(
   return { chunks, rest: buffer.slice(start) }
 }
 
+const MAX_QUEUED_UTTERANCES = 3
+
 export function createSpeechStream(lang = speechLocale()): SpeechStream {
   const epoch = speechEpoch
   let cancelled = false
   let buffer = ''
+  let speaking = false
+  const queue: string[] = []
+  let dropped = 0
   activeSpeechText = ''
   lastSpokenText = ''
 
@@ -513,43 +520,76 @@ export function createSpeechStream(lang = speechLocale()): SpeechStream {
 
   const speak = (text: string) => {
     if (!alive() || !text.trim() || !isSpeechSynthesisSupported()) return
+    speaking = true
     activeSpeechText = `${activeSpeechText}${text}`
     lastSpokenText = activeSpeechText
     lastSpokenAt = performance.now()
+    let done = false
+    let watchdog = 0
+    const finish = () => {
+      if (done) return
+      done = true
+      window.clearTimeout(watchdog)
+      speaking = false
+      pump()
+    }
     try {
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.lang = lang
       utterance.rate = 1
-      utterance.onerror = () => {}
+      utterance.onend = finish
+      utterance.onerror = finish
       if (window.speechSynthesis.paused) window.speechSynthesis.resume()
       window.speechSynthesis.speak(utterance)
+      watchdog = window.setTimeout(finish, Math.max(3000, text.length * 180))
     } catch {
-      // synthesis failure should never break generation
+      speaking = false
     }
+  }
+
+  const pump = () => {
+    if (!alive() || speaking) return
+    const next = queue.shift()
+    if (next) speak(next)
+  }
+
+  const enqueue = (text: string) => {
+    if (!alive() || !text.trim()) return
+    if (queue.length >= MAX_QUEUED_UTTERANCES) {
+      queue.shift()
+      dropped += 1
+    }
+    queue.push(text)
+    pump()
   }
 
   return {
     get cancelled() {
       return !alive()
     },
+    get dropped() {
+      return dropped
+    },
     push(delta: string) {
       if (!alive() || !delta) return
       buffer += delta
       const { chunks, rest } = extractSpeech(buffer, false)
       buffer = rest
-      for (const chunk of chunks) speak(chunk)
+      for (const chunk of chunks) enqueue(chunk)
     },
     flush() {
       if (!alive()) return
       const { chunks, rest } = extractSpeech(buffer, true)
       buffer = ''
-      for (const chunk of chunks) speak(chunk)
-      if (rest.trim()) speak(rest)
+      for (const chunk of chunks) enqueue(chunk)
+      if (rest.trim()) enqueue(rest)
     },
     cancel() {
       if (!alive()) return
       cancelled = true
       buffer = ''
+      speaking = false
+      queue.length = 0
       if (activeSpeechText) lastSpokenText = activeSpeechText
       activeSpeechText = ''
       stopAllSpeech()
