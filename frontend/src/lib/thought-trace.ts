@@ -1,6 +1,15 @@
 import { MODEL_KEY } from './config'
 
-export type ThoughtTraceKind = 'jev' | 'thought' | 'verify' | 'mind'
+export type ThoughtTraceKind =
+  | 'duplex'
+  | 'fast'
+  | 'slow'
+  | 'jev'
+  | 'thought'
+  | 'verify'
+  | 'mind'
+
+export type ThoughtTraceStatus = 'running' | 'done' | 'skipped' | 'error'
 
 export interface ThoughtTraceEntry {
   id: string
@@ -8,6 +17,9 @@ export interface ThoughtTraceEntry {
   label: string
   text: string
   meta?: string
+  parallel?: boolean
+  durationMs?: number
+  status?: ThoughtTraceStatus
 }
 
 const STORAGE_KEY = `hd-thought-trace-${MODEL_KEY}`
@@ -22,6 +34,7 @@ export function makeThoughtTraceEntry(
   label: string,
   text: string,
   meta?: string,
+  extra?: Pick<ThoughtTraceEntry, 'parallel' | 'durationMs' | 'status'>,
 ): ThoughtTraceEntry {
   sequence += 1
   return {
@@ -30,6 +43,7 @@ export function makeThoughtTraceEntry(
     label,
     text,
     meta,
+    ...extra,
   }
 }
 

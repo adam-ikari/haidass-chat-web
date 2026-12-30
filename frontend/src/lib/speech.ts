@@ -179,9 +179,38 @@ function transcribeAudio(audio: Float32Array): Promise<string> {
 }
 
 const TARGET_RATE = 16000
-const SILENCE_MS = 750
-const INTERIM_INTERVAL_MS = 900
-const MAX_UTTERANCE_SEC = 12
+const SILENCE_MS = 1000
+const INTERIM_INTERVAL_MS = 1400
+const MAX_UTTERANCE_SEC = 20
+const PRE_ROLL_MS = 400
+const CAPTURE_CHUNK_SAMPLES = 4096
+
+// AudioWorklet keeps capture off the main thread, so UI work cannot drop
+// microphone chunks; older browsers fall back to ScriptProcessorNode.
+const CAPTURE_WORKLET_SOURCE = `
+class SpeechCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super()
+    this.buf = new Float32Array(${CAPTURE_CHUNK_SAMPLES})
+    this.len = 0
+  }
+  process(inputs) {
+    const input = inputs[0] && inputs[0][0]
+    if (!input) return true
+    for (let i = 0; i < input.length; i++) {
+      this.buf[this.len++] = input[i]
+      if (this.len === this.buf.length) {
+        const out = this.buf
+        this.buf = new Float32Array(${CAPTURE_CHUNK_SAMPLES})
+        this.len = 0
+        this.port.postMessage(out, [out.buffer])
+      }
+    }
+    return true
+  }
+}
+registerProcessor('speech-capture', SpeechCaptureProcessor)
+`
 
 export function startRecognition(options: RecognitionOptions): RecognitionController | null {
   if (!isSpeechRecognitionSupported()) {
@@ -194,6 +223,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   let ctx: AudioContext | null = null
   let source: MediaStreamAudioSourceNode | null = null
   let processor: ScriptProcessorNode | null = null
+  let workletNode: AudioWorkletNode | null = null
   let asrReady = false
   let sampleRate = TARGET_RATE
   let buffer: number[] = []
@@ -205,6 +235,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   let busy = false
   let transcribingInterim = false
   let lastInterimText = ''
+  let utteranceEpoch = 0
 
   const setPhase = (next: RecognitionPhase) => {
     if (phase === next) return
@@ -217,6 +248,11 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
       processor.disconnect()
       processor.onaudioprocess = null
       processor = null
+    }
+    if (workletNode) {
+      workletNode.port.onmessage = null
+      workletNode.disconnect()
+      workletNode = null
     }
     source?.disconnect()
     source = null
@@ -243,10 +279,11 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     if (now - lastInterimAt < INTERIM_INTERVAL_MS) return
     lastInterimAt = now
     transcribingInterim = true
+    const epoch = utteranceEpoch
     const snapshot = Float32Array.from(buffer)
     try {
       const text = await transcribeAudio(snapshot)
-      if (active && text && text !== lastInterimText) {
+      if (active && epoch === utteranceEpoch && text && text !== lastInterimText) {
         lastInterimText = text
         options.onInterim(text)
       }
@@ -259,6 +296,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
 
   const finalize = async () => {
     if (!active || !asrReady || busy) return
+    utteranceEpoch += 1
     const snapshot = Float32Array.from(buffer)
     buffer = []
     preRoll = []
@@ -328,7 +366,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     } else {
       noiseFloor = noiseFloor * 0.96 + rms * 0.04
       for (let i = 0; i < chunk.length; i++) preRoll.push(chunk[i])
-      const maxPreRoll = Math.floor(TARGET_RATE * 0.25)
+      const maxPreRoll = Math.floor((TARGET_RATE * PRE_ROLL_MS) / 1000)
       if (preRoll.length > maxPreRoll) preRoll = preRoll.slice(-maxPreRoll)
     }
     if (speaking && buffer.length >= TARGET_RATE * MAX_UTTERANCE_SEC) {
@@ -369,13 +407,44 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
       }
       await ctx.resume().catch(() => {})
       source = ctx.createMediaStreamSource(stream)
-      processor = ctx.createScriptProcessor(4096, 1, 1)
-      processor.onaudioprocess = (event) => {
-        const data = event.inputBuffer.getChannelData(0)
-        handleChunk(new Float32Array(data))
+      let captured = false
+      if (ctx.audioWorklet) {
+        try {
+          const moduleUrl = URL.createObjectURL(
+            new Blob([CAPTURE_WORKLET_SOURCE], { type: 'application/javascript' }),
+          )
+          try {
+            await ctx.audioWorklet.addModule(moduleUrl)
+          } finally {
+            URL.revokeObjectURL(moduleUrl)
+          }
+          workletNode = new AudioWorkletNode(ctx, 'speech-capture', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            channelCount: 1,
+            channelCountMode: 'explicit',
+          })
+          workletNode.port.onmessage = (event: MessageEvent) => {
+            if (event.data instanceof Float32Array) handleChunk(event.data)
+          }
+          source.connect(workletNode)
+          workletNode.connect(ctx.destination)
+          captured = true
+        } catch (err) {
+          workletNode?.disconnect()
+          workletNode = null
+          console.warn('audio worklet capture unavailable, using script processor', err)
+        }
       }
-      source.connect(processor)
-      processor.connect(ctx.destination)
+      if (!captured) {
+        processor = ctx.createScriptProcessor(CAPTURE_CHUNK_SAMPLES, 1, 1)
+        processor.onaudioprocess = (event) => {
+          const data = event.inputBuffer.getChannelData(0)
+          handleChunk(new Float32Array(data))
+        }
+        source.connect(processor)
+        processor.connect(ctx.destination)
+      }
       if (!active) {
         cleanup()
         return
@@ -392,6 +461,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   const stopInternal = (abort: boolean) => {
     if (!active) return
     active = false
+    utteranceEpoch += 1
     if (!abort && buffer.length >= TARGET_RATE * 0.25 && asrReady) {
       const snapshot = Float32Array.from(buffer)
       buffer = []

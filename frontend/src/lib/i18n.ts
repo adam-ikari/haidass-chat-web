@@ -182,6 +182,9 @@ export interface Copy {
   debugInnerOff: string
   innerActivityLabel: string
   innerActivityEmpty: string
+  traceKindDuplex: string
+  traceKindFast: string
+  traceKindSlow: string
   traceKindJev: string
   traceKindThought: string
   traceKindVerify: string
@@ -194,6 +197,18 @@ export interface Copy {
   thoughtExpand: string
   thoughtCollapse: string
   thoughtTreeHint: string
+  traceDuplexAccepted: string
+  traceDuplexInterrupted: string
+  traceDuplexText: string
+  traceFastReply: string
+  traceFastStarted: string
+  traceSlowReply: string
+  traceSlowStarted: string
+  traceSlowSupplement: string
+  traceSlowCorrected: string
+  traceSlowSkipped: string
+  traceParallel: string
+  traceElapsed: (ms: number) => string
   traceJevTurnDecision: string
   traceJevQuickVerdict: string
   traceJevFullVerdict: string
@@ -512,10 +527,25 @@ const zhResources = {
   thoughtExpand: '展开 {{label}}',
   thoughtCollapse: '折叠 {{label}}',
   thoughtTreeHint: '按分支查看推理路径；点击分支标题可折叠或展开。',
+  traceKindDuplex: '双工输入',
+  traceKindFast: '快答模型',
+  traceKindSlow: '完整模型',
   traceKindJev: '路由与裁决',
   traceKindThought: '私有思考',
   traceKindVerify: '回答校验',
   traceKindMind: '持续思考',
+  traceDuplexAccepted: '双工输入',
+  traceDuplexInterrupted: '已被新输入打断',
+  traceDuplexText: '收到新消息：保留已显示的回答片段，并把未完成内容交给新回合继续处理。',
+  traceFastReply: '快答模型',
+  traceFastStarted: '快答模型生成中…',
+  traceSlowReply: '完整模型',
+  traceSlowStarted: '完整模型正在核对快答并组织完整回答…',
+  traceSlowSupplement: '慢模型补充',
+  traceSlowCorrected: '慢模型更正快答',
+  traceSlowSkipped: '本次采用快答模式，完整模型未运行。',
+  traceParallel: '并行',
+  traceElapsed: '耗时 {{ms}}ms',
   traceJevTurnDecision: '回合决策',
   traceJevQuickVerdict: '快答裁决',
   traceJevFullVerdict: '完整回复裁决',
@@ -834,10 +864,25 @@ const enResources = {
   thoughtExpand: 'Expand {{label}}',
   thoughtCollapse: 'Collapse {{label}}',
   thoughtTreeHint: 'Browse the reasoning path by branch; click a branch title to collapse or expand it.',
+  traceKindDuplex: 'Duplex input',
+  traceKindFast: 'Fast model',
+  traceKindSlow: 'Full model',
   traceKindJev: 'Routing & verdicts',
   traceKindThought: 'Private thought',
   traceKindVerify: 'Answer check',
   traceKindMind: 'Continuous thinking',
+  traceDuplexAccepted: 'Duplex input',
+  traceDuplexInterrupted: 'Interrupted by new input',
+  traceDuplexText: 'New message received: kept the visible reply fragment and carried the unfinished answer into the new turn.',
+  traceFastReply: 'Fast model',
+  traceFastStarted: 'Fast model generating…',
+  traceSlowReply: 'Full model',
+  traceSlowStarted: 'Full model is checking the fast reply and building the complete answer…',
+  traceSlowSupplement: 'Full model supplement',
+  traceSlowCorrected: 'Full model corrected the fast reply',
+  traceSlowSkipped: 'Quick mode is active for this turn; the full model did not run.',
+  traceParallel: 'Parallel',
+  traceElapsed: '{{ms}} ms',
   traceJevTurnDecision: 'Turn decision',
   traceJevQuickVerdict: 'Quick verdict',
   traceJevFullVerdict: 'Full answer verdict',
@@ -1011,6 +1056,7 @@ const DYNAMIC_SPECS: Record<string, readonly string[]> = {
   "speechSectionDownloading": ["pct"],
   "traceDecision": ["route", "orchestration", "knowledge", "image", "complexity"],
   "traceNeedsCorrection": ["choice", "reason"],
+  "traceElapsed": ["ms"],
   "imageLimitError": ["max"],
   "imageVisionHint": ["mb"],
   "calcPromptDesc": ["mb"],

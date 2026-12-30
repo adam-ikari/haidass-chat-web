@@ -881,6 +881,7 @@ export interface ChatState {
     resume?: boolean,
     queuedMessage?: ChatMessage,
     supplementOverride?: string,
+    duplexFromActive?: boolean,
   ) => Promise<void>
   bargeIn: () => void
   requestNewChat: () => void
@@ -1396,7 +1397,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     get().endModelUpdate()
   },
 
-  send: async (textOverride, resume = false, queuedMessage, supplementOverride) => {
+  send: async (textOverride, resume = false, queuedMessage, supplementOverride, duplexFromActive = false) => {
     const state = get()
     if (state.phase !== 'ready' || state.modelUpdating || !chatClient || !tokenizer || !state.manifest) return
     const pending = queuedMessage
@@ -1440,10 +1441,29 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const latest = get()
       const partial = latest.busy ? latest.streaming.trim() : ''
       if (!latest.busy) supplement = ''
+      const partialId = partial ? newMessageId() : ''
+      let nextTraceMap = latest.thoughtTraceMap
+      if (partialId && latest.pendingTrace.length) {
+        const carried = latest.pendingTrace.map((entry) =>
+          entry.status === 'running'
+            ? { ...entry, status: 'done' as const }
+            : entry,
+        )
+        carried.push(
+          makeThoughtTraceEntry(
+            'duplex',
+            copy.traceDuplexInterrupted,
+            copy.traceDuplexText,
+            'source=duplex_input.plan_submit',
+            { status: 'done' },
+          ),
+        )
+        nextTraceMap = saveThoughtTrace(partialId, carried, nextTraceMap)
+      }
       const keptMessages: ChatMessage[] = partial
         ? [
             ...latest.messages,
-            { id: newMessageId(), role: 'assistant' as const, content: partial },
+            { id: partialId, role: 'assistant' as const, content: partial },
           ]
         : latest.messages
       conversationEpoch += 1
@@ -1452,6 +1472,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       cancelSpeech()
       set({
         messages: keptMessages,
+        thoughtTraceMap: nextTraceMap,
         streaming: '',
         busy: false,
         pendingTrace: [],
@@ -1464,7 +1485,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         genError: null,
       })
       chatClient?.cancelAll()
-      void get().send(undefined, false, userMsg, supplement)
+      void get().send(undefined, false, userMsg, supplement, true)
       return
     }
     resetMindEnergyForMessage()
@@ -1538,10 +1559,22 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       label: string,
       text: string,
       meta?: string,
+      extra?: Pick<ThoughtTraceEntry, 'parallel' | 'durationMs' | 'status'>,
+    ): ThoughtTraceEntry => {
+      const entry = makeThoughtTraceEntry(kind, label, text, meta, extra)
+      if (turnEpoch !== conversationEpoch) return entry
+      turnTrace.push(entry)
+      set({ pendingTrace: [...turnTrace] })
+      return entry
+    }
+    const updateTrace = (
+      entry: ThoughtTraceEntry,
+      patch: Partial<ThoughtTraceEntry>,
     ): void => {
       if (turnEpoch !== conversationEpoch) return
-      const entry = makeThoughtTraceEntry(kind, label, text, meta)
-      turnTrace.push(entry)
+      const target = turnTrace.find((item) => item.id === entry.id)
+      if (!target) return
+      Object.assign(target, patch)
       set({ pendingTrace: [...turnTrace] })
     }
     const recordJevVerdict = (label: string, verdict: AnswerDecision): void => {
@@ -1584,6 +1617,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       attachmentError: null,
       status: copy.statusPrefill(0, 0),
     })
+    if (duplexFromActive) {
+      recordTrace(
+        'duplex',
+        copy.traceDuplexAccepted,
+        copy.traceDuplexText,
+        `source=duplex_input.plan_submit · supplement=${supplement ? 'carried' : 'none'}`,
+        { status: 'done' },
+      )
+    }
 
     try {
       const identity = loadIdentity()
@@ -1874,6 +1916,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 'thought',
                 copy.tracePrivateThought,
                 text,
+                undefined,
+                { parallel: true, status: 'done' },
               )
             }
             set({ pendingInner: '', innerActive: false })
@@ -1934,6 +1978,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           ) {
             const specText = sanitizeAssistantReply(specReply)
             if (specText) {
+              recordTrace(
+                'fast',
+                copy.traceFastReply,
+                specText,
+                'stage=fast · source=prediction · tokens=0',
+                { status: 'done', durationMs: 0 },
+              )
               await queueRuntime(
                 { type: 'model_delta', request_id: quickReq.request_id, delta: specText },
                 () => {},
@@ -1960,6 +2011,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (!quickShown && !cancelled()) {
             resetVisible()
             let previous = ''
+            const quickStartedAt = performance.now()
+            const fastEntry = recordTrace(
+              'fast',
+              copy.traceFastReply,
+              copy.traceFastStarted,
+              'stage=fast · model=chat',
+              { status: 'running' },
+            )
             try {
               const quickCtx = await buildContext({
                 tokenizer: tok,
@@ -1996,6 +2055,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               })
               const quickText = sanitizeAssistantReply(res.text.trim())
               if (quickText && !res.stopped && !cancelled()) {
+                updateTrace(fastEntry, {
+                  text: quickText,
+                  meta: `stage=fast · model=chat · tokens=${res.tokens}`,
+                  durationMs: performance.now() - quickStartedAt,
+                  status: 'done',
+                })
                 await queueRuntime({
                   type: 'model_done',
                   request_id: quickReq.request_id,
@@ -2013,8 +2078,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                   quickTokens = res.tokens
                 }
               } else if (cancelled() || res.stopped) {
+                updateTrace(fastEntry, {
+                  meta: 'stage=fast · stopped',
+                  durationMs: performance.now() - quickStartedAt,
+                  status: 'done',
+                })
                 await queueRuntime({ type: 'interrupt' })
               } else {
+                updateTrace(fastEntry, {
+                  text: '—',
+                  meta: 'stage=fast · empty reply',
+                  durationMs: performance.now() - quickStartedAt,
+                  status: 'error',
+                })
                 await queueRuntime({
                   type: 'model_error',
                   request_id: quickReq.request_id,
@@ -2023,6 +2099,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               }
             } catch (err) {
               console.warn('quick draft failed', err)
+              updateTrace(fastEntry, {
+                text: '—',
+                meta: 'stage=fast · error',
+                durationMs: performance.now() - quickStartedAt,
+                status: 'error',
+              })
               await queueRuntime({
                 type: 'model_error',
                 request_id: quickReq.request_id,
@@ -2056,6 +2138,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         finalText = quickAcceptedText
         gen.length = quickTokens
         skipSlow = true
+        recordTrace(
+          'slow',
+          copy.traceSlowReply,
+          copy.traceSlowSkipped,
+          'stage=slow · skipped=quick_only',
+          { status: 'skipped' },
+        )
       }
       if (!cancelled() && !skipSlow) {
         if (calcTask) factsBlock = (await calcTask) || factsBlock
@@ -2108,6 +2197,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             'thought',
             copy.tracePrivateThought,
             thought,
+            undefined,
+            { parallel: true, status: 'done' },
           )
         }
         set({
@@ -2337,7 +2428,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const generateVisible = async (
         systemText: string,
         continuationOf = '',
-      ): Promise<{ text: string; tokens: number }> => {
+        correctionOf = '',
+      ): Promise<{
+        text: string
+        tokens: number
+        raw: string
+        source: 'slow' | 'base'
+      }> => {
         gen.length = 0
         const history = continuationOf
           ? [
@@ -2345,7 +2442,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               { id: newMessageId(), role: 'assistant' as const, content: continuationOf },
               { id: newMessageId(), role: 'user' as const, content: continueCue },
             ]
-          : baseMessages
+          : correctionOf
+            ? [
+                ...baseMessages,
+                { id: newMessageId(), role: 'assistant' as const, content: correctionOf },
+                { id: newMessageId(), role: 'user' as const, content: PROMPTS.quick_correction_cue },
+              ]
+            : baseMessages
         const compose = (part: string): string => {
           if (!continuationOf) return part
           let rest = part.trimStart()
@@ -2354,16 +2457,16 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           }
           return joinContinuation(continuationOf, rest)
         }
-        if (!keepQuickVisible) resetVisible()
+        if (!keepQuickVisible && !correctionOf) resetVisible()
         const streamVisible = (part: string, status: string) => {
-          if (keepQuickVisible && !continuationOf) return
+          if (keepQuickVisible && !continuationOf && !correctionOf) return
           const visible = compose(part)
           if (!visible) return
           setVisible(visible, status)
         }
         if (!cancelled() && modePlan.model === 'chat' && chatClient?.kind === 'webgpu' && (await isSlowModelCached())) {
           try {
-            if (!keepQuickVisible) set({ status: copy.thinking })
+            if (!keepQuickVisible && !correctionOf) set({ status: copy.thinking })
             await tick()
             const system = await buildSlowSystem(systemText)
             set({ memoryCount })
@@ -2380,14 +2483,17 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 )
               },
             })
-            if (cancelled()) return { text: '', tokens: 0 }
+            if (cancelled()) return { text: '', tokens: 0, raw: '', source: 'slow' }
             gen.length = res.tokens
+            const raw = sanitizeAssistantReply(res.text)
             return {
-              text: compose(sanitizeAssistantReply(res.text)),
+              text: compose(raw),
               tokens: res.tokens,
+              raw,
+              source: 'slow',
             }
           } catch (err) {
-            if (cancelled()) return { text: '', tokens: 0 }
+            if (cancelled()) return { text: '', tokens: 0, raw: '', source: 'slow' }
             console.warn('slow model reply failed, falling back to base engine', err)
             gen.length = 0
           }
@@ -2420,22 +2526,47 @@ export const useChatStore = create<ChatState>()((set, get) => ({
               streamVisible(reply.trimStart(), copy.statusGenerating(tokens))
             },
           })
-          if (cancelled() || res.stopped) return { text: '', tokens: 0 }
+          if (cancelled() || res.stopped) {
+            return { text: '', tokens: 0, raw: '', source: 'base' }
+          }
           gen.length = res.tokens
+          const raw = sanitizeAssistantReply(res.text.trim())
           return {
-            text: compose(sanitizeAssistantReply(res.text.trim())),
+            text: compose(raw),
             tokens: res.tokens,
+            raw,
+            source: 'base',
           }
         } catch (err) {
-          if (cancelled()) return { text: '', tokens: 0 }
+          if (cancelled()) return { text: '', tokens: 0, raw: '', source: 'base' }
           console.warn('main engine reply failed', err)
-          return { text: '', tokens: 0 }
+          return { text: '', tokens: 0, raw: '', source: 'base' }
         }
       }
       const revisionNote = (decision: AnswerDecision): string =>
         decision.reason === 'leak' ? PROMPTS.revision_note_leak : PROMPTS.revision_note_revise
+      let slowReplacedQuick = false
       if (!cancelled() && !skipSlow && !storySerial) {
+        const slowParallel = innerTask !== null
+        const slowStartedAt = performance.now()
+        const slowEntry = recordTrace(
+          'slow',
+          copy.traceSlowReply,
+          copy.traceSlowStarted,
+          `stage=slow · ${quickKeptText ? 'check and complete fast reply' : 'generate full reply'}${slowParallel ? ' · parallel=inner' : ''}`,
+          { status: 'running', parallel: slowParallel },
+        )
         const first = await generateVisible(baseReplySystem, continueFrom)
+        updateTrace(slowEntry, {
+          label: quickKeptText && first.source === 'slow'
+            ? copy.traceSlowSupplement
+            : copy.traceSlowReply,
+          text: first.text || '—',
+          meta: `stage=slow · model=${first.source} · tokens=${first.tokens}${quickKeptText ? ' · fast=kept' : ''}`,
+          durationMs: performance.now() - slowStartedAt,
+          status: first.text ? 'done' : 'skipped',
+          parallel: slowParallel,
+        })
         let chosenText = first.text
         let chosenTokens = first.tokens
         if (!cancelled()) {
@@ -2455,13 +2586,20 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             copy.traceJevFullVerdict,
             firstVerdict,
           )
-          if (!firstVerdict.accepted && !cancelled() && !quickKeptText) {
+          if (!firstVerdict.accepted && !cancelled()) {
             set({ status: copy.thinking })
             await tick()
             cancelSpeech()
-            const second = await generateVisible(
-              `${baseReplySystem}\n${revisionNote(firstVerdict)}`,
-            )
+            const correctionStartedAt = performance.now()
+            const second = quickKeptText
+              ? await generateVisible(
+                  `${baseReplySystem}\n${revisionNote(firstVerdict)}`,
+                  '',
+                  quickKeptText,
+                )
+              : await generateVisible(
+                  `${baseReplySystem}\n${revisionNote(firstVerdict)}`,
+                )
             let useSecond = second.text !== ''
             if (second.text) {
               const secondVerdict = await judgeAnswer(content, second.text)
@@ -2477,6 +2615,20 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             if (useSecond) {
               chosenText = second.text
               chosenTokens = second.tokens
+              if (quickKeptText) {
+                slowReplacedQuick = true
+                recordTrace(
+                  'slow',
+                  second.source === 'slow' ? copy.traceSlowCorrected : copy.traceSlowReply,
+                  second.text,
+                  `stage=slow · model=${second.source} · tokens=${second.tokens} · action=correct-fast`,
+                  {
+                    status: 'done',
+                    durationMs: performance.now() - correctionStartedAt,
+                    parallel: slowParallel,
+                  },
+                )
+              }
             } else if (first.text) {
               chosenText = first.text
               chosenTokens = first.tokens
@@ -2635,7 +2787,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           if (speechStream === speaker) speechStream = null
         }
         const assistantId = precomputedAssistantMessages[0]?.id ?? newMessageId()
-        const shownQuick = quickKeptText
+        const shownQuick = slowReplacedQuick ? '' : quickKeptText
         const finalTrimmed = finalText.trim()
         const quickMessage = shownQuick
           ? [{ id: assistantId, role: 'assistant' as const, content: finalTrimmed || shownQuick }]

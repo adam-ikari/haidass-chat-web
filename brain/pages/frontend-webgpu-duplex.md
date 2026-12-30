@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-31T00:09:04"
+updated: "2026-12-31T00:41:05"
 ---
 
 <!-- compiled_truth -->
@@ -21,21 +21,24 @@ updated: "2026-12-31T00:09:04"
 - 每回合先解析 runtime `agent_mode.resolve` 得到 mode plan，执行角色只有模型执行器（`chat` / `story-expert` 等可用性由宿主声明）；思考系统、reply system/template、分段预算与续写间隔全部来自 plan。
 - 快答优先：runtime 返回的 `Thinking` 请求延后到快答完成后才启动，避免私有思考抢占模型 worker；快答立即流式显示，随后私有思考在 stage lane 后台运行，完整回复基于思考与快答前缀继续。
 - 全双工打断：`send` 在 busy 时立即计算 supplement policy（`duplex_input.plan_submit`）、保留已显示流为助手部分、递增会话轮次 epoch 并立刻启动新一轮；旧回合后续 await 全部按 epoch 丢弃，新输入气泡无等待出现并带 supplement 续写提示。输入队列仍支持多条 pending 消息。
-- 随时新对话：Header 新对话按钮在 busy/queued 时可用；确认后递增 epoch、取消前台/后台请求、清空消息/队列/记忆并立即回到欢迎页，旧异步结果不再回写。新建对话同时清空 `thoughtTraceMap`/`innerMap`/`mindTrace`/pending 与持久化，暂停整页保留对话、思维链与 runtime 快照。
-- 思维链分支树：仅 `debugShowInner` 开启时在侧栏显示；`buildThoughtForest` 将每条 assistant 回复（含 `innerMap` 回退）、历史 orphan、持续思考（按 `meta` 中 `cycle=` 分轮）、当前 pending 回合构建成森林，根下按 `kind`（路由与裁决/私有思考/回答校验/持续思考）分叉。分支递归折叠（`button aria-expanded`、折叠按钮含项数），头部显示总条数与 pending 脉冲，空状态给出引导，接近底部才自动跟随滚动；去除线性编号、下拉统计与“调试/JEV”面向用户文案。数据模型保持不变（无 parentId），待未来模型产生真实多路径再扩展。
+- 思维链时间线：仅 `debugShowInner` 开启时在侧栏显示；`buildThoughtForest` 将每条 assistant 回复（含 `innerMap` 回退）、历史 orphan、持续思考（按 `meta` 中 `cycle=` 分轮）、当前 pending 回合构建成森林。回复根下按记录顺序平铺展示（双工输入 → 回合决策 → 快答模型 → 私有思维链 / 慢模型补充或更正 → 回答校验），保留根节点与 mind 周期分组；条目支持 kind `duplex|fast|slow|jev|thought|verify|mind`、status `running|done|skipped|error`、`parallel` 标记、`durationMs` 耗时显示与递归折叠（button aria-expanded、折叠按钮含项数），头部显示总条数与 pending 脉冲；去除线性编号、下拉统计与“调试/JEV”面向用户文案。数据模型保持无 parentId。
+- 快答/慢模型协作可见：fast 开始记录 running，完成后更新 tokens/耗时/status；慢模型（slow-worker 或回退主模型）补充或生成完整回答时记录 slow trace，与私有思考并行时标“并行”并显示耗时；慢裁决拒绝时用 `PROMPTS.quick_correction_cue` 要求核对并更正/补全快答，采用则替换可见快答且只提交最终助手消息（旧快答不再提交）；正常接受时慢模型以续写方式补充快答并合并为单条消息；`quick_only` 跳过慢模型时记录 slow skipped。
+- 双工打断 trace：busy 时旧回合 pendingTrace 保留到 partial assistant 并追加 `双工打断` 条目；新回合根记录 `双工输入`（携带 supplement 续写）；旧 partial 回复保留自己的思维链。
 
 ## 主动节奏与推理后端
 
 - 主动节奏频率为四档 `realtime`/`high`/`medium`/`low`（设置与引导均提供，文案实时/高/中/低）；`realtime` profile 目标能量 100、tau 9s、思考阈值 32、主动阈值 40、输入刺激 20、`minDelayMs=600`，空闲时持续思考并尽快回应；能量计算与下一次唤醒延迟由 runtime `background_mind` 模块执行，宿主仅存 profile 数值。
 - 151 MB int8 per-row；WebGPU WGSL / WASM SIMD128；采样屏蔽 36800/≥36802，64 token 重复惩罚，EOS(0)/`<|im_end|>`(36801)。
 - 记忆 schema v2：BGE 本地向量；内心想法与后台候选不进入普通上下文；故事模式使用独立故事模型与 runtime `segmented_generation` plan，EOS 自然结束不硬截断。
+- 慢模型可选条目包含 MTP 投机解码：`SLOW_MTP_MODEL = qwen3.5-0.8b-mtp-onnx-webgpu`（`danyalmalik/Qwen3.5-0.8B-MTP-ONNX-WebGPU`，`mtp.json`/`model.onnx`/`model.onnx.data` 约 94MB）；`slow-runtime.ts` 仅在 `device==='webgpu'` 且 `loadMtpDrafter` 成功时启用 `runSpeculativeGeneration`，失败/无缓存自动回退普通解码；`slow-mtp.ts` 用 protobuf 补丁给主 ONNX 追加 hidden output，独立 WebGPU ORT 会话加载 MTP 头，每轮最多草拟 3 token，主模型批量验证与残差重采样。尚未在真实 WebGPU 上验证接受率/加速比，仅有 protobuf 补丁字节验证与前端构建检查。
 - 缓存统计：`estimateCacheBytes` 遍历 `haidass-model-v1` 的缓存条目累计 Content-Length（缺省读 blob 大小），设置徽标与清除确认使用实测 MB（首次加载核心约 256 MB），不再只显示固定近似值。
 - 语音见 [[streaming-voice-duplex]]；PWA 见 [[pwa-offline-shell]]；部署见 [[github-pages-deploy]]。
 
 ## 验证
 
-- 真实浏览器（Playwright，1280x900 / 1440x960 与 360x780）：预置多 kind trace、两轮 cycle 的 mindTrace，确认树出现“回复 · … / 持续思考 / 第 1 轮 / 第 2 轮 / 主动裁决”、总条数 7 条、折叠按钮 `aria-expanded=true→false` 且子节点消失、再展开恢复、无“调试”文案、空状态引导可见、360px 页面横向溢出 0、控制台日志为空。
-- 既有验证：模型就绪后发送“你好”，无 GPU 的 WASM CPU 环境约 123s 先显示快答“刚才那条消息我看完了，挺清楚的。”，随后出现私有思考；忙碌中发送“请继续”400ms 内同时保留已显示助手部分与新增用户消息；忙碌中新建对话确认后 400ms 内回欢迎页、旧异步结果不再回写。
+- 真实浏览器（1440×960）：预置 duplex/fast/thought/slow/verify 5 条 trace，确认出现“双工输入 / 快答模型 / 私有思维链 / 慢模型补充 / 回答校验 / 并行 / 耗时 420ms / 耗时 1800ms”，记录顺序递增；根节点折叠按钮 `aria-expanded=true→false` 且子内容消失、再展开恢复；控制台日志为空。
+- 移动端（360×780）预置 trace 树可见、页面横向溢出 0、控制台日志为空。
+- 既有验证：模型就绪后发送“你好”，无 GPU 的 WASM CPU 环境约 123s 先显示快答，随后出现私有思考；忙碌中发送“请继续”400ms 内同时保留已显示助手部分与新增用户消息；忙碌中新建对话确认后 400ms 内回欢迎页、旧异步结果不再回写。
 
 
 ## Timeline
@@ -320,4 +323,16 @@ updated: "2026-12-31T00:09:04"
   kind: decision
   summary: "思维链展示由线性时间线改为按来源分叉的森林/树：每条回复、历史 orphan、持续思考按 cycle 分轮、当前 pending 各为根，根下按 kind 分叉；支持递归折叠、总条数与项数可见、近底自动滚动、空状态引导、aria-expanded；移除线性编号与“调试/JEV”文案，遵循 Nielsen 原则。"
   source: "frontend/src/lib/thought-tree.ts, ChatArea.tsx, i18n.ts; Playwright 1440 与 360 验证"
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-31T00:41:05
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
+  affects: [frontend-webgpu-duplex]
+
+- time: 2026-12-31T00:41:05
+  kind: decision
+  summary: "思维链改为按记录顺序平铺时间线，新增双工输入/快答/慢模型补充/慢模型更正快答/并行/耗时条目；双工打断保留旧回合 trace，quick_only 记录慢模型跳过"
+  source: "thought-trace/thought-tree/ChatArea/useChatStore; Playwright 1440 与 360 验证"
   affects: [frontend-webgpu-duplex]

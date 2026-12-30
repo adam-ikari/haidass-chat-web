@@ -1,14 +1,30 @@
-import { env, pipeline } from '@huggingface/transformers'
+import { env, pipeline, Tensor } from '@huggingface/transformers'
 import { openModelCache } from './cache'
 import { remoteModelUrl } from './small-model'
 import { SPEECH_MODEL } from './speech-spec'
+
+interface WhisperGenerationConfig {
+  decoder_start_token_id?: number
+  no_timestamps_token_id?: number
+  lang_to_id?: Record<string, number>
+  task_to_id?: Record<string, number>
+}
 
 type AsrPipe = ((
   audio: Float32Array,
   options?: Record<string, unknown>,
 ) => Promise<{ text?: string } | Array<{ text?: string }>>) & {
   dispose?: () => Promise<unknown>
+  tokenizer?: {
+    encode: (text: string, options?: { add_special_tokens?: boolean }) => number[] | BigInt64Array
+  }
+  model?: { generation_config?: WhisperGenerationConfig }
 }
+
+const ZH_PROMPT_TEXT = '以下是普通话的句子，请使用简体中文。'
+const ZH_PROMPT_PREFIX = /^以下是普通话的句子[，,。.]?\s*(请使用简体中文[。.]?\s*)?/
+let zhPromptPromise: Promise<Tensor | null> | null = null
+let zhPromptPipe: AsrPipe | null = null
 
 interface SpeechWorkerMessage {
   type: 'init' | 'transcribe'
@@ -26,6 +42,8 @@ function configure(rootUrl: string): void {
   if (configuredRoot === rootUrl) return
   configuredRoot = rootUrl
   pipePromise = null
+  zhPromptPromise = null
+  zhPromptPipe = null
   env.allowLocalModels = true
   env.localModelPath = rootUrl
   env.allowRemoteModels = false
@@ -67,19 +85,67 @@ async function loadPipe(rootUrl: string): Promise<AsrPipe> {
   return pipePromise
 }
 
+function chinesePrompt(pipe: AsrPipe): Promise<Tensor | null> {
+  if (zhPromptPipe !== pipe) {
+    zhPromptPipe = pipe
+    zhPromptPromise = buildChinesePrompt(pipe)
+  }
+  return zhPromptPromise ?? Promise.resolve(null)
+}
+
+async function buildChinesePrompt(pipe: AsrPipe): Promise<Tensor | null> {
+  const tokenizer = pipe.tokenizer
+  const config = pipe.model?.generation_config
+  if (!tokenizer?.encode || !config) return null
+  const start = config.decoder_start_token_id
+  const lang = config.lang_to_id?.['<|zh|>']
+  const task = config.task_to_id?.transcribe
+  const noTimestamps = config.no_timestamps_token_id
+  if (
+    typeof start !== 'number' ||
+    typeof lang !== 'number' ||
+    typeof task !== 'number' ||
+    typeof noTimestamps !== 'number'
+  ) {
+    return null
+  }
+  const encoded = tokenizer.encode(ZH_PROMPT_TEXT, { add_special_tokens: false })
+  const promptIds: number[] = []
+  for (let index = 0; index < encoded.length; index += 1) {
+    const token = Number(encoded[index])
+    if (Number.isFinite(token)) promptIds.push(token)
+  }
+  if (promptIds.length === 0) return null
+  const ids = [start, lang, task, noTimestamps, ...promptIds]
+  return new Tensor('int64', BigInt64Array.from(ids, (value) => BigInt(value)), [1, ids.length])
+}
+
+function cleanTranscript(text: string, hasPrompt: boolean, chinese: boolean): string {
+  const trimmed = hasPrompt ? text.trim().replace(ZH_PROMPT_PREFIX, '').trim() : text.trim()
+  if (!chinese) return trimmed
+  return trimmed
+    .replace(/([\u4e00-\u9fff])\s*,\s*/g, '$1，')
+    .replace(/([\u4e00-\u9fff])\s*\?/g, '$1？')
+    .replace(/([\u4e00-\u9fff])\s*!/g, '$1！')
+}
+
 async function transcribe(
   pipe: AsrPipe,
   audio: Float32Array,
   language: 'chinese' | 'english',
 ): Promise<string> {
+  const prompt = language === 'chinese' ? await chinesePrompt(pipe) : null
   const out = await pipe(audio, {
     language,
     task: 'transcribe',
     temperature: 0,
     do_sample: false,
+    // Greedy Whisper can loop on noisy short clips; cap repeated n-grams.
+    no_repeat_ngram_size: 4,
+    ...(prompt ? { decoder_input_ids: prompt } : {}),
   })
   const first = Array.isArray(out) ? out[0] : out
-  return (first?.text ?? '').trim()
+  return cleanTranscript(first?.text ?? '', prompt !== null, language === 'chinese')
 }
 
 self.onmessage = (event: MessageEvent<SpeechWorkerMessage>) => {

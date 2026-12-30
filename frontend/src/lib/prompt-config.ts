@@ -14,6 +14,7 @@ export interface PromptConfig {
   background_reflect_system?: string
   quick_reply_note: string
   continue_cue: string
+  quick_correction_cue: string
   supplement_note?: string
   revision_note_leak: string
   revision_note_revise: string

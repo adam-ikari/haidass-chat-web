@@ -5,10 +5,13 @@ import {
   Brain,
   ChevronDown,
   ChevronRight,
+  Hourglass,
   Lightbulb,
+  MessageSquarePlus,
   ShieldCheck,
   Sparkles,
   Workflow,
+  Zap,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -128,6 +131,24 @@ const KIND_STYLE: Record<
   ThoughtTraceKind,
   { icon: typeof Workflow; node: string; card: string; badge: string }
 > = {
+  duplex: {
+    icon: MessageSquarePlus,
+    node: 'border-primary/40 bg-primary/10 text-primary',
+    card: 'border-primary/20 bg-primary/[0.04]',
+    badge: 'border-primary/25 bg-primary/10 text-foreground',
+  },
+  fast: {
+    icon: Zap,
+    node: 'border-primary/50 bg-primary text-primary-foreground',
+    card: 'border-primary/20 bg-primary/[0.05]',
+    badge: 'border-primary/25 bg-primary/10 text-foreground',
+  },
+  slow: {
+    icon: Hourglass,
+    node: 'border-border bg-secondary text-secondary-foreground',
+    card: 'border-border bg-background/70',
+    badge: 'border-border bg-secondary text-secondary-foreground',
+  },
   jev: {
     icon: Workflow,
     node: 'border-primary/40 bg-primary text-primary-foreground',
@@ -158,6 +179,7 @@ function ThoughtLeaf({ node }: { node: ThoughtNode }) {
   const kind: ThoughtTraceKind = node.kind === 'root' ? 'thought' : node.kind
   const style = KIND_STYLE[kind] ?? KIND_STYLE.thought
   const Icon = style.icon
+  const running = node.pending || node.status === 'running'
   return (
     <div
       className={cn(
@@ -184,11 +206,21 @@ function ThoughtLeaf({ node }: { node: ThoughtNode }) {
         >
           {node.label}
         </span>
-        {node.pending ? (
+        {running ? (
           <span
             className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse"
             aria-hidden="true"
           />
+        ) : null}
+        {node.parallel ? (
+          <span className="rounded-md border border-dashed border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            {copy.traceParallel}
+          </span>
+        ) : null}
+        {typeof node.durationMs === 'number' ? (
+          <span className="rounded-md border border-border/70 bg-background px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+            {copy.traceElapsed(Math.round(node.durationMs))}
+          </span>
         ) : null}
       </div>
       <p
@@ -209,7 +241,7 @@ function ThoughtLeaf({ node }: { node: ThoughtNode }) {
 }
 
 function containsPending(node: ThoughtNode): boolean {
-  return !!node.pending || node.children.some(containsPending)
+  return !!node.pending || node.status === 'running' || node.children.some(containsPending)
 }
 
 function ThoughtBranch({

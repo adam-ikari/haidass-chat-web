@@ -13,6 +13,9 @@ export interface ThoughtNode {
   text?: string
   meta?: string
   pending?: boolean
+  parallel?: boolean
+  durationMs?: number
+  status?: ThoughtTraceEntry['status']
   children: ThoughtNode[]
 }
 
@@ -27,14 +30,6 @@ export interface ThoughtForestInput {
   mindActive: boolean
 }
 
-const KIND_ORDER: ThoughtTraceKind[] = ['jev', 'thought', 'verify', 'mind']
-const KIND_LABEL: Record<ThoughtTraceKind, string> = {
-  jev: copy.traceKindJev,
-  thought: copy.traceKindThought,
-  verify: copy.traceKindVerify,
-  mind: copy.traceKindMind,
-}
-
 function leaf(entry: ThoughtTraceEntry, pending = false): ThoughtNode {
   return {
     id: entry.id,
@@ -42,36 +37,18 @@ function leaf(entry: ThoughtTraceEntry, pending = false): ThoughtNode {
     kind: entry.kind,
     text: entry.text,
     meta: entry.meta,
-    pending,
+    pending: pending || entry.status === 'running',
+    parallel: entry.parallel,
+    durationMs: entry.durationMs,
+    status: entry.status,
     children: [],
   }
 }
 
-function groupedBranches(
-  prefix: string,
-  entries: ThoughtTraceEntry[],
-  pendingThought?: ThoughtNode,
-): ThoughtNode[] {
-  const groups = new Map<ThoughtTraceKind, ThoughtNode[]>()
-  const add = (kind: ThoughtTraceKind, node: ThoughtNode) => {
-    const list = groups.get(kind)
-    if (list) list.push(node)
-    else groups.set(kind, [node])
-  }
-  for (const entry of entries) add(entry.kind, leaf(entry))
-  if (pendingThought) add(pendingThought.kind as ThoughtTraceKind, pendingThought)
-  return KIND_ORDER.flatMap((kind) => {
-    const children = groups.get(kind)
-    if (!children?.length) return []
-    return [
-      {
-        id: `${prefix}:branch:${kind}`,
-        label: KIND_LABEL[kind],
-        kind,
-        children,
-      },
-    ]
-  })
+function timeline(entries: ThoughtTraceEntry[], pendingThought?: ThoughtNode): ThoughtNode[] {
+  const nodes = entries.map((entry) => leaf(entry))
+  if (pendingThought) nodes.push(pendingThought)
+  return nodes
 }
 
 function messagePreview(content: string): string {
@@ -114,7 +91,7 @@ export function buildThoughtForest(input: ThoughtForestInput): ThoughtNode[] {
       id: `message:${message.id}`,
       label: preview ? `${copy.thoughtRootReply} · ${preview}` : copy.thoughtRootReply,
       kind: 'root',
-      children: groupedBranches(`message:${message.id}`, entries),
+      children: timeline(entries),
     })
   }
 
@@ -126,7 +103,7 @@ export function buildThoughtForest(input: ThoughtForestInput): ThoughtNode[] {
       id: 'history:root',
       label: copy.thoughtRootHistory,
       kind: 'root',
-      children: groupedBranches('history', orphanEntries),
+      children: timeline(orphanEntries),
     })
   }
 
@@ -183,7 +160,7 @@ export function buildThoughtForest(input: ThoughtForestInput): ThoughtNode[] {
           children: [],
         }
       : undefined
-  const pendingBranches = groupedBranches('pending', input.pendingTrace, pendingThought)
+  const pendingBranches = timeline(input.pendingTrace, pendingThought)
   if (pendingBranches.length) {
     roots.push({
       id: 'pending:root',
