@@ -59,8 +59,11 @@ export function loadDebugTraceMap(): Record<string, DebugTraceEntry[]> {
 export function saveDebugTrace(
   messageId: string,
   entries: DebugTraceEntry[],
+  baseMap: Record<string, DebugTraceEntry[]> = {},
 ): Record<string, DebugTraceEntry[]> {
-  const map = loadDebugTraceMap()
+  // Keep entries already held in memory even when storage is disabled or
+  // full, so a failed write cannot drop earlier turns on the next save.
+  const map = { ...loadDebugTraceMap(), ...baseMap }
   if (!messageId || entries.length === 0) return map
   map[messageId] = entries
   try {

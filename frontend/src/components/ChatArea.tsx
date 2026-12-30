@@ -1,5 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowDown, Brain, Sparkles } from 'lucide-react'
+import {
+  AlertCircle,
+  ArrowDown,
+  Brain,
+  Lightbulb,
+  ShieldCheck,
+  Sparkles,
+  Workflow,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { LANG } from '@/lib/config'
@@ -118,10 +126,41 @@ interface ThoughtEntry {
   pending?: boolean
 }
 
-function entryBadge(kind: ThoughtEntry['kind']): string {
-  if (kind === 'jev') return 'border-primary/30 bg-primary/10 text-foreground'
-  if (kind === 'verify') return 'border-border bg-secondary text-secondary-foreground'
-  return 'border-dashed border-border bg-background/60 text-muted-foreground'
+const KIND_STYLE: Record<
+  ThoughtEntry['kind'],
+  { icon: typeof Workflow; node: string; card: string; badge: string; line: string; dot: string }
+> = {
+  jev: {
+    icon: Workflow,
+    node: 'border-primary/40 bg-primary text-primary-foreground',
+    card: 'border-primary/20 bg-primary/[0.04]',
+    badge: 'border-primary/25 bg-primary/10 text-foreground',
+    line: 'bg-primary/20',
+    dot: 'bg-primary',
+  },
+  thought: {
+    icon: Lightbulb,
+    node: 'border-dashed border-border bg-background text-muted-foreground',
+    card: 'border-dashed border-border bg-background/60 text-muted-foreground',
+    badge: 'border-dashed border-border bg-background/60 text-muted-foreground',
+    line: 'bg-border',
+    dot: 'border border-dashed border-muted-foreground/60 bg-background',
+  },
+  verify: {
+    icon: ShieldCheck,
+    node: 'border-border bg-secondary text-secondary-foreground',
+    card: 'border-border bg-background/70',
+    badge: 'border-border bg-secondary text-secondary-foreground',
+    line: 'bg-border',
+    dot: 'bg-secondary-foreground/60',
+  },
+}
+
+const KIND_ORDER: ThoughtEntry['kind'][] = ['jev', 'thought', 'verify']
+const KIND_LABEL: Record<ThoughtEntry['kind'], string> = {
+  jev: copy.traceKindJev,
+  thought: copy.traceKindThought,
+  verify: copy.traceKindVerify,
 }
 
 function ThoughtPanel({
@@ -138,6 +177,8 @@ function ThoughtPanel({
   const scrollRef = useRef<HTMLDivElement>(null)
   const showPendingInner = innerActive || pendingInner.length > 0
   const total = entries.length + (showPendingInner ? 1 : 0)
+  const counts: Record<ThoughtEntry['kind'], number> = { jev: 0, thought: 0, verify: 0 }
+  for (const entry of entries) counts[entry.kind] = (counts[entry.kind] ?? 0) + 1
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
@@ -149,76 +190,155 @@ function ThoughtPanel({
       data-inner-activity="true"
       className={cn('flex min-h-0 shrink-0 flex-col bg-muted/20', className)}
     >
-      <header className="flex shrink-0 items-center gap-1.5 border-b border-border px-3.5 py-2.5 text-xs font-medium text-muted-foreground">
-        <Brain className="size-3.5" aria-hidden="true" />
-        <span>{copy.innerActivityLabel}</span>
+      <header className="flex shrink-0 items-center gap-2 border-b border-border bg-background/40 px-3.5 py-2.5">
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground">
+          <Brain className="size-3.5" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+          {copy.innerActivityLabel}
+        </span>
         {total > 0 ? (
-          <span className="ml-auto tabular-nums opacity-70">{total}</span>
+          <div className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-muted-foreground">
+            {KIND_ORDER.map((kind) => {
+              const count = counts[kind]
+              if (!count) return null
+              return (
+                <span
+                  key={kind}
+                  title={KIND_LABEL[kind]}
+                  className="inline-flex h-5 items-center gap-1 rounded-full border border-border bg-background px-1.5"
+                >
+                  <span className={cn('size-1.5 rounded-full', KIND_STYLE[kind].dot)} aria-hidden="true" />
+                  {count}
+                </span>
+              )
+            })}
+            {showPendingInner ? (
+              <span
+                title={copy.thinking}
+                className="inline-flex h-5 items-center gap-1 rounded-full border border-dashed border-border bg-background px-1.5"
+              >
+                <Sparkles className="size-2.5 motion-safe:animate-pulse" aria-hidden="true" />
+              </span>
+            ) : null}
+          </div>
         ) : null}
       </header>
       <div
         ref={scrollRef}
-        className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain px-3.5 py-3"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 py-3"
       >
-        {entries.map((entry, index) => (
-          <article key={entry.id} className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span className="tabular-nums">#{index + 1}</span>
-              <span
-                className={cn(
-                  'rounded-md border px-1.5 py-0.5 font-medium',
-                  entryBadge(entry.kind),
-                )}
-              >
-                {entry.label}
-              </span>
-            </div>
-            <div
-              className={cn(
-                'rounded-xl border bg-background/50 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]',
-                entry.kind === 'thought' ? 'border-dashed text-muted-foreground' : 'border-border text-foreground',
-              )}
-            >
-              {entry.text}
-            </div>
-            {entry.meta ? (
-              <p className="px-1 text-[11px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-                {entry.meta}
-              </p>
-            ) : null}
-          </article>
-        ))}
-        {showPendingInner ? (
-          <article className="flex flex-col gap-1" data-inner-pending="true">
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span className="tabular-nums">#{entries.length + 1}</span>
-              <span className="rounded-md border border-dashed border-border bg-background/60 px-1.5 py-0.5 font-medium">
-                {copy.thinking}
-              </span>
-            </div>
-            <div className="rounded-xl border border-dashed border-border bg-background/50 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
-              {pendingInner ? (
-                <>
-                  {pendingInner}
-                  <span
-                    className="ml-0.5 inline-block h-3.5 w-1 translate-y-0.5 bg-current motion-safe:animate-pulse"
-                    aria-hidden="true"
-                  />
-                </>
-              ) : (
-                <span className="inline-flex items-center gap-2">
-                  <Sparkles className="size-3.5 motion-safe:animate-pulse" aria-hidden="true" />
-                  {copy.thinking}
-                </span>
-              )}
-            </div>
-          </article>
-        ) : null}
         {total === 0 ? (
-          <p className="px-1 text-xs leading-relaxed text-muted-foreground">
-            {copy.innerActivityEmpty}
-          </p>
-        ) : null}
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background/40 px-4 py-8 text-center">
+            <span className="flex size-8 items-center justify-center rounded-full border border-dashed border-border bg-background text-muted-foreground">
+              <Brain className="size-4" aria-hidden="true" />
+            </span>
+            <p className="text-xs leading-relaxed text-muted-foreground">{copy.innerActivityEmpty}</p>
+          </div>
+        ) : (
+          <ol className="relative flex flex-col gap-3" data-thought-timeline="true">
+            {entries.map((entry, index) => {
+              const style = KIND_STYLE[entry.kind] ?? KIND_STYLE.thought
+              const Icon = style.icon
+              const hasNext = index < entries.length - 1 || showPendingInner
+              return (
+                <li key={entry.id} className="relative flex gap-2.5">
+                  <div className="relative flex w-5 shrink-0 justify-center">
+                    <span
+                      className={cn(
+                        'relative z-10 mt-0.5 flex size-5 items-center justify-center rounded-full border shadow-xs',
+                        style.node,
+                      )}
+                    >
+                      <Icon className="size-3" aria-hidden="true" />
+                    </span>
+                    {hasNext ? (
+                      <span
+                        className={cn(
+                          'absolute top-5 bottom-[-16px] left-1/2 w-px -translate-x-1/2',
+                          style.line,
+                        )}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </div>
+                  <div
+                    className={cn(
+                      'min-w-0 flex-1 rounded-xl border px-3 py-2',
+                      style.card,
+                      entry.pending && 'border-primary/30',
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'rounded-md border px-1.5 py-0.5 text-[10px] font-medium',
+                          style.badge,
+                        )}
+                      >
+                        {entry.label}
+                      </span>
+                      {entry.pending ? (
+                        <span className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" aria-hidden="true" />
+                      ) : null}
+                      <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
+                        #{index + 1}
+                      </span>
+                    </div>
+                    <p
+                      className={cn(
+                        'mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]',
+                        entry.kind === 'thought' ? 'text-muted-foreground' : 'text-foreground',
+                      )}
+                    >
+                      {entry.text}
+                    </p>
+                    {entry.meta ? (
+                      <p className="mt-2 rounded-md border border-border/60 bg-background/60 px-2 py-1 font-mono text-[10px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                        {entry.meta}
+                      </p>
+                    ) : null}
+                  </div>
+                </li>
+              )
+            })}
+            {showPendingInner ? (
+              <li className="relative flex gap-2.5" data-inner-pending="true">
+                <div className="relative flex w-5 shrink-0 justify-center">
+                  <span className="relative z-10 mt-0.5 flex size-5 items-center justify-center rounded-full border border-dashed border-primary/40 bg-primary/10 text-primary">
+                    <Sparkles className="size-3 motion-safe:animate-pulse" aria-hidden="true" />
+                  </span>
+                </div>
+                <div className="min-w-0 flex-1 rounded-xl border border-dashed border-primary/30 bg-background/60 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-md border border-dashed border-border bg-background/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      {copy.traceKindThought}
+                    </span>
+                    <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
+                      #{entries.length + 1}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+                    {pendingInner ? (
+                      <>
+                        {pendingInner}
+                        <span
+                          className="ml-0.5 inline-block h-3.5 w-1 translate-y-0.5 bg-current motion-safe:animate-pulse"
+                          aria-hidden="true"
+                        />
+                      </>
+                    ) : (
+                      <span className="inline-flex items-center gap-2">
+                        <Sparkles className="size-3.5 motion-safe:animate-pulse" aria-hidden="true" />
+                        {copy.thinking}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </li>
+            ) : null}
+          </ol>
+        )}
       </div>
     </aside>
   )
@@ -233,30 +353,30 @@ export function ThoughtSidebar({ className }: { className?: string }) {
   const innerActive = useChatStore((s) => s.innerActive)
   const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
   if (!debugShowInner) return null
+  const toEntry = (entry: DebugTraceEntry, pending = false): ThoughtEntry => ({
+    id: entry.id,
+    kind: entry.kind,
+    label: entry.label,
+    text: entry.text,
+    meta: entry.meta,
+    pending,
+  })
+  const messageIds = new Set(messages.map((m) => m.id))
+  const fromMessages = messages.flatMap((m): ThoughtEntry[] => {
+    if (m.role !== 'assistant') return []
+    const trace = debugTraceMap[m.id]
+    if (trace?.length) return trace.map((entry) => toEntry(entry))
+    return innerMap[m.id]
+      ? [{ id: `inner-${m.id}`, kind: 'thought', label: copy.traceKindThought, text: innerMap[m.id] }]
+      : []
+  })
+  const orphanTraces = Object.entries(debugTraceMap)
+    .filter(([id]) => !messageIds.has(id))
+    .flatMap(([, trace]) => trace.map((entry) => toEntry(entry)))
   const thoughts: ThoughtEntry[] = [
-    ...Object.values(debugTraceMap).flatMap((trace) =>
-      trace.map((entry) => ({
-        id: entry.id,
-        kind: entry.kind,
-        label: entry.label,
-        text: entry.text,
-        meta: entry.meta,
-      })),
-    ),
-    ...messages.flatMap((m): ThoughtEntry[] => {
-      if (m.role !== 'assistant' || debugTraceMap[m.id]) return []
-      return innerMap[m.id]
-        ? [{ id: `inner-${m.id}`, kind: 'thought', label: copy.innerActivityLabel, text: innerMap[m.id] }]
-        : []
-    }),
-    ...pendingTrace.map((entry) => ({
-      id: entry.id,
-      kind: entry.kind,
-      label: entry.label,
-      text: entry.text,
-      meta: entry.meta,
-      pending: true,
-    })),
+    ...fromMessages,
+    ...orphanTraces,
+    ...pendingTrace.map((entry) => toEntry(entry, true)),
   ]
   return (
     <ThoughtPanel

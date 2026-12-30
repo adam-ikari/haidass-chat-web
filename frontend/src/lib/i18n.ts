@@ -176,6 +176,9 @@ export interface Copy {
   debugInnerOff: string
   innerActivityLabel: string
   innerActivityEmpty: string
+  traceKindJev: string
+  traceKindThought: string
+  traceKindVerify: string
   traceJevTurnDecision: string
   traceJevQuickVerdict: string
   traceJevFullVerdict: string
@@ -473,6 +476,9 @@ const zhResources = {
   debugInnerOff: '关闭显示',
   innerActivityLabel: '思维链 · 调试',
   innerActivityEmpty: '暂无思维链记录',
+  traceKindJev: '路由与裁决',
+  traceKindThought: '私有思考',
+  traceKindVerify: '回答校验',
   traceJevTurnDecision: 'JEV · 回合决策',
   traceJevQuickVerdict: 'JEV · 快答裁决',
   traceJevFullVerdict: 'JEV · 完整回复裁决',
@@ -770,6 +776,9 @@ const enResources = {
   debugInnerOff: 'Off',
   innerActivityLabel: 'Chain of thought · debug',
   innerActivityEmpty: 'No chain of thought yet',
+  traceKindJev: 'Routing & verdicts',
+  traceKindThought: 'Private thought',
+  traceKindVerify: 'Answer check',
   traceJevTurnDecision: 'JEV · turn decision',
   traceJevQuickVerdict: 'JEV · quick verdict',
   traceJevFullVerdict: 'JEV · full answer verdict',

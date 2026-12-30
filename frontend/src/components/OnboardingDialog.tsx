@@ -62,7 +62,7 @@ function SwitchRow({
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
       </div>
       <Switch
-        checked={checked}
+        checked={checked && !disabled}
         disabled={disabled}
         onCheckedChange={() => onToggle()}
         aria-label={label}

@@ -1279,7 +1279,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         turnTrace.push(makeTraceEntry('thought', copy.tracePrivateThought, liveThought))
       }
       if (turnTrace.length > 0) {
-        const nextTraceMap = saveDebugTrace(messageId, turnTrace)
+        const nextTraceMap = saveDebugTrace(messageId, turnTrace, get().debugTraceMap)
         set({ debugTraceMap: nextTraceMap, pendingTrace: [] })
         return nextTraceMap
       }
@@ -1341,7 +1341,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         decision.route === 'calc' || decision.route === 'code_calc'
           ? evaluateMathRequest(content)
           : null
-      if (decision.route === 'code_calc') {
+      const needsCalcModel =
+        decision.route === 'code_calc' || (decision.route === 'calc' && !localCalc)
+      if (needsCalcModel) {
         const status = await getSmallModelStatus(CALC_MODEL)
         if (!status.cached) {
           cancelSpeech()
@@ -1376,6 +1378,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             return localCalc ? buildCalculationBlock(localCalc) : ''
           }
         })()
+        if (decision.route === 'calc') {
+          // Simple calc requests parsed locally answer immediately; natural
+          // arithmetic that the parser cannot evaluate must finish the local
+          // calculation model before any draft is shown, so drafts and the
+          // final reply are grounded in the same verified fact.
+          const calcFact = await calcTask
+          calcTask = null
+          if (calcFact) factsBlock = calcFact
+        }
       } else if (decision.route === 'calc') {
         if (localCalc) {
           factsBlock = buildCalculationBlock(localCalc)
