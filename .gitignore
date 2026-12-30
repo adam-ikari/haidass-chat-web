@@ -4,6 +4,7 @@ web/model-zh/
 web/model-embed-zh/
 web/model-embed-en/
 engine/target/
+runtime-core/target/
 __pycache__/
 
 web/

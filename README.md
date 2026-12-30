@@ -107,6 +107,7 @@ cd frontend && npm run dev
 ```
 engine/                  Rust 推理引擎 crate（wasm32 SIMD128）
   src/lib.rs             Haidass 前向推理
+runtime-core/            平台无关 Rust 运行时核心（协议/trait/turn 状态/提交/指标）
 frontend/                React + Vite + Tailwind + shadcn/ui 前端
   public/haidass_engine.wasm   WASM 构建产物
   public/manifest.webmanifest  PWA manifest（图标在 public/icons/）
