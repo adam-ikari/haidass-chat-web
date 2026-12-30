@@ -6,12 +6,18 @@ import {
   createProject,
   createProjectRecord,
   exportEncryptedBackup,
+  exportIdentityBackup,
+  exportPublicIdentity,
   generateMemberIdentity,
+  importProjectState,
+  memberFromIdentity,
   mergeProjectRecords,
   mergeRemoteState,
+  parsePublicIdentity,
   readProjectRecord,
   removeProjectMember,
   restoreEncryptedBackup,
+  restoreIdentityBackup,
   rotateProjectKeys,
   unlockEpochKeys,
   verifyManifestHistory,
@@ -107,6 +113,10 @@ test('removing a member rotates the epoch key and rejects their new records', as
   const newRecord = await createProjectRecord(owner, next, '新纪元内容', 6000)
   assert.equal(await readProjectRecord(owner, next, newRecord), '新纪元内容')
   await assert.rejects(() => readProjectRecord(alice, next, newRecord), /epoch key/)
+
+  const staleRemote = { ...next, records: [aliceStaleRecord] }
+  const mergedAfterRevoke = await mergeRemoteState(next, owner, staleRemote)
+  assert.equal(mergedAfterRevoke.records.length, 0)
 })
 
 test('key rotation keeps old history readable and creates a new epoch key', async () => {
@@ -152,7 +162,13 @@ test('remote state merge advances manifests and preserves local records', async 
   assert.equal(await readProjectRecord(owner, merged, localRecord), '本地已有')
   assert.equal(await readProjectRecord(owner, merged, remoteRecord), '远端新增')
 
-  await assert.rejects(() => mergeRemoteState(remoteWithRecord, owner, localState), /history|older/)
+  const staleRecord = await createProjectRecord(alice, localState, '旧纪元远端记录', 6000)
+  const staleRemote = { ...localState, records: [staleRecord] }
+  const mergedStale = await mergeRemoteState(remoteWithRecord, owner, staleRemote)
+  assert.equal(mergedStale.manifest.manifest.epoch, 3)
+  assert.equal(mergedStale.records.length, 3)
+  assert.equal(await readProjectRecord(owner, mergedStale, staleRecord), '旧纪元远端记录')
+  assert.equal(await readProjectRecord(owner, mergedStale, remoteRecord), '远端新增')
 })
 
 test('encrypted backup round-trips and rejects wrong passphrase or tampering', async () => {
@@ -191,3 +207,42 @@ test('manifest rollback and broken chain are rejected', async () => {
   }
   await assert.rejects(() => verifyManifestHistory(broken.manifests), /chain|epoch/)
 })
+
+test('public package and encrypted identity backup support joining without exposing private keys', async () => {
+  const owner = await generateMemberIdentity()
+  const member = await generateMemberIdentity()
+  const initial = await createProject(owner, '加入测试', 1000)
+  const earlyRecord = await createProjectRecord(owner, initial, '加入前记录', 1500)
+  const initialWithRecord = (await mergeProjectRecords(owner, initial, [earlyRecord])).state
+
+  const publicPackage = await exportPublicIdentity(member)
+  assert.equal(publicPackage.includes(member.signingPrivateKey.d ?? 'PRIVATE'), false)
+  const parsed = await parsePublicIdentity(publicPackage)
+  assert.equal((await memberFromIdentity(parsed, 'member', 1)).id, member.id)
+  await assert.rejects(
+    () => parsePublicIdentity(publicPackage.replace('"signingKey":{', `"signingKey":{"d":"x",`)),
+    /private|package/,
+  )
+
+  const joined = await addProjectMember(owner, initialWithRecord, parsed, 2000)
+  const transfer = JSON.parse(JSON.stringify(joined)) as ProjectState
+  const memberState = await importProjectState(member, transfer)
+  assert.equal(memberState.manifest.manifest.members.length, 2)
+  await assert.rejects(() => readProjectRecord(member, memberState, earlyRecord), /epoch key/)
+  const memberRecord = await createProjectRecord(member, memberState, '成员加入后记录', 3000)
+  assert.equal(await readProjectRecord(owner, joined, memberRecord), '成员加入后记录')
+
+  const ownerMerged = await importProjectState(owner, { ...memberState, records: [memberRecord] }, joined)
+  assert.equal(ownerMerged.records.length, 2)
+  assert.equal(await readProjectRecord(owner, ownerMerged, memberRecord), '成员加入后记录')
+
+  const identityBackup = await exportIdentityBackup(member, 'identity passphrase')
+  assert.equal(identityBackup.includes(member.signingPrivateKey.d ?? 'PRIVATE'), false)
+  const restoredIdentity = await restoreIdentityBackup(identityBackup, 'identity passphrase')
+  assert.equal(restoredIdentity.id, member.id)
+  await assert.rejects(
+    () => restoreIdentityBackup(identityBackup, 'wrong passphrase'),
+    /decrypt failed/,
+  )
+})
+

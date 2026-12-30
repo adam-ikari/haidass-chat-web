@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-30T04:20:23.933Z._
+_Auto-generated. Last updated 2026-12-30T04:32:05.327Z._
 
 - [first-run-onboarding](pages/first-run-onboarding.md) — category: decision | tags: [onboarding, download, knowledge, permissions] | ## 首次下载
 - [frontend-webgpu-duplex](pages/frontend-webgpu-duplex.md) — category: decision | tags: [react, webgpu, zustand, duplex, persistence] | ## 前端架构与界面

@@ -52,6 +52,7 @@ import {
 } from '@/lib/vision'
 import type { ProactiveFrequency } from '@/lib/proactive'
 import { useChatStore } from '@/store/useChatStore'
+import { ProjectSection } from '@/components/ProjectSection'
 
 const copy = COPY[LANG]
 
@@ -1382,6 +1383,7 @@ function SettingsForm() {
         </div>
       </div>
 
+      <ProjectSection />
       <KnowledgeSection />
       <SpeechSection />
       <SmallModelSection />

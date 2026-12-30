@@ -12,6 +12,8 @@ const KEY_VERSION = 'w1'
 const BACKUP_VERSION = 1
 const BACKUP_ITERATIONS = 210_000
 const BACKUP_AAD = 'small-talk-project-backup-v1'
+const IDENTITY_BACKUP_AAD = 'small-talk-project-identity-v1'
+const MEMBER_PACKAGE_KIND = 'small-talk-project-member'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -257,6 +259,60 @@ export async function memberFromIdentity(
     ...publicKeys,
     addedAt,
   }
+}
+
+async function verifyLocalIdentity(identity: LocalIdentity): Promise<void> {
+  if (!identity || typeof identity.id !== 'string') throw new Error('invalid identity')
+  if (!hasPrivatePart(identity.signingPrivateKey) || !hasPrivatePart(identity.agreementPrivateKey)) {
+    throw new Error('identity private keys missing')
+  }
+  if (
+    canonicalJson(publicJwk(identity.signingPrivateKey)) !== canonicalJson(publicJwk(identity.signingKey)) ||
+    canonicalJson(publicJwk(identity.agreementPrivateKey)) !== canonicalJson(publicJwk(identity.agreementKey))
+  ) {
+    throw new Error('identity key mismatch')
+  }
+  if ((await memberIdFromPublicKey(identity.signingKey)) !== identity.id) {
+    throw new Error('identity id mismatch')
+  }
+}
+
+export async function exportPublicIdentity(identity: PublicIdentity): Promise<string> {
+  const publicKeys = await publicIdentityOf(identity)
+  return JSON.stringify({
+    kind: MEMBER_PACKAGE_KIND,
+    version: PROJECT_VERSION,
+    id: await memberIdFromPublicKey(publicKeys.signingKey),
+    signingKey: publicKeys.signingKey,
+    agreementKey: publicKeys.agreementKey,
+  })
+}
+
+export async function parsePublicIdentity(input: string): Promise<PublicIdentity> {
+  let parsed: {
+    kind?: unknown
+    version?: unknown
+    id?: unknown
+    signingKey?: JsonWebKey
+    agreementKey?: JsonWebKey
+  }
+  try {
+    parsed = JSON.parse(input) as typeof parsed
+  } catch {
+    throw new Error('invalid member package')
+  }
+  if (parsed.kind !== MEMBER_PACKAGE_KIND || parsed.version !== PROJECT_VERSION) {
+    throw new Error('unsupported member package')
+  }
+  if (!parsed.signingKey || !parsed.agreementKey) throw new Error('member package keys missing')
+  if (hasPrivatePart(parsed.signingKey) || hasPrivatePart(parsed.agreementKey)) {
+    throw new Error('member package contains private key material')
+  }
+  const signingKey = publicJwk(parsed.signingKey)
+  const agreementKey = publicJwk(parsed.agreementKey)
+  const id = await memberIdFromPublicKey(signingKey)
+  if (parsed.id !== id) throw new Error('member package id mismatch')
+  return { signingKey, agreementKey }
 }
 
 async function verifyMember(member: ProjectMember): Promise<void> {
@@ -725,10 +781,18 @@ export async function mergeRemoteState(
     (signed) => signed.manifestHash === local.manifest.manifestHash,
   )
   if (localIndex < 0) {
-    if (remoteCurrent.manifest.epoch < local.manifest.manifest.epoch) {
-      throw new Error('remote state is older than local')
+    const remoteInLocal = local.manifests.findIndex(
+      (signed) => signed.manifestHash === remoteCurrent.manifestHash,
+    )
+    if (remoteInLocal < 0) {
+      throw new Error('remote manifest history does not extend local state')
     }
-    throw new Error('remote manifest history does not extend local state')
+    const prefixMatches = remote.manifests.every(
+      (signed, index) => local.manifests[index]?.manifestHash === signed.manifestHash,
+    )
+    if (!prefixMatches) throw new Error('remote manifest history does not match local history')
+    const merged = await mergeProjectRecords(identity, local, remote.records)
+    return merged.state
   }
   if (remoteCurrent.manifest.epoch === local.manifest.manifest.epoch) {
     const merged = await mergeProjectRecords(identity, local, remote.records)
@@ -747,20 +811,8 @@ export async function mergeRemoteState(
   return remoteMerge.state
 }
 
-export async function exportEncryptedBackup(
-  identity: LocalIdentity,
-  state: ProjectState,
-  passphrase: string,
-): Promise<string> {
+async function encryptPayload(payload: string, passphrase: string, aad: string): Promise<string> {
   if (!passphrase) throw new Error('passphrase required')
-  await verifyManifestHistory(state.manifests)
-  if (
-    state.manifests[state.manifests.length - 1]?.manifestHash !== state.manifest.manifestHash ||
-    (await verifySignedManifest(state.manifest)).projectId !== state.manifest.manifest.projectId
-  ) {
-    throw new Error('state manifest is not the current manifest')
-  }
-  const payload = JSON.stringify({ version: BACKUP_VERSION, identity, state })
   const salt = randomBytes(16)
   const iv = randomBytes(12)
   const baseKey = await subtle().importKey(
@@ -781,7 +833,7 @@ export async function exportEncryptedBackup(
     {
       name: 'AES-GCM',
       iv: iv as BufferSource,
-      additionalData: encoder.encode(BACKUP_AAD) as BufferSource,
+      additionalData: encoder.encode(aad) as BufferSource,
     },
     key,
     encoder.encode(payload),
@@ -800,10 +852,7 @@ export async function exportEncryptedBackup(
   return JSON.stringify(envelope)
 }
 
-export async function restoreEncryptedBackup(
-  backup: string,
-  passphrase: string,
-): Promise<{ identity: LocalIdentity; state: ProjectState }> {
+async function decryptPayload(backup: string, passphrase: string, aad: string): Promise<string> {
   if (!passphrase) throw new Error('passphrase required')
   let envelope: BackupEnvelope
   try {
@@ -837,28 +886,123 @@ export async function restoreEncryptedBackup(
     false,
     ['decrypt'],
   )
-  let plaintext: string
   try {
     const decrypted = await subtle().decrypt(
       {
         name: 'AES-GCM',
         iv: iv as BufferSource,
-        additionalData: encoder.encode(BACKUP_AAD) as BufferSource,
+        additionalData: encoder.encode(aad) as BufferSource,
       },
       key,
       base64ToBytes(envelope.ciphertext) as BufferSource,
     )
-    plaintext = decoder.decode(decrypted)
+    return decoder.decode(decrypted)
   } catch {
     throw new Error('backup decrypt failed')
   }
-  const parsed = JSON.parse(plaintext) as { version: number; identity: LocalIdentity; state: ProjectState }
+}
+
+export async function exportIdentityBackup(
+  identity: LocalIdentity,
+  passphrase: string,
+): Promise<string> {
+  await verifyLocalIdentity(identity)
+  return encryptPayload(
+    JSON.stringify({ version: BACKUP_VERSION, identity }),
+    passphrase,
+    IDENTITY_BACKUP_AAD,
+  )
+}
+
+export async function restoreIdentityBackup(
+  backup: string,
+  passphrase: string,
+): Promise<LocalIdentity> {
+  const plaintext = await decryptPayload(backup, passphrase, IDENTITY_BACKUP_AAD)
+  let parsed: { version?: number; identity?: LocalIdentity }
+  try {
+    parsed = JSON.parse(plaintext) as typeof parsed
+  } catch {
+    throw new Error('invalid identity backup content')
+  }
+  if (parsed.version !== BACKUP_VERSION || !parsed.identity) {
+    throw new Error('invalid identity backup content')
+  }
+  await verifyLocalIdentity(parsed.identity)
+  return parsed.identity
+}
+
+export async function importProjectState(
+  identity: LocalIdentity,
+  incoming: ProjectState,
+  local?: ProjectState,
+): Promise<ProjectState> {
+  await verifyLocalIdentity(identity)
+  if (local) {
+    if (local.manifest.manifest.projectId !== incoming.manifest.manifest.projectId) {
+      throw new Error('project id mismatch')
+    }
+    return mergeRemoteState(local, identity, incoming)
+  }
+  if (!incoming || !incoming.manifest || !Array.isArray(incoming.manifests) || !Array.isArray(incoming.epochs)) {
+    throw new Error('invalid project package')
+  }
+  const current = await verifyManifestHistory(incoming.manifests)
+  if (current.manifestHash !== incoming.manifest.manifestHash) {
+    throw new Error('project package manifest mismatch')
+  }
+  const active = current.manifest.members.find(
+    (member) =>
+      member.id === identity.id &&
+      canonicalJson(member.signingKey) === canonicalJson(identity.signingKey) &&
+      canonicalJson(member.agreementKey) === canonicalJson(identity.agreementKey),
+  )
+  if (!active) throw new Error('identity is not an active project member')
+  const keys = await unlockEpochKeys(identity, incoming)
+  if (!keys.has(current.manifest.epoch)) throw new Error('current epoch key missing')
+  if (!Array.isArray(incoming.records)) throw new Error('invalid project package records')
+  const ids = new Set<string>()
+  for (const record of incoming.records) {
+    if (!record || typeof record.id !== 'string' || ids.has(record.id)) {
+      throw new Error('invalid project package records')
+    }
+    ids.add(record.id)
+  }
+  return incoming
+}
+
+export async function exportEncryptedBackup(
+  identity: LocalIdentity,
+  state: ProjectState,
+  passphrase: string,
+): Promise<string> {
+  await verifyLocalIdentity(identity)
+  await verifyManifestHistory(state.manifests)
+  if (
+    state.manifests[state.manifests.length - 1]?.manifestHash !== state.manifest.manifestHash ||
+    (await verifySignedManifest(state.manifest)).projectId !== state.manifest.manifest.projectId
+  ) {
+    throw new Error('state manifest is not the current manifest')
+  }
+  const payload = JSON.stringify({ version: BACKUP_VERSION, identity, state })
+  return encryptPayload(payload, passphrase, BACKUP_AAD)
+}
+
+export async function restoreEncryptedBackup(
+  backup: string,
+  passphrase: string,
+): Promise<{ identity: LocalIdentity; state: ProjectState }> {
+  const plaintext = await decryptPayload(backup, passphrase, BACKUP_AAD)
+  let parsed: { version?: number; identity?: LocalIdentity; state?: ProjectState }
+  try {
+    parsed = JSON.parse(plaintext) as typeof parsed
+  } catch {
+    throw new Error('invalid backup content')
+  }
   if (parsed.version !== BACKUP_VERSION || !parsed.identity || !parsed.state) {
     throw new Error('invalid backup content')
   }
-  if ((await memberIdFromPublicKey(parsed.identity.signingKey)) !== parsed.identity.id) {
-    throw new Error('backup identity mismatch')
-  }
+  await verifyLocalIdentity(parsed.identity)
   await verifyManifestHistory(parsed.state.manifests)
   if (
     parsed.state.manifests[parsed.state.manifests.length - 1]?.manifestHash !==
@@ -871,9 +1015,9 @@ export async function restoreEncryptedBackup(
   const knownMember = parsed.state.manifests.some((signed) =>
     signed.manifest.members.some(
       (member) =>
-        member.id === parsed.identity.id &&
-        canonicalJson(member.signingKey) === canonicalJson(parsed.identity.signingKey) &&
-        canonicalJson(member.agreementKey) === canonicalJson(parsed.identity.agreementKey),
+        member.id === parsed.identity?.id &&
+        canonicalJson(member.signingKey) === canonicalJson(parsed.identity?.signingKey ?? {}) &&
+        canonicalJson(member.agreementKey) === canonicalJson(parsed.identity?.agreementKey ?? {}),
     ),
   )
   if (!knownMember) throw new Error('backup identity is not a project member')

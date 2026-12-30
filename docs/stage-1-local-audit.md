@@ -37,7 +37,7 @@ cargo fmt --check --manifest-path runtime-core/Cargo.toml
 
 - `tsc -b`：通过。
 - `lint`：通过，仅既有 `src/components/ui/badge.tsx:48`、`src/components/ui/button.tsx:66` 两条 fast-refresh 警告。
-- `npm test`：10 项通过（项目白名单/权限、E2EE 记录、撤销/轮换、离线合并、备份恢复、清单回滚）。
+- `npm test`：11 项通过（项目白名单/权限、E2EE 记录、撤销/轮换、离线合并、加入同步、备份恢复、清单回滚）。
 - `vite build`：通过。
 - `cargo test`：12 项通过；`cargo fmt --check`：通过。
 - 浏览器 smoke：无头 Chromium 加载页面、发送消息完成本地回复；慢模型选项在无 WebGPU adapter 环境隐藏。
@@ -45,5 +45,6 @@ cargo fmt --check --manifest-path runtime-core/Cargo.toml
 ## 未验证与风险
 
 - 真实 WebGPU adapter 下的慢模型/MTP 投机解码与回退路径尚未在真实 GPU 验证。
-- 阶段 2 的密码模块尚未接入 UI、持久化与真实端到端同步传输；当前只有纯模块与单元测试，不应向用户宣称完整可信项目组功能已可用。
+- 阶段 2 的密码模块已接入设置页 UI 与本地加密 vault，但同步仍靠手工复制 JSON 包，尚无自动网络传输、独立安全审计或大规模存储配额测试；不应向用户宣称完整去中心化项目组服务已可用。
+- 浏览器界面验证：无头 Chromium 在 `?model=zh` 下创建项目、写入加密记录、错误口令拒绝、正确口令解锁、轮换密钥、导出加密备份、删除后从备份恢复；另起独立 origin 验证成员身份、公钥包、owner 添加成员、同步包双向导入与成员记录解密。
 - 终端被攻破、浏览器 XSS、owner 私钥丢失、撤销前旧密钥的既有密文保护不在本阶段保证范围内。

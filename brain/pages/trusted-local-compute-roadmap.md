@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [roadmap, local-first, privacy, p2p, compute, governance]
 created: "2026-12-30T12:14:56"
-updated: "2026-12-30T12:20:23"
+updated: "2026-12-30T12:32:05"
 ---
 
 <!-- compiled_truth -->
@@ -76,4 +76,10 @@ updated: "2026-12-30T12:20:23"
   kind: note
   summary: "阶段1本地闭环审计完成（docs/stage-1-local-audit.md）：无远程推理接口，默认本地、网络仅下载/语音；tsc/lint/test/build/cargo/browser smoke 验证。阶段2核心协议落地 frontend/src/lib/project-crypto.ts（Web Crypto：成员身份、白名单清单哈希链、ECDH epoch 密钥封装与轮换、E2EE 签名记录、离线合并、加密备份恢复），frontend/tests 10 项通过；UI/持久化/真实传输与 owner 互操作仍未完成，阶段3未启动。"
   source: "docs/trusted-compute-roadmap.md, frontend/src/lib/project-crypto.ts"
+  affects: [trusted-local-compute-roadmap]
+
+- time: 2026-12-30T12:32:05
+  kind: note
+  summary: "浏览器版可信项目组已接入设置页：project-vault.ts 本地口令加密 vault（hd-trust-vault-v1，localStorage）、ProjectSection UI（创建项目/成员身份、公钥包、白名单增删、轮换密钥、加密记录、同步包、备份恢复、锁定删除）；新增公钥包/身份备份/导入加入与旧纪元同步合并；单测 11 项；无头浏览器跨两个 origin 验证 owner/成员完整流程与备份恢复；当前仍为手工同步，无自动网络传输/审计。"
+  source: "frontend/src/components/ProjectSection.tsx, frontend/src/lib/project-vault.ts, frontend/src/lib/project-crypto.ts"
   affects: [trusted-local-compute-roadmap]
