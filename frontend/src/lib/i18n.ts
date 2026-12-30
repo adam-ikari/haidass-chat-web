@@ -175,6 +175,21 @@ export interface Copy {
   debugInnerOff: string
   innerActivityLabel: string
   innerActivityEmpty: string
+  traceJevTurnDecision: string
+  traceJevQuickVerdict: string
+  traceJevFullVerdict: string
+  traceJevRevisionVerdict: string
+  traceJevCorrectionVerdict: string
+  traceJevAnswerVerification: string
+  tracePrivateThought: string
+  traceDecision: (route: string, orchestration: string, knowledge: string, image: string, complexity: number) => string
+  traceKnowledgeUse: string
+  traceKnowledgeSkip: string
+  traceAccepted: string
+  traceLeakRisk: string
+  traceNeedsRevision: string
+  traceVerifyPassed: string
+  traceNeedsCorrection: (choice: string, reason: string) => string
   cachingHint: string
   jumpToLatest: string
   shortcutHint: string
@@ -469,6 +484,22 @@ const zh: Copy = {
   debugInnerOff: '关闭显示',
   innerActivityLabel: '思维链 · 调试',
   innerActivityEmpty: '暂无思维链记录',
+  traceJevTurnDecision: 'JEV · 回合决策',
+  traceJevQuickVerdict: 'JEV · 快答裁决',
+  traceJevFullVerdict: 'JEV · 完整回复裁决',
+  traceJevRevisionVerdict: 'JEV · 修订回复裁决',
+  traceJevCorrectionVerdict: 'JEV · 更正文案裁决',
+  traceJevAnswerVerification: 'JEV · 回答校验',
+  tracePrivateThought: '私有思维链',
+  traceDecision: (route, orchestration, knowledge, image, complexity) =>
+    `路由 ${route} · 编排 ${orchestration} · 知识 ${knowledge} · 图像 ${image} · 复杂度 ${complexity}`,
+  traceKnowledgeUse: '检索',
+  traceKnowledgeSkip: '跳过',
+  traceAccepted: '接受',
+  traceLeakRisk: '泄漏风险',
+  traceNeedsRevision: '需修订',
+  traceVerifyPassed: '校验通过',
+  traceNeedsCorrection: (choice, reason) => `需要更正 · choice=${choice} · ${reason}`,
   cachingHint: '下载完成后会缓存在这台设备上，下次打开无需重新下载。',
   jumpToLatest: '回到最新',
   shortcutHint: 'Enter 发送 · Shift+Enter 换行 · 生成中可继续打字，发送或说话会打断当前回复',
@@ -765,6 +796,22 @@ const en: Copy = {
   debugInnerOff: 'Off',
   innerActivityLabel: 'Chain of thought · debug',
   innerActivityEmpty: 'No chain of thought yet',
+  traceJevTurnDecision: 'JEV · turn decision',
+  traceJevQuickVerdict: 'JEV · quick verdict',
+  traceJevFullVerdict: 'JEV · full answer verdict',
+  traceJevRevisionVerdict: 'JEV · revised answer verdict',
+  traceJevCorrectionVerdict: 'JEV · correction verdict',
+  traceJevAnswerVerification: 'JEV · answer verification',
+  tracePrivateThought: 'Private thought',
+  traceDecision: (route, orchestration, knowledge, image, complexity) =>
+    `route ${route} · orchestration ${orchestration} · knowledge ${knowledge} · image ${image} · complexity ${complexity}`,
+  traceKnowledgeUse: 'use',
+  traceKnowledgeSkip: 'skip',
+  traceAccepted: 'Accepted',
+  traceLeakRisk: 'Leak risk',
+  traceNeedsRevision: 'Needs revision',
+  traceVerifyPassed: 'Passed',
+  traceNeedsCorrection: (choice, reason) => `needs correction · choice=${choice} · ${reason}`,
   cachingHint: 'After downloading, it is cached on this device so the next visit needs no download.',
   jumpToLatest: 'Jump to latest',
   shortcutHint: 'Enter to send · Shift+Enter newline · keep typing while it replies; sending or speaking interrupts',

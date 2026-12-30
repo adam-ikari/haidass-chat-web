@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [agent, runtime, rust, full-duplex, long-cot, prompts]
 created: "2026-12-30T13:03:45"
-updated: "2026-12-30T13:26:02"
+updated: "2026-12-30T14:02:10"
 ---
 
 <!-- compiled_truth -->
@@ -83,4 +83,16 @@ updated: "2026-12-30T13:26:02"
   kind: decision
   summary: "增加会话快照与 bridge export/restore、运行时按 profile 注入 GenerateRequest.system_prompt、TS wasm 适配器；空闲背景循环改用运行时并持久化快照；前台回复仍留待迁移。"
   source: "agent-runtime/src/session.rs, agent-runtime/src/bridge.rs, frontend/src/lib/agent-runtime.ts, frontend/src/store/useChatStore.ts, docs/agent-runtime-roadmap.md"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T13:52:48
+  kind: decision
+  summary: "前台普通文本回合接入运行时：每回合独立 session，Submit 的快答/思考 Generate 由宿主执行并实时回传 delta/done，快答草稿与思考链动作驱动 UI，完整回复裁决/校验完成后以 ModelDone 提交；故事与本地计算直答暂留旧分支。"
+  source: "frontend/src/store/useChatStore.ts, docs/agent-runtime-roadmap.md"
+  affects: [agent-runtime]
+
+- time: 2026-12-30T14:02:10
+  kind: decision
+  summary: "调试思维链侧栏改为展示 JEV 路由/裁决/校验与私有思考结构化轨迹；侧栏与 header/对话/输入框同列挤压保持垂直对齐，对话区 busy 时始终显示思考占位；模态框改为内部 body 滚动；修复完整回复模型 tokenizer.json 字节数（19226111）导致分块下载必然失败。"
+  source: "frontend/src/components/ChatArea.tsx, frontend/src/App.tsx, frontend/src/lib/debug-trace.ts, frontend/src/lib/slow-spec.ts, frontend/src/lib/i18n.ts"
   affects: [agent-runtime]

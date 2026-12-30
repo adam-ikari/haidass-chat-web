@@ -1238,7 +1238,6 @@ function SettingsForm() {
   const setNotifyEnabled = useChatStore((s) => s.setNotifyEnabled)
   const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
   const setSetting = useChatStore((s) => s.setSetting)
-  const openSettings = useChatStore((s) => s.openSettings)
   const openAlert = useChatStore((s) => s.openAlert)
   const openInfo = useChatStore((s) => s.openInfo)
   const settingsTab = useChatStore((s) => s.settingsTab)
@@ -1539,17 +1538,6 @@ function SettingsForm() {
       ) : null}
       </div>
 
-      <div className="sticky bottom-0 -mx-4 -mb-4 mt-1 flex items-center justify-end border-t bg-popover px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-11 px-3 sm:h-9"
-          onClick={() => openSettings(false)}
-        >
-          {copy.close}
-        </Button>
-      </div>
     </>
   )
 }
@@ -1565,6 +1553,17 @@ export function SettingsDialog() {
           <div className="flex flex-col gap-3 sm:gap-4">
             <SettingsForm />
           </div>
+        </div>
+        <div className="flex shrink-0 items-center justify-end border-t bg-popover px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 px-3 sm:h-9"
+            onClick={() => openSettings(false)}
+          >
+            {copy.close}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { ModelGate } from '@/components/ModelGate'
 import { LoadingPanel } from '@/components/LoadingPanel'
 import { ErrorPanel } from '@/components/ErrorPanel'
-import { ChatArea } from '@/components/ChatArea'
+import { ChatArea, ThoughtSidebar } from '@/components/ChatArea'
 import { Composer } from '@/components/Composer'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { InfoDialog } from '@/components/InfoDialog'
@@ -44,9 +44,10 @@ export default function App() {
   }, [])
 
   return (
-    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
-      <Header />
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-busy={phase === 'loading'}>
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground xl:flex-row">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <Header />
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-busy={phase === 'loading'}>
         {phase === 'gate' ? (
           <div className="flex flex-1 items-center justify-center overflow-y-auto px-4 py-8">
             <ModelGate />
@@ -92,10 +93,17 @@ export default function App() {
               </div>
             ) : null}
             <ChatArea />
+            {phase === 'ready' ? (
+              <ThoughtSidebar className="max-h-[38%] w-full border-t border-border xl:hidden" />
+            ) : null}
             <Composer textareaRef={textareaRef} />
           </>
         ) : null}
-      </main>
+        </main>
+      </div>
+      {phase === 'ready' ? (
+        <ThoughtSidebar className="hidden w-[320px] border-l border-border xl:flex" />
+      ) : null}
       <SettingsDialog />
       <InfoDialog />
       <ConfirmDialogs />

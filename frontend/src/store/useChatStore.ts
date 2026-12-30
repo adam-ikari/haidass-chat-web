@@ -13,7 +13,20 @@ import {
 } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
 import { MODEL_PROMPT_PROFILE, PROMPTS } from '@/lib/prompt-config'
-import { getAgentRuntime, type AgentGenerateRequest } from '@/lib/agent-runtime'
+import {
+  getAgentRuntime,
+  type AgentAction,
+  type AgentEvent,
+  type AgentGenerateRequest,
+  type AgentRuntimeClient,
+} from '@/lib/agent-runtime'
+import {
+  clearDebugTraces,
+  loadDebugTraceMap,
+  makeTraceEntry,
+  saveDebugTrace,
+  type DebugTraceEntry,
+} from '@/lib/debug-trace'
 import { deleteModelWeightsFromCache, getModelCacheState } from '@/lib/cache'
 import { loadRuntime } from '@/lib/loader'
 import { HaidassTokenizer } from '@/lib/tokenizer'
@@ -638,6 +651,8 @@ export interface ChatState {
   settings: Settings
   messages: ChatMessage[]
   innerMap: Record<string, string>
+  debugTraceMap: Record<string, DebugTraceEntry[]>
+  pendingTrace: DebugTraceEntry[]
   pendingInner: string
   innerActive: boolean
   streaming: string
@@ -742,6 +757,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   settings: defaultSettings(),
   messages: initialMessages,
   innerMap: loadInnerActivityMap(),
+  debugTraceMap: loadDebugTraceMap(),
+  pendingTrace: [],
   pendingInner: '',
   innerActive: false,
   streaming: '',
@@ -1230,7 +1247,36 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       set({ streaming: '' })
     }
 
+    let runtimeClient: AgentRuntimeClient | null = null
+    let runtimeSession = ''
+    let runtimeQueue: Promise<void> = Promise.resolve()
+    const turnTrace: DebugTraceEntry[] = []
+    const recordTrace = (
+      kind: DebugTraceEntry['kind'],
+      label: string,
+      text: string,
+      meta?: string,
+    ): void => {
+      const entry = makeTraceEntry(kind, label, text, meta)
+      turnTrace.push(entry)
+      set({ pendingTrace: [...turnTrace] })
+    }
+    const recordJevVerdict = (label: string, verdict: AnswerDecision): void => {
+      const decisionLabel = verdict.accepted
+        ? copy.traceAccepted
+        : verdict.choice === 'leak'
+          ? copy.traceLeakRisk
+          : copy.traceNeedsRevision
+      recordTrace(
+        'jev',
+        label,
+        `${decisionLabel} · choice=${verdict.choice} · ${verdict.reason}`,
+        `source=${verdict.source} · confidence=${verdict.confidence.toFixed(2)} · margin=${verdict.margin.toFixed(3)}`,
+      )
+    }
+
     set({
+      pendingTrace: [],
       busy: true,
       turnPhase: activeTurn.phase,
       input: '',
@@ -1258,6 +1304,18 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         hasImage: pending.length > 0,
         knowledgeEnabled,
       })
+      recordTrace(
+        'jev',
+        copy.traceJevTurnDecision,
+        copy.traceDecision(
+          decision.route,
+          decision.orchestration,
+          decision.useKnowledge ? copy.traceKnowledgeUse : copy.traceKnowledgeSkip,
+          decision.imageAction,
+          decision.complexity,
+        ),
+        `source=${decision.source} · route_conf=${decision.routeQuestion.confidence.toFixed(2)} · orchestration_conf=${decision.orchestrationQuestion.confidence.toFixed(2)}${decision.arbitrated ? ' · arbitrated' : ''}`,
+      )
       advanceTurn({ type: 'PHASE', phase: 'drafting' })
       let factsBlock = ''
       let referenceBlock = ''
@@ -1344,11 +1402,307 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // short candidate first, let the local Jev-style decision model
       // adjudicate it, and show only accepted drafts while background tools,
       // the private inner reaction and the complete answer continue.
+      const debugInner = settings.debugShowInner
+      let innerThought = ''
+      let innerTask: Promise<void> | null = null
       let quickAccepted = false
       let quickAcceptedText = ''
       let quickTokens = 0
       let quickShown = ''
-      if (
+      const runtimeRequests: {
+        quick: AgentGenerateRequest | null
+        full: AgentGenerateRequest | null
+      } = { quick: null, full: null }
+      const runtimeCancelled = new Set<string>()
+      const takeRuntimeQuick = (): AgentGenerateRequest | null => {
+        const quick = runtimeRequests.quick
+        runtimeRequests.quick = null
+        return quick
+      }
+      const useRuntime = !isStory && !localAnswer && !stopRequested
+
+      const queueRuntime = (
+        event: AgentEvent,
+        onActions?: (actions: AgentAction[]) => void,
+      ): Promise<void> => {
+        const run = async (): Promise<void> => {
+          if (!runtimeClient) return
+          try {
+            const response = await runtimeClient.dispatch(runtimeSession, event)
+            handleRuntimeActions(response.actions)
+            onActions?.(response.actions ?? [])
+          } catch (err) {
+            console.warn('agent runtime foreground event failed', err)
+          }
+        }
+        runtimeQueue = runtimeQueue.then(run, run)
+        return runtimeQueue
+      }
+
+      const runRuntimeThinking = async (req: AgentGenerateRequest): Promise<void> => {
+        if (!runtimeClient) return
+        const innerSettings = {
+          ...settings,
+          maxNew: Math.min(settings.maxNew, req.max_new_tokens ?? 120),
+        }
+        set({ innerActive: true, pendingInner: '', status: quickKeptTextRef() || copy.thinking })
+        let previous = ''
+        try {
+          const innerCtx = await buildContext({
+            tokenizer: tok,
+            embedder,
+            history: baseMessages,
+            settings: innerSettings,
+            maxSeq,
+            systemBlock: `${buildInnerSystem()}${req.thought_context ? `\n${req.thought_context}` : ''}`,
+            identityBlock,
+            factsBlock: factsBlock || undefined,
+            referenceBlock: referenceBlock || undefined,
+            observationBlock: observationBlock || undefined,
+          })
+          memoryCount = innerCtx.memoryCount
+          memoryUsed = Math.max(memoryUsed, innerCtx.memoryUsed)
+          memoryCount = innerCtx.memoryCount
+          await tick()
+          if (stopRequested || runtimeCancelled.has(req.request_id)) return
+          const res = await runMainTokens({
+            ids: innerCtx.ids,
+            settings: innerSettings,
+            maxNew: Math.min(innerCtx.maxNew, req.max_new_tokens ?? innerCtx.maxNew),
+            lane: 'stage',
+            shouldStop: () => stopRequested || runtimeCancelled.has(req.request_id),
+            onToken: debugInner
+              ? (text) => {
+                  const delta = text.slice(previous.length)
+                  previous = text
+                  if (delta) {
+                    void queueRuntime({
+                      type: 'model_delta',
+                      request_id: req.request_id,
+                      delta,
+                    })
+                  }
+                }
+              : undefined,
+          })
+          if (stopRequested || res.stopped) return
+          await queueRuntime({
+            type: 'model_done',
+            request_id: req.request_id,
+            text: res.text.trim(),
+          })
+        } catch (err) {
+          if (stopRequested || runtimeCancelled.has(req.request_id)) return
+          console.warn('runtime inner thought failed', err)
+          await queueRuntime({
+            type: 'model_error',
+            request_id: req.request_id,
+            message: err instanceof Error ? err.message : String(err),
+          })
+        }
+      }
+
+      function quickKeptTextRef(): string {
+        return quickAccepted && quickAcceptedText ? quickAcceptedText : quickShown
+      }
+
+      async function awaitThinking(): Promise<void> {
+        while (innerTask) {
+          const task = innerTask
+          await task
+          if (innerTask === task) break
+        }
+      }
+
+      const handleRuntimeActions = (actions: AgentAction[] | undefined): void => {
+        for (const action of actions ?? []) {
+          if (action.type === 'generate') {
+            const req = action as AgentGenerateRequest
+            if (req.kind === 'Quick') {
+              runtimeRequests.quick = req
+            } else if (req.kind === 'Full') {
+              runtimeRequests.full = req
+            } else if (req.kind === 'Thinking') {
+              const start = () => runRuntimeThinking(req)
+              innerTask = innerTask ? innerTask.then(start, start) : start()
+            }
+          } else if (action.type === 'cancel') {
+            runtimeCancelled.add((action as { request_id: string }).request_id)
+          } else if (action.type === 'visible_draft') {
+            const text = (action as unknown as { text?: unknown }).text
+            if (typeof text === 'string' && text) {
+              quickShown = text
+              setVisible(text, copy.statusGenerating(0))
+            }
+          } else if (action.type === 'thought_delta') {
+            const text = (action as unknown as { text?: unknown }).text
+            if (debugInner && typeof text === 'string') set({ pendingInner: text })
+          } else if (action.type === 'thought_finished') {
+            const text = (action as unknown as { text?: unknown }).text
+            if (typeof text === 'string' && text) {
+              innerThought = text
+              recordTrace(
+                'thought',
+                copy.tracePrivateThought,
+                text,
+              )
+            }
+            set({ pendingInner: '', innerActive: false })
+          }
+        }
+      }
+
+      if (useRuntime) {
+        try {
+          runtimeClient = await getAgentRuntime()
+          runtimeSession = `foreground-${MODEL_KEY}-${turnId}`
+          await runtimeClient.ensureSession(
+            runtimeSession,
+            MODEL_PROMPT_PROFILE.model_id,
+          )
+          const submitted = await runtimeClient.dispatch(runtimeSession, {
+            type: 'submit',
+            text: content,
+          })
+          handleRuntimeActions(submitted.actions)
+        } catch (err) {
+          console.warn('agent runtime foreground init failed, using legacy orchestration', err)
+          if (runtimeClient && runtimeSession) {
+            const failedSession = runtimeSession
+            void runtimeClient.closeSession(failedSession).catch(() => {})
+          }
+          runtimeClient = null
+          runtimeSession = ''
+          runtimeRequests.quick = null
+          runtimeRequests.full = null
+          innerTask = null
+          innerThought = ''
+        }
+      }
+
+      if (runtimeClient) {
+        const quickReq = takeRuntimeQuick()
+        if (orchestration === 'full_direct' || orchestration === 'story_serial') {
+          if (quickReq) {
+            await queueRuntime({
+              type: 'model_done',
+              request_id: quickReq.request_id,
+              text: '',
+            })
+          }
+        } else if (quickReq && !stopRequested) {
+          set({ status: copy.thinking })
+          const quickSettings = { ...settings, maxNew: Math.min(settings.maxNew, 28) }
+          const quickNote = quickReplyNote()
+          const specInput = predictedInput
+          const specReply = predictedReply
+          predictedInput = ''
+          predictedReply = ''
+          if (
+            specInput &&
+            specReply &&
+            normalizedSpeech(content) === normalizedSpeech(specInput)
+          ) {
+            const specText = sanitizeAssistantReply(specReply)
+            if (specText) {
+              await queueRuntime(
+                { type: 'model_delta', request_id: quickReq.request_id, delta: specText },
+                () => {},
+              )
+              await queueRuntime({
+                type: 'model_done',
+                request_id: quickReq.request_id,
+                text: specText,
+              })
+              quickShown = specText
+              const specVerdict = judgeAnswer(content, specText)
+              const verdict = await specVerdict
+              recordJevVerdict(
+                copy.traceJevQuickVerdict,
+                verdict,
+              )
+              if (!stopRequested && verdict.accepted) {
+                quickAccepted = true
+                quickAcceptedText = specText
+                quickTokens = 0
+              }
+            }
+          }
+          if (!quickShown && !stopRequested) {
+            resetVisible()
+            let previous = ''
+            try {
+              const quickCtx = await buildContext({
+                tokenizer: tok,
+                embedder,
+                history: baseMessages,
+                settings: quickSettings,
+                maxSeq,
+                systemBlock: `${buildReplySystem()}\n${quickNote}`,
+                identityBlock,
+                factsBlock: factsBlock || undefined,
+                referenceBlock: referenceBlock || undefined,
+                observationBlock: observationBlock || undefined,
+              })
+              memoryUsed = quickCtx.memoryUsed
+              memoryCount = quickCtx.memoryCount
+              await tick()
+              const res = await runMainTokens({
+                ids: quickCtx.ids,
+                settings: quickSettings,
+                maxNew: quickCtx.maxNew,
+                stopAtSentence: true,
+                shouldStop: () => stopRequested,
+                onToken: (text) => {
+                  const delta = text.slice(previous.length)
+                  previous = text
+                  if (delta) {
+                    void queueRuntime({
+                      type: 'model_delta',
+                      request_id: quickReq.request_id,
+                      delta,
+                    })
+                  }
+                },
+              })
+              const quickText = sanitizeAssistantReply(res.text.trim())
+              if (quickText && !res.stopped && !stopRequested) {
+                await queueRuntime({
+                  type: 'model_done',
+                  request_id: quickReq.request_id,
+                  text: quickText,
+                })
+                quickShown = quickText
+                const verdict = await judgeAnswer(content, quickText)
+                recordJevVerdict(
+                  copy.traceJevQuickVerdict,
+                  verdict,
+                )
+                if (!stopRequested && verdict.accepted) {
+                  quickAccepted = true
+                  quickAcceptedText = quickText
+                  quickTokens = res.tokens
+                }
+              } else if (stopRequested || res.stopped) {
+                await queueRuntime({ type: 'interrupt' })
+              } else {
+                await queueRuntime({
+                  type: 'model_error',
+                  request_id: quickReq.request_id,
+                  message: 'empty quick reply',
+                })
+              }
+            } catch (err) {
+              console.warn('quick draft failed', err)
+              await queueRuntime({
+                type: 'model_error',
+                request_id: quickReq.request_id,
+                message: err instanceof Error ? err.message : String(err),
+              })
+            }
+          }
+        }
+      } else if (
         !localAnswer &&
         !stopRequested &&
         MODEL_PROMPT_PROFILE.supports_quick_reply &&
@@ -1373,6 +1727,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             resetVisible()
             setVisible(specText, copy.statusGenerating(0))
             const specVerdict = await judgeAnswer(content, specText)
+            recordJevVerdict(
+              copy.traceJevQuickVerdict,
+              specVerdict,
+            )
             if (!stopRequested && specVerdict.accepted) {
               quickAccepted = true
               quickAcceptedText = specText
@@ -1419,6 +1777,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 setVisible(quickText, copy.statusGenerating(0))
               }
               const quickVerdict = await judgeAnswer(content, quickText)
+              recordJevVerdict(
+                copy.traceJevQuickVerdict,
+                quickVerdict,
+              )
               if (quickVerdict.accepted) {
                 quickAccepted = true
                 quickAcceptedText = quickText
@@ -1431,7 +1793,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
       }
 
-      const quickKeptText = (quickAccepted && quickAcceptedText ? quickAcceptedText : quickShown).trim()
+      const quickKeptText = (runtimeClient
+        ? quickKeptTextRef()
+        : quickAccepted && quickAcceptedText
+          ? quickAcceptedText
+          : quickShown
+      ).trim()
 
       let skipSlow = false
       if (localAnswer && !stopRequested) {
@@ -1450,9 +1817,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
       // Phase 1: private inner reaction (story waits for outline; chat runs in
       // parallel on the stage lane while the visible reply uses the chat lane).
-      let innerThought = ''
-      const debugInner = settings.debugShowInner
-      let innerTask: Promise<void> | null = null
       const runInnerThought = async (): Promise<string> => {
         const innerSettings = {
           ...settings,
@@ -1487,7 +1851,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
         if (stopRequested) return ''
         const thought = isStory ? sanitizeStoryOutline(rawInner) : sanitizeAssistantReply(rawInner)
-        if (thought) observeInnerThought(thought)
+        if (thought) {
+          observeInnerThought(thought)
+          recordTrace(
+            'thought',
+            copy.tracePrivateThought,
+            thought,
+          )
+        }
         set({
           innerActive: false,
           pendingInner: debugInner && thought ? thought : '',
@@ -1495,17 +1866,22 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         return thought
       }
       if (!stopRequested) {
-        set({
-          status: quickKeptText ? copy.statusGenerating(0) : copy.thinking,
-          innerActive: !quickKeptText,
-          pendingInner: '',
-        })
-        if (isStory) {
-          innerThought = await runInnerThought()
+        if (runtimeClient) {
+          // Runtime Thinking actions own pendingInner/innerActive transitions.
+          set({ status: quickKeptText ? copy.statusGenerating(0) : copy.thinking })
         } else {
-          innerTask = runInnerThought().then((thought) => {
-            innerThought = thought
+          set({
+            status: quickKeptText ? copy.statusGenerating(0) : copy.thinking,
+            innerActive: !quickKeptText,
+            pendingInner: '',
           })
+          if (isStory) {
+            innerThought = await runInnerThought()
+          } else {
+            innerTask = runInnerThought().then((thought) => {
+              innerThought = thought
+            })
+          }
         }
       } else {
         set({ innerActive: false, pendingInner: '' })
@@ -1765,6 +2141,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 reason: 'revise',
                 source: 'semantic-decision-model',
               }
+          recordJevVerdict(
+            copy.traceJevFullVerdict,
+            firstVerdict,
+          )
           if (!firstVerdict.accepted && !stopRequested && !quickKeptText) {
             set({ status: copy.thinking })
             await tick()
@@ -1775,6 +2155,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             let useSecond = second.text !== ''
             if (second.text) {
               const secondVerdict = await judgeAnswer(content, second.text)
+              recordJevVerdict(
+                copy.traceJevRevisionVerdict,
+                secondVerdict,
+              )
               if (!secondVerdict.accepted) {
                 const score = (v: AnswerDecision) => (v.scores.accept ?? 0) - (v.scores.leak ?? 0)
                 useSecond = score(secondVerdict) >= score(firstVerdict)
@@ -1806,6 +2190,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           .filter(Boolean)
           .join('\n')
         const verification = await verifyAnswer(content, finalText, referenceForVerify)
+        recordTrace(
+          'verify',
+          copy.traceJevAnswerVerification,
+          verification.correct
+            ? copy.traceVerifyPassed
+            : copy.traceNeedsCorrection(verification.choice, verification.reason),
+          `source=${verification.source} · confidence=${verification.confidence.toFixed(2)} · margin=${verification.margin.toFixed(3)}`,
+        )
         if (!verification.correct && !stopRequested) {
           try {
             const cue =
@@ -1865,6 +2257,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             }
             if (candidate && !stopRequested) {
               const verdict = await judgeAnswer(content, candidate)
+              recordJevVerdict(
+                copy.traceJevCorrectionVerdict,
+                verdict,
+              )
               if (verdict.accepted) correctionText = candidate
             }
           } catch (err) {
@@ -1873,7 +2269,23 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
       }
 
-      if (innerTask) await innerTask
+      await awaitThinking()
+      if (runtimeClient) {
+        if (stopRequested) {
+          await queueRuntime({ type: 'interrupt' })
+        } else if (runtimeRequests.full) {
+          const fullReq = runtimeRequests.full
+          runtimeRequests.full = null
+          await queueRuntime({
+            type: 'model_done',
+            request_id: fullReq.request_id,
+            text: finalText || quickKeptTextRef(),
+          })
+        } else {
+          await queueRuntime({ type: 'interrupt' })
+        }
+      }
+      await awaitThinking()
       const stopped = stopRequested
       if (stopped) advanceTurn({ type: 'CANCEL' })
       else advanceTurn({ type: 'PHASE', phase: 'verifying' })
@@ -1891,6 +2303,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           saveMessages(nextMessages)
           set({
             messages: nextMessages,
+            pendingTrace: [],
             pendingInner: '',
             innerActive: false,
             streaming: '',
@@ -1941,6 +2354,20 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             saveInnerActivity(assistantId, innerThought)
             nextInnerMap = { ...nextInnerMap, [assistantId]: innerThought }
           }
+          if (
+            innerThought &&
+            !turnTrace.some((entry) => entry.kind === 'thought')
+          ) {
+            turnTrace.push(
+              makeTraceEntry(
+                'thought',
+                copy.tracePrivateThought,
+                innerThought,
+              ),
+            )
+          }
+          const nextDebugTraceMap = saveDebugTrace(assistantId, turnTrace)
+          set({ debugTraceMap: nextDebugTraceMap })
           if (isStory && finalText && assistantMessages.length > 0) {
             try {
               await addMessagesToMemory(assistantMessages)
@@ -1954,6 +2381,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           set({
             messages: nextMessages,
             innerMap: nextInnerMap,
+            pendingTrace: [],
             pendingInner: '',
             innerActive: false,
             streaming: '',
@@ -1969,6 +2397,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
     } catch (err) {
       console.error(err)
+      if (runtimeClient) {
+        try {
+          await runtimeQueue
+          await runtimeClient.dispatch(runtimeSession, { type: 'interrupt' })
+        } catch {
+          // best-effort runtime cancel
+        }
+      }
       cancelSpeech()
       advanceTurn({ type: 'FAIL' })
       const partial = get().streaming.trim()
@@ -1988,6 +2424,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         })
       })
     } finally {
+      if (runtimeClient && runtimeSession) {
+        try {
+          await runtimeQueue
+          await runtimeClient.closeSession(runtimeSession)
+        } catch {
+          // runtime session best-effort cleanup
+        }
+      }
       const recentMetrics = getStreamMetrics().recent
       set({ turnMetrics: recentMetrics[recentMetrics.length - 1] ?? null })
       stopRequested = false
@@ -2022,6 +2466,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     chatClient?.cancelAll()
     clearMemoryStore()
     resetConversationState()
+    clearDebugTraces()
     await resetAgentRuntimeSession()
     predictedInput = ''
     predictedReply = ''
@@ -2034,6 +2479,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       calcPrompt: null,
       calcPromptBusy: false,
       innerMap: {},
+      debugTraceMap: {},
+      pendingTrace: [],
       pendingInner: '',
       innerActive: false,
       streaming: '',

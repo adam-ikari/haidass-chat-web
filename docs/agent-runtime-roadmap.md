@@ -33,7 +33,11 @@
 
 档案包含模型能力与长思维链策略：`language`、`supports_quick_reply`、`thinking: {steps, max_new_tokens, required}`、`background: {enabled, idle_after_ms, steps:[{purpose, model_id?, max_new_tokens}]}`、各阶段 prompt（含预测/总结/反思 prompt）。
 
-实验宿主当前状态：`frontend` 已从这些外部档案加载 prompt，并按 `model_id`/模型键选择；`frontend/src/lib/agent-runtime.ts` 封装 `frontend/public/haidass_agent_runtime.wasm` 的 JSON ABI（串行化调用、会话打开/恢复、dispatch、导出快照）。`useChatStore` 的空闲背景长思维链已改为宿主适配：发送 `background_tick`，按 `Generate` 动作调用本地模型并回传 `model_done/model_error`，从 `BackgroundInsights` 读取预测/反思/主动候选，并持久化会话快照；新对话会关闭并清理运行时会话。前台可见回复（快答/完整回复/打断）仍由旧的 TypeScript 回合编排驱动，下一阶段继续把 store 收窄为完整宿主适配层。
+实验宿主当前状态：`frontend` 已从这些外部档案加载 prompt，并按 `model_id`/模型键选择；`frontend/src/lib/agent-runtime.ts` 封装 `frontend/public/haidass_agent_runtime.wasm` 的 JSON ABI（串行化调用、会话打开/恢复、dispatch、导出快照）。
+
+- 空闲背景长思维链已走运行时：发送 `background_tick`，执行 `Generate` 动作并回传 `model_done/model_error`，从 `BackgroundInsights` 读取预测/反思/主动候选，快照写入 localStorage；新对话关闭并清理运行时会话。
+- 前台普通文本回合（非故事、非本地计算直答）已走运行时：每回合打开独立运行时 session，`Submit` 返回的快答与私有思考 `Generate` 动作由宿主执行本地模型并实时回传 `model_delta`，快答渲染来自运行时 `VisibleDraft`/富文本清理；思考链按运行时分步请求执行并回传，`ThoughtDelta`/`ThoughtFinished` 驱动调试侧栏；完整回复动作执行现有本地模型、裁决/校验/故事/工具流程，结束后把最终文本以 `ModelDone` 交回运行时提交，中断/异常向运行时发送 `Interrupt` 并关闭 session。
+- 仍保留的旧 TS 逻辑：故事/本地计算直答分支仍走旧编排；完整回复的候选生成/裁决/校验/慢模型回退在宿主侧完成，尚未把这些判定下沉为运行时模块。
 
 ## 后续阶段
 

@@ -9,6 +9,7 @@ import { COPY } from '@/lib/i18n'
 import type { ChatMessage, ChatMessageAttachment } from '@/lib/inference'
 import { loadAttachmentBlob } from '@/lib/attachments'
 import { useChatStore } from '@/store/useChatStore'
+import type { DebugTraceEntry } from '@/lib/debug-trace'
 
 const copy = COPY[LANG]
 
@@ -110,22 +111,33 @@ function MessageBubble({
 
 interface ThoughtEntry {
   id: string
+  kind: DebugTraceEntry['kind']
+  label: string
   text: string
+  meta?: string
+  pending?: boolean
+}
+
+function entryBadge(kind: ThoughtEntry['kind']): string {
+  if (kind === 'jev') return 'border-primary/30 bg-primary/10 text-foreground'
+  if (kind === 'verify') return 'border-border bg-secondary text-secondary-foreground'
+  return 'border-dashed border-border bg-background/60 text-muted-foreground'
 }
 
 function ThoughtPanel({
   entries,
   pendingInner,
   innerActive,
-  assistantName,
+  className,
 }: {
   entries: ThoughtEntry[]
   pendingInner: string
   innerActive: boolean
-  assistantName: string
+  className?: string
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
-  const showPending = innerActive || pendingInner.length > 0
+  const showPendingInner = innerActive || pendingInner.length > 0
+  const total = entries.length + (showPendingInner ? 1 : 0)
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
@@ -135,15 +147,13 @@ function ThoughtPanel({
     <aside
       aria-label={copy.innerActivityLabel}
       data-inner-activity="true"
-      className="flex max-h-[38%] min-h-0 w-full shrink-0 flex-col border-t border-border bg-muted/20 md:max-h-none md:w-[320px] md:border-t-0 md:border-l lg:w-[360px]"
+      className={cn('flex min-h-0 shrink-0 flex-col bg-muted/20', className)}
     >
       <header className="flex shrink-0 items-center gap-1.5 border-b border-border px-3.5 py-2.5 text-xs font-medium text-muted-foreground">
         <Brain className="size-3.5" aria-hidden="true" />
         <span>{copy.innerActivityLabel}</span>
-        {entries.length + (showPending ? 1 : 0) > 0 ? (
-          <span className="ml-auto tabular-nums opacity-70">
-            {entries.length + (showPending ? 1 : 0)}
-          </span>
+        {total > 0 ? (
+          <span className="ml-auto tabular-nums opacity-70">{total}</span>
         ) : null}
       </header>
       <div
@@ -152,19 +162,40 @@ function ThoughtPanel({
       >
         {entries.map((entry, index) => (
           <article key={entry.id} className="flex flex-col gap-1">
-            <span className="text-[11px] text-muted-foreground">
-              #{index + 1} · {assistantName || copy.assistant}
-            </span>
-            <div className="rounded-xl border border-dashed border-border bg-background/50 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span className="tabular-nums">#{index + 1}</span>
+              <span
+                className={cn(
+                  'rounded-md border px-1.5 py-0.5 font-medium',
+                  entryBadge(entry.kind),
+                )}
+              >
+                {entry.label}
+              </span>
+            </div>
+            <div
+              className={cn(
+                'rounded-xl border bg-background/50 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]',
+                entry.kind === 'thought' ? 'border-dashed text-muted-foreground' : 'border-border text-foreground',
+              )}
+            >
               {entry.text}
             </div>
+            {entry.meta ? (
+              <p className="px-1 text-[11px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                {entry.meta}
+              </p>
+            ) : null}
           </article>
         ))}
-        {showPending ? (
+        {showPendingInner ? (
           <article className="flex flex-col gap-1" data-inner-pending="true">
-            <span className="text-[11px] text-muted-foreground">
-              #{entries.length + 1} · {assistantName || copy.assistant}
-            </span>
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span className="tabular-nums">#{entries.length + 1}</span>
+              <span className="rounded-md border border-dashed border-border bg-background/60 px-1.5 py-0.5 font-medium">
+                {copy.thinking}
+              </span>
+            </div>
             <div className="rounded-xl border border-dashed border-border bg-background/50 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
               {pendingInner ? (
                 <>
@@ -183,7 +214,7 @@ function ThoughtPanel({
             </div>
           </article>
         ) : null}
-        {entries.length === 0 && !showPending ? (
+        {total === 0 ? (
           <p className="px-1 text-xs leading-relaxed text-muted-foreground">
             {copy.innerActivityEmpty}
           </p>
@@ -193,17 +224,53 @@ function ThoughtPanel({
   )
 }
 
-export function ChatArea() {
+export function ThoughtSidebar({ className }: { className?: string }) {
   const messages = useChatStore((s) => s.messages)
   const innerMap = useChatStore((s) => s.innerMap)
+  const debugTraceMap = useChatStore((s) => s.debugTraceMap)
+  const pendingTrace = useChatStore((s) => s.pendingTrace)
   const pendingInner = useChatStore((s) => s.pendingInner)
   const innerActive = useChatStore((s) => s.innerActive)
   const debugShowInner = useChatStore((s) => s.settings.debugShowInner)
-  const thoughts = debugShowInner
-    ? messages.flatMap((m) =>
-        m.role === 'assistant' && innerMap[m.id] ? [{ id: m.id, text: innerMap[m.id] }] : [],
-      )
-    : []
+  if (!debugShowInner) return null
+  const thoughts: ThoughtEntry[] = [
+    ...messages.flatMap((m): ThoughtEntry[] => {
+      if (m.role !== 'assistant') return []
+      const trace = debugTraceMap[m.id]
+      if (trace?.length) {
+        return trace.map((entry) => ({
+          id: entry.id,
+          kind: entry.kind,
+          label: entry.label,
+          text: entry.text,
+          meta: entry.meta,
+        }))
+      }
+      return innerMap[m.id]
+        ? [{ id: `inner-${m.id}`, kind: 'thought', label: copy.innerActivityLabel, text: innerMap[m.id] }]
+        : []
+    }),
+    ...pendingTrace.map((entry) => ({
+      id: entry.id,
+      kind: entry.kind,
+      label: entry.label,
+      text: entry.text,
+      meta: entry.meta,
+      pending: true,
+    })),
+  ]
+  return (
+    <ThoughtPanel
+      entries={thoughts}
+      pendingInner={pendingInner}
+      innerActive={innerActive}
+      className={className}
+    />
+  )
+}
+
+export function ChatArea() {
+  const messages = useChatStore((s) => s.messages)
   const streaming = useChatStore((s) => s.streaming)
   const busy = useChatStore((s) => s.busy)
   const genError = useChatStore((s) => s.genError)
@@ -226,10 +293,6 @@ export function ChatArea() {
     setAtBottom(true)
   }, [
     messages,
-    innerMap,
-    pendingInner,
-    innerActive,
-    debugShowInner,
     streaming,
     busy,
     genError,
@@ -255,8 +318,7 @@ export function ChatArea() {
   const showWelcome = messages.length === 0 && !busy
  
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <div
           ref={scrollRef}
           onScroll={handleScroll}
@@ -288,7 +350,7 @@ export function ChatArea() {
           </Fragment>
         ))}
 
-        {busy && (streaming || !(debugShowInner && innerActive)) ? (
+        {busy ? (
           <MessageBubble
             message={{ id: 'streaming', role: 'assistant', content: streaming }}
             pending
@@ -320,15 +382,6 @@ export function ChatArea() {
             {copy.jumpToLatest}
           </Button>
         ) : null}
-      </div>
-      {debugShowInner ? (
-        <ThoughtPanel
-          entries={thoughts}
-          pendingInner={pendingInner}
-          innerActive={innerActive}
-          assistantName={assistantName}
-        />
-      ) : null}
     </div>
   )
 }

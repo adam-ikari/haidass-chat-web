@@ -125,8 +125,8 @@ export function OnboardingDialog() {
         }
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-4 overflow-y-auto overscroll-contain sm:max-w-lg">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-h-[85dvh] sm:max-w-lg">
+        <DialogHeader className="shrink-0 border-b px-4 pt-4 pr-12 pb-3">
           <p className="text-xs font-medium text-muted-foreground">
             {copy.onboardStepLabel(step + 2, TOTAL_STEPS)}
           </p>
@@ -134,6 +134,8 @@ export function OnboardingDialog() {
           <DialogDescription>{copy.onboardDesc}</DialogDescription>
         </DialogHeader>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 [scrollbar-gutter:stable]">
+        <div className="flex flex-col gap-4">
         {step === 0 ? (
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-1">
@@ -359,7 +361,10 @@ export function OnboardingDialog() {
           </div>
         ) : null}
 
-        <DialogFooter className="gap-2 sm:justify-between sm:gap-2">
+        </div>
+        </div>
+
+        <DialogFooter className="mx-0 mb-0 shrink-0 rounded-b-xl border-t bg-popover px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:justify-between sm:gap-2">
           <Button
             type="button"
             variant="ghost"

@@ -12,7 +12,7 @@ import type { SmallModelSpec } from './small-model'
 const SLOW_MODEL_FILES = [
   { path: 'config.json', bytes: 2849 },
   { path: 'generation_config.json', bytes: 248 },
-  { path: 'tokenizer.json', bytes: 19226191 },
+  { path: 'tokenizer.json', bytes: 19226111 },
   { path: 'tokenizer_config.json', bytes: 10069 },
   { path: 'onnx/decoder_model_merged_q4f16.onnx', bytes: 1036898 },
   { path: 'onnx/decoder_model_merged_q4f16.onnx_data', bytes: 436662272 },
