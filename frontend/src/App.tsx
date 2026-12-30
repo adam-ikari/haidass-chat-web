@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { ModelGate } from '@/components/ModelGate'
 import { LoadingPanel } from '@/components/LoadingPanel'
 import { ErrorPanel } from '@/components/ErrorPanel'
+import { PausedPanel } from '@/components/PausedPanel'
 import { ChatArea, ThoughtSidebar } from '@/components/ChatArea'
 import { Composer } from '@/components/Composer'
 import { SettingsDialog } from '@/components/SettingsDialog'
@@ -63,6 +64,7 @@ export default function App() {
             <ErrorPanel />
           </div>
         ) : null}
+        {phase === 'paused' ? <PausedPanel /> : null}
         {phase === 'ready' ? (
           <>
             {modelUpdateAvailable ? (

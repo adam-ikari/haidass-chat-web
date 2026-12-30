@@ -15,6 +15,7 @@ import { COPY } from '@/lib/i18n'
 import { MODEL_PROMPT_PROFILE, PROMPTS, type ModePlan } from '@/lib/prompt-config'
 import { compileTurnPlan, type TurnPlan } from '@/lib/turn-plan'
 import {
+  disposeAgentRuntime,
   getAgentRuntime,
   type AgentAction,
   type AgentEvent,
@@ -66,9 +67,14 @@ import {
   runOneOffCalculation,
 } from '@/lib/small-model'
 import { downloadVisionModel, getVisionStatus, observeImage } from '@/lib/vision'
-import { generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
+import { disposeSlowModel, generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
 import { getOutdatedModelSignature } from '@/lib/model-updates'
-import { STORY_MODEL, generateStoryPart, isStoryModelCached } from '@/lib/story-model'
+import {
+  STORY_MODEL,
+  disposeStoryModel,
+  generateStoryPart,
+  isStoryModelCached,
+} from '@/lib/story-model'
 import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
@@ -78,7 +84,7 @@ import {
   saveAttachment,
   type AttachmentMeta,
 } from '@/lib/attachments'
-import { loadMemoryEmbedder, type MemoryEmbedder } from '@/lib/embed-model'
+import { disposeMemoryEmbedder, loadMemoryEmbedder, type MemoryEmbedder } from '@/lib/embed-model'
 import { hasSeenOnboarding, markOnboardingSeen } from '@/lib/onboarding'
 import {
   sanitizeAssistantReply,
@@ -103,6 +109,7 @@ import type { LegalDocId } from '@/lib/legal'
 import {
   addMessagesToMemory,
   clearMemory as clearMemoryStore,
+  disposeMemoryRuntime,
   getMemoryCount,
   initMemory,
   retrieveRelevantMemory,
@@ -775,7 +782,7 @@ function cancelSpeech(): void {
   stopAllSpeech()
 }
 
-export type Phase = 'gate' | 'loading' | 'ready' | 'error'
+export type Phase = 'gate' | 'loading' | 'ready' | 'error' | 'paused'
 export type AlertKind = 'newChat' | 'clearCache' | 'clearMemory' | 'storyDownload' | null
 
 export interface ChatState {
@@ -841,6 +848,8 @@ export interface ChatState {
  
   init: () => Promise<void>
   loadModel: () => Promise<void>
+  pausePage: () => void
+  resumePage: () => Promise<void>
   confirmDownload: () => Promise<void>
   retryLoad: () => Promise<void>
   clearCacheAndRetry: () => Promise<void>
@@ -1092,6 +1101,55 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         loadDownloading: false,
       })
     }
+  },
+
+  pausePage: () => {
+    const state = get()
+    if (state.phase !== 'ready') return
+    cancelSpeech()
+    cancelDraftWarm()
+    pauseContinuous()
+    activeContinuousRun = 0
+    conversationEpoch += 1
+    detachActiveRun()
+    chatClient?.dispose()
+    chatClient = null
+    tokenizer = null
+    embedder = null
+    void disposeStoryModel()
+    void disposeSlowModel()
+    disposeMemoryEmbedder()
+    disposeMemoryRuntime()
+    disposeAgentRuntime()
+    set({
+      phase: 'paused',
+      settingsOpen: false,
+      settingsTarget: null,
+      onboardOpen: false,
+      alert: null,
+      calcPrompt: null,
+      calcPromptBusy: false,
+      visionPrompt: false,
+      busy: false,
+      streaming: '',
+      queuedUserMessages: [],
+      innerActive: false,
+      pendingInner: '',
+      pendingTrace: [],
+      mindActive: false,
+      status: '',
+      readyStatus: '',
+      turnPhase: 'idle',
+      turnMetrics: null,
+      error: null,
+      errorDetail: null,
+      genError: null,
+    })
+  },
+
+  resumePage: async () => {
+    if (get().phase !== 'paused') return
+    await get().loadModel()
   },
 
   confirmDownload: async () => {

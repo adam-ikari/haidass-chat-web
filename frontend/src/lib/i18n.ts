@@ -78,6 +78,10 @@ export interface Copy {
   proactiveSectionTitle: string
   proactiveLabel: string
   proactiveHint: string
+  pauseUse: string
+  resumeUse: string
+  pausedTitle: string
+  pausedBody: string
   proactiveEnergyNow: string
   proactiveOn: string
   proactiveOff: string
@@ -388,6 +392,10 @@ const zhResources = {
   proactiveSectionTitle: '主动对话',
   proactiveLabel: '允许后台预判并主动接话',
   proactiveHint: '打开开关后，页面保持打开（可在后台）时，它会持续在后台思考。节奏由“思维能量”层级控制：交流、输入和安静时的内在驱动会补充能量，每次思考、判断或主动开口会消耗能量；能量高时想得更积极、更可能主动接话，能量低时安静休息，不用固定倒计时。',
+  pauseUse: '暂停使用',
+  resumeUse: '继续使用',
+  pausedTitle: '已暂停使用',
+  pausedBody: '模型与计算资源已释放。聊天记录会保留，继续使用时会从本机缓存重新加载模型。',
   proactiveEnergyNow: '当前思维能量：{{energy}} / 100',
   proactiveOn: '已开启',
   proactiveOff: '已关闭',
@@ -698,6 +706,10 @@ const enResources = {
   proactiveSectionTitle: 'Proactive chat',
   proactiveLabel: 'Allow background anticipation and follow-ups',
   proactiveHint: 'When switched on, while this page stays open (including in the background), it keeps thinking in the background. Its rhythm is controlled by thought-energy levels: conversation, typing and quiet inner drive add energy, while each thought, decision or proactive message spends it. High energy thinks more eagerly and is more likely to reach out; low energy rests quietly without a fixed countdown.',
+  pauseUse: 'Pause',
+  resumeUse: 'Resume',
+  pausedTitle: 'Paused',
+  pausedBody: 'Model and compute resources have been released. Your chat history stays here, and resuming reloads the model from the local cache.',
   proactiveEnergyNow: 'Thought energy: {{energy}} / 100',
   proactiveOn: 'On',
   proactiveOff: 'Off',

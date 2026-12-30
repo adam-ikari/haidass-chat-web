@@ -194,6 +194,14 @@ export function getMemoryCount(): number {
   return vectorStore?.memoryVectors.length ?? 0
 }
 
+export function disposeMemoryRuntime(): void {
+  tokenizerRef = null
+  embeddings = null
+  embedderId = FALLBACK_EMBEDDER
+  embedderDim = 0
+  vectorStore = null
+}
+
 export interface ActiveEmbeddings {
   embeddings: Embeddings
   id: string

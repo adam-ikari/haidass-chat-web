@@ -224,4 +224,9 @@ export function getLoadedAgentRuntime(): AgentRuntimeClient | null {
   return loadedClient
 }
 
+export function disposeAgentRuntime(): void {
+  loadedClient = null
+  clientPromise = null
+}
+
 export type { AgentRuntimeClient }

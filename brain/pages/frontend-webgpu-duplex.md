@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [react, webgpu, zustand, duplex, persistence]
 created: "2026-12-29T11:11:57"
-updated: "2026-12-30T22:12:24"
+updated: "2026-12-30T22:32:46"
 ---
 
 <!-- compiled_truth -->
@@ -291,3 +291,9 @@ updated: "2026-12-30T22:12:24"
   summary: "宿主消费 runtime TurnPlan 执行 quick/story/runtime 分支并删除 legacy 快速草稿重复引擎；decision.ts 仅返回语义原始裁决；calc 本地可答由 plan.direct_answer 驱动直接输出。"
   source: "frontend/src/store/useChatStore.ts, frontend/src/lib/decision.ts"
   affects: [frontend-webgpu-duplex, agent-runtime]
+
+- time: 2026-12-30T22:32:46
+  kind: decision
+  summary: "新增整页暂停使用：Header 暂停按钮进入 paused 阶段，取消前台/后台任务与语音，dispose 主引擎/记忆嵌入/story/slow/runtime wasm 并释放向量内存，保留聊天记录与 Cache API 缓存；继续使用时 loadModel 从本机缓存重建运行时就绪。"
+  source: "frontend/src/store/useChatStore.ts, frontend/src/components/PausedPanel.tsx, frontend/src/components/Header.tsx, frontend/src/App.tsx, frontend/src/lib/agent-runtime.ts, frontend/src/lib/embed-model.ts, frontend/src/lib/memory.ts"
+  affects: [frontend-webgpu-duplex]

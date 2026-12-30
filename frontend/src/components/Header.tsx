@@ -1,4 +1,4 @@
-import { MessagesSquare, Settings2, SquarePen } from 'lucide-react'
+import { MessagesSquare, Pause, Settings2, SquarePen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { LANG } from '@/lib/config'
 import { COPY } from '@/lib/i18n'
@@ -14,6 +14,7 @@ export function Header() {
   const settingsOpen = useChatStore((s) => s.settingsOpen)
   const modelUpdatesPending = useChatStore((s) => s.modelUpdatesPending)
   const openSettings = useChatStore((s) => s.openSettings)
+  const pausePage = useChatStore((s) => s.pausePage)
   const requestNewChat = useChatStore((s) => s.requestNewChat)
 
   return (
@@ -49,6 +50,17 @@ export function Header() {
                 <span className="hidden sm:inline">{copy.newChat}</span>
               </Button>
             ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-11 w-11 gap-1.5 px-0 sm:h-9 sm:w-auto sm:px-2.5"
+              onClick={pausePage}
+              aria-label={copy.pauseUse}
+            >
+              <Pause className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{copy.pauseUse}</span>
+            </Button>
             <Button
               type="button"
               variant="outline"

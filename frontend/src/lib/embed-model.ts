@@ -89,6 +89,14 @@ function ensureEmbedWorker(): Worker {
   return w
 }
 
+export function disposeMemoryEmbedder(): void {
+  if (embedWorker) {
+    embedWorker.terminate()
+    embedWorker = null
+  }
+  failEmbedJobs(new Error('embedding worker disposed'))
+}
+
 function requestEmbedding(manifest: EmbedManifest, texts: string[]): Promise<number[][]> {
   const w = ensureEmbedWorker()
   const id = nextEmbedId++
