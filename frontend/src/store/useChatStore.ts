@@ -2774,10 +2774,19 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   requestNewChat: () => {
     const state = get()
+    const hasThoughts =
+      state.mindTrace.length > 0 ||
+      state.pendingTrace.length > 0 ||
+      state.pendingInner.length > 0 ||
+      state.innerActive ||
+      state.mindActive ||
+      Object.keys(state.thoughtTraceMap).length > 0 ||
+      Object.keys(state.innerMap).length > 0
     if (
       !state.busy &&
       state.messages.length === 0 &&
-      state.queuedUserMessages.length === 0
+      state.queuedUserMessages.length === 0 &&
+      !hasThoughts
     )
       return
     set({ alert: 'newChat' })
