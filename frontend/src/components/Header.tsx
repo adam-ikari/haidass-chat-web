@@ -8,9 +8,6 @@ const copy = COPY[LANG]
 
 export function Header() {
   const phase = useChatStore((s) => s.phase)
-  const busy = useChatStore((s) => s.busy)
-  const messages = useChatStore((s) => s.messages)
-  const queuedCount = useChatStore((s) => s.queuedUserMessages.length)
   const settingsOpen = useChatStore((s) => s.settingsOpen)
   const modelUpdatesPending = useChatStore((s) => s.modelUpdatesPending)
   const openSettings = useChatStore((s) => s.openSettings)
@@ -37,19 +34,17 @@ export function Header() {
         </div>
         {phase === 'ready' ? (
           <div className="flex shrink-0 items-center gap-1.5">
-            {messages.length > 0 || busy || queuedCount > 0 ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-11 w-11 gap-1.5 px-0 sm:h-9 sm:w-auto sm:px-2.5"
-                onClick={requestNewChat}
-                aria-label={copy.newChat}
-              >
-                <SquarePen className="size-4" aria-hidden="true" />
-                <span className="hidden sm:inline">{copy.newChat}</span>
-              </Button>
-            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-11 w-11 gap-1.5 px-0 sm:h-9 sm:w-auto sm:px-2.5"
+              onClick={requestNewChat}
+              aria-label={copy.newChat}
+            >
+              <SquarePen className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{copy.newChat}</span>
+            </Button>
             <Button
               type="button"
               variant="ghost"
