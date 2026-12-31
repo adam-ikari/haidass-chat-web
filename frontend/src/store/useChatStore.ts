@@ -1811,6 +1811,17 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         source: 'slow'
       } | null> | null = null
       const startEarlySlow = (): void => {
+        if (
+          earlySlowPromise ||
+          !plan.quick.enabled ||
+          plan.quick.keep_on_accept ||
+          localAnswer ||
+          modePlan.model !== 'chat' ||
+          modePlan.reply_template ||
+          chatClient?.kind !== 'webgpu'
+        ) {
+          return
+        }
         earlySlowPromise = (async () => {
           try {
             if (!(await isSlowModelCached()) || cancelled()) return null
@@ -1996,17 +2007,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         }
       }
 
-      if (
-        plan.quick.enabled &&
-        !plan.quick.keep_on_accept &&
-        !localAnswer &&
-        modePlan.model === 'chat' &&
-        !modePlan.reply_template &&
-        chatClient?.kind === 'webgpu'
-      ) {
-        startEarlySlow()
-      }
-
       if (useRuntime) {
         try {
           runtimeClient = await getAgentRuntime()
@@ -2077,6 +2077,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                 text: specText,
               })
               quickShown = specText
+              startEarlySlow()
               const specVerdict = judgeAnswer(content, specText)
               const verdict = await specVerdict
               recordJevVerdict(
@@ -2132,6 +2133,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
                       request_id: quickReq.request_id,
                       delta,
                     })
+                    startEarlySlow()
                   }
                 },
               })
