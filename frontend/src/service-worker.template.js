@@ -26,18 +26,6 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-function isolateResponse(response) {
-  const headers = new Headers(response.headers)
-  headers.set('Cross-Origin-Resource-Policy', 'same-origin')
-  headers.set('Cross-Origin-Opener-Policy', 'same-origin')
-  headers.set('Cross-Origin-Embedder-Policy', 'require-corp')
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  })
-}
-
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
@@ -55,11 +43,9 @@ self.addEventListener('fetch', (event) => {
           const cache = await caches.open(CACHE);
           await cache.put(INDEX, copy);
         }
-        return response.ok ? isolateResponse(response) : response;
+        return response;
       } catch {
-        const cached =
-          (await caches.match(INDEX)) || (await caches.match(new URL('./', SCOPE).href));
-        return cached ? isolateResponse(cached) : Response.error();
+        return (await caches.match(INDEX)) || (await caches.match(new URL('./', SCOPE).href)) || Response.error();
       }
     })());
     return;
@@ -67,7 +53,7 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith((async () => {
     const cached = await caches.match(request, { ignoreSearch: true });
-    if (cached) return isolateResponse(cached);
+    if (cached) return cached;
     try {
       const response = await fetch(request);
       if (response && response.ok && url.pathname.startsWith(SCOPE_PATH)) {
@@ -75,7 +61,7 @@ self.addEventListener('fetch', (event) => {
         const cache = await caches.open(CACHE);
         await cache.put(request, copy);
       }
-      return response.ok ? isolateResponse(response) : response;
+      return response;
     } catch {
       return Response.error();
     }

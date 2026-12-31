@@ -8,8 +8,6 @@ import { defineConfig, type Plugin } from 'vite'
 
 const ORT_DIR = fileURLToPath(new URL('./node_modules/onnxruntime-web/dist/', import.meta.url))
 const ORT_FILES = [
-  'ort-wasm-simd-threaded.mjs',
-  'ort-wasm-simd-threaded.wasm',
   'ort-wasm-simd-threaded.asyncify.mjs',
   'ort-wasm-simd-threaded.asyncify.wasm',
 ] as const
@@ -26,9 +24,6 @@ function pwaServiceWorker(): Plugin {
             'Content-Type',
             extname(name) === '.wasm' ? 'application/wasm' : 'text/javascript',
           )
-          res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-          res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
-          res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
           res.end(readFileSync(join(ORT_DIR, name)))
         } catch {
           next()
@@ -54,6 +49,10 @@ function pwaServiceWorker(): Plugin {
         './index.html',
         ...bundleFiles.map((name) => `./${name}`),
         ...ORT_FILES.map((name) => `./ort/${name}`),
+        './lvdou/lvdou.wasm',
+        './lvdou/lvdou.lvd',
+        './lvdou/g2p.wasm',
+        './lvdou/g2p.zg2u',
         './favicon.svg',
         './manifest.webmanifest',
         './icons/icon-192.png',

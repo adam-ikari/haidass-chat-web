@@ -181,8 +181,7 @@ export interface Copy {
   speechSectionDelete: string
   speechSectionUnsupported: string
   ttsModelTitle: string
-  ttsModelDesc: (mb: string) => string
-  ttsSectionHint: string
+  ttsModelDesc: string
   ttsUnsupported: string
   autoSpeak: string
   autoSpeakHint: string
@@ -539,10 +538,9 @@ const zhResources = {
   speechSectionDownloading: "下载中… {{pct}}%",
   speechSectionDelete: '删除缓存',
   speechSectionUnsupported: '当前浏览器不支持麦克风语音输入。',
-  ttsModelTitle: '本地朗读模型',
-  ttsModelDesc: '朗读使用本机下载的中英神经语音（约 {{mb}}）；未下载时回退浏览器自带语音。',
-  ttsSectionHint: '确认下载后才启用本地神经语音；可在设置里随时删除缓存。朗读在本机合成，不发送文本到云端。',
-  ttsUnsupported: '当前浏览器不支持本地神经语音，朗读将使用浏览器自带语音。',
+  ttsModelTitle: '本地朗读',
+  ttsModelDesc: '朗读使用内置的中文语音（约 130 KB），无需下载；英文回退浏览器自带语音。',
+  ttsUnsupported: '当前浏览器不支持内置本地朗读，朗读将使用浏览器自带语音。',
   autoSpeak: '朗读回复',
   autoSpeakHint: '生成回复时逐句朗读；开始说话或发送消息会打断当前朗读与生成',
   errorLoadTitle: '加载失败',
@@ -898,10 +896,9 @@ const enResources = {
   speechSectionDownloading: "Downloading… {{pct}}%",
   speechSectionDelete: 'Delete cache',
   speechSectionUnsupported: 'This browser does not support microphone voice input.',
-  ttsModelTitle: 'Local read-aloud model',
-  ttsModelDesc: 'Read-aloud uses the downloaded Chinese/English neural voice on this device (~{{mb}}); without it, the browser voice is used.',
-  ttsSectionHint: 'Local neural speech is enabled only after you confirm the download; you can delete the cache here at any time. Synthesis stays on this device and sends no text to a cloud.',
-  ttsUnsupported: 'This browser does not support local neural speech; read-aloud uses the browser voice.',
+  ttsModelTitle: 'Local read-aloud',
+  ttsModelDesc: 'Read-aloud uses a built-in Chinese voice (~130 KB) with no download; English falls back to the browser voice.',
+  ttsUnsupported: 'This browser does not support built-in local speech; read-aloud uses the browser voice.',
   autoSpeak: 'Read replies aloud',
   autoSpeakHint: 'Speaks replies sentence by sentence while they generate; speaking or sending interrupts reading and generation',
   errorLoadTitle: 'Failed to load',
@@ -1119,7 +1116,6 @@ const DYNAMIC_SPECS: Record<string, readonly string[]> = {
   "speechPromptDesc": ["mb"],
   "speechPromptBusy": ["pct"],
   "speechModelDesc": ["mb"],
-  "ttsModelDesc": ["mb"],
   "speechSectionDownload": ["mb"],
   "speechSectionDownloading": ["pct"],
   "traceDecision": ["route", "orchestration", "knowledge", "image", "complexity"],

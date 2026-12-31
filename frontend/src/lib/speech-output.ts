@@ -1,10 +1,10 @@
 import { LANG, MODEL_KEY } from './config'
 import {
   cancelTts,
+  isLocalTtsLocaleSupported,
   isLocalTtsReady,
   isLocalTtsSupported,
   synthesizeSpeech,
-  voiceForLocale,
   type TtsAudio,
 } from './tts'
 
@@ -304,7 +304,6 @@ function createLocalSpeechStream(lang: string, epoch: number): SpeechStream {
   let flushed = false
   let delegated: SpeechStream | null = null
   const queue: string[] = []
-  const voice = voiceForLocale(lang.startsWith('en') ? 'en' : 'zh')
 
   const alive = () => !cancelled && epoch === speechEpoch
 
@@ -339,7 +338,7 @@ function createLocalSpeechStream(lang: string, epoch: number): SpeechStream {
     synthesizing = true
     void (async () => {
       try {
-        const sample = await synthesizeSpeech(text, voice)
+        const sample = await synthesizeSpeech(text)
         if (!alive()) return
         if (!sample) {
           delegateToBrowser(text)
@@ -397,6 +396,8 @@ function createLocalSpeechStream(lang: string, epoch: number): SpeechStream {
 }
 
 export function createSpeechStream(lang = speechLocale()): SpeechStream {
-  if (isLocalTtsReady()) return createLocalSpeechStream(lang, speechEpoch)
+  if (isLocalTtsReady() && isLocalTtsLocaleSupported(lang)) {
+    return createLocalSpeechStream(lang, speechEpoch)
+  }
   return createBrowserSpeechStream(lang, speechEpoch)
 }

@@ -163,7 +163,7 @@ const zh: Record<LegalDocId, LegalDoc> = {
           'SmolLM2-135M-Instruct（HuggingFaceTB/SmolLM2-135M-Instruct，int8 ONNX，小型计算模型）：Apache License 2.0。',
           'SmolVLM-256M-Instruct（HuggingFaceTB/SmolVLM-256M-Instruct，可选视觉模型）：Apache License 2.0。',
           'Whisper-Base（onnx-community/whisper-base，本地语音识别模型）：MIT License。',
-          'Kokoro-82M v1.1-zh（onnx-community/Kokoro-82M-v1.1-zh-ONNX，本地中英朗读模型）：Apache License 2.0。',
+          '绿豆 TTS（di404/lvdou-tts，内置中文朗读模型与 G2P，约 130 KB）：上游仓库未声明开源许可证；语音模型基于标贝 BZNSYP 语料训练（该语料限非商业用途），商用前请确认授权。',
           '模型文件由对应公开仓库转换为浏览器格式后提供；模型输出不代表开发者或原模型作者的观点。',
         ],
       },
@@ -171,7 +171,6 @@ const zh: Record<LegalDocId, LegalDoc> = {
         heading: '开源组件与字体',
         bullets: [
           'Transformers.js (@huggingface/transformers)：Apache License 2.0。',
-          '@uzen/kokoro-js 与 phonemizer（Kokoro 朗读运行时与音素化）：Apache License 2.0；pinyin-pro：MIT License。',
           'wasmoon（Lua 5.4 WebAssembly 运行时）与 Lua 5.4：MIT License。',
           'ONNX Runtime Web：MIT License。',
           'React、React DOM：MIT License。',
@@ -336,7 +335,7 @@ const en: Record<LegalDocId, LegalDoc> = {
           'SmolLM2-135M-Instruct (HuggingFaceTB/SmolLM2-135M-Instruct, int8 ONNX, small calculation model): Apache License 2.0.',
           'SmolVLM-256M-Instruct (HuggingFaceTB/SmolVLM-256M-Instruct, optional vision model): Apache License 2.0.',
           'Whisper-Base (onnx-community/whisper-base, local speech recognition model): MIT License.',
-          'Kokoro-82M v1.1-zh (onnx-community/Kokoro-82M-v1.1-zh-ONNX, local Chinese/English read-aloud model): Apache License 2.0.',
+          'Lvdou TTS (di404/lvdou-tts, built-in Chinese read-aloud model and G2P, ~130 KB): the upstream repository declares no open-source license; the voice model was trained on the BZNSYP corpus (non-commercial use only), so confirm licensing before commercial use.',
           'Model files are converted for browser use from their public repositories. Model outputs do not represent the views of the developers or model authors.',
         ],
       },
@@ -344,7 +343,6 @@ const en: Record<LegalDocId, LegalDoc> = {
         heading: 'Open-source components and fonts',
         bullets: [
           'Transformers.js (@huggingface/transformers): Apache License 2.0.',
-          '@uzen/kokoro-js and phonemizer (Kokoro read-aloud runtime and phonemization): Apache License 2.0; pinyin-pro: MIT License.',
           'wasmoon (Lua 5.4 WebAssembly runtime) and Lua 5.4: MIT License.',
           'ONNX Runtime Web: MIT License.',
           'React and React DOM: MIT License.',
