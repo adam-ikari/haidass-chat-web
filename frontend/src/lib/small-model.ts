@@ -11,14 +11,14 @@ export interface SmallModelSpec {
   repo: string
   displayName: string
   license: string
-  task: 'text-generation' | 'automatic-speech-recognition'
+  task: 'text-generation' | 'automatic-speech-recognition' | 'text-to-speech'
   /** Same-origin directory (relative to the app root) for locally hosted assets. */
   localBase?: string
   /** Optional mirror root serving the same relative file paths (e.g. a mainland CDN). */
   downloadBase?: string
   /** Download large files from downloadBase in Range chunks for resumable, low-memory transfers. */
   rangeChunkBytes?: number
-  dtype: 'q8' | 'q4f16'
+  dtype: 'q8' | 'int8' | 'uint8' | 'q4f16' | 'fp16' | 'fp32'
   files: SmallModelFile[]
   totalBytes: number
   maxNewTokens: number

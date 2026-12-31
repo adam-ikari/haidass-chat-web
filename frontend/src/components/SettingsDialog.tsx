@@ -42,6 +42,13 @@ import {
   installLocalSpeech,
   isSpeechRecognitionSupported,
 } from '@/lib/speech'
+import {
+  deleteLocalTts,
+  getLocalTtsStatus,
+  installLocalTts,
+  isLocalTtsSupported,
+} from '@/lib/tts'
+import { KOKORO_TTS_MODEL } from '@/lib/tts-spec'
 import { STORY_MODEL, deleteStoryModel, getStoryModelStatus } from '@/lib/story-model'
 import {
   VISION_MODEL,
@@ -1028,9 +1035,16 @@ function SpeechSection() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const [ttsUnsupported] = useState(() => !isLocalTtsSupported())
+  const [ttsStatus, setTtsStatus] = useState<SmallModelStatus | null>(null)
+  const [ttsBusyAction, setTtsBusyAction] = useState<'download' | 'delete' | null>(null)
+  const [ttsConfirmDelete, setTtsConfirmDelete] = useState(false)
+  const [ttsProgress, setTtsProgress] = useState(0)
+  const [ttsError, setTtsError] = useState<string | null>(null)
   const autoSpeak = useChatStore((s) => s.autoSpeak)
   const setAutoSpeak = useChatStore((s) => s.setAutoSpeak)
   const busy = busyAction !== null
+  const ttsBusy = ttsBusyAction !== null
 
   const refresh = useCallback(async () => {
     if (unsupported) return
@@ -1040,6 +1054,30 @@ function SpeechSection() {
       setStatus(null)
     }
   }, [unsupported])
+
+  const refreshTts = useCallback(async () => {
+    if (ttsUnsupported) return
+    try {
+      setTtsStatus(await getLocalTtsStatus())
+    } catch {
+      setTtsStatus(null)
+    }
+  }, [ttsUnsupported])
+
+  useEffect(() => {
+    if (ttsUnsupported) return
+    let alive = true
+    getLocalTtsStatus()
+      .then((next) => {
+        if (alive) setTtsStatus(next)
+      })
+      .catch(() => {
+        if (alive) setTtsStatus(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [ttsUnsupported, modelCacheEpoch])
 
   useEffect(() => {
     if (unsupported) return
@@ -1096,7 +1134,49 @@ function SpeechSection() {
     }
   }
 
+  const downloadTts = async () => {
+    setTtsBusyAction('download')
+    setTtsProgress(0)
+    setTtsError(null)
+    try {
+      await duringModelUpdate(async () => {
+        const installed = await installLocalTts((got, total) =>
+          setTtsProgress(total ? Math.round((got / total) * 100) : 0),
+        )
+        if (!installed) throw new Error('tts model download failed')
+        await refreshTts()
+      })
+    } catch (err) {
+      console.warn('tts model download failed', err)
+      setTtsError(modelError(err, copy.modelDownloadError))
+    } finally {
+      setTtsBusyAction(null)
+      setTtsProgress(0)
+    }
+  }
+
+  const removeTts = async () => {
+    setTtsConfirmDelete(false)
+    setTtsBusyAction('delete')
+    setTtsProgress(0)
+    setTtsError(null)
+    try {
+      await duringModelUpdate(async () => {
+        await deleteLocalTts()
+        await refreshTts()
+      })
+    } catch (err) {
+      console.warn('tts model delete failed', err)
+      setTtsError(modelError(err, copy.modelDeleteError))
+    } finally {
+      setTtsBusyAction(null)
+      setTtsProgress(0)
+    }
+  }
+
   const mb = `${(SPEECH_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+  const ttsMb = `${(KOKORO_TTS_MODEL.totalBytes / 1e6).toFixed(0)} MB`
+  const ttsCached = !!ttsStatus?.cached
   const cached = !!status?.cached
   const outdated = !unsupported && !cached && !!status?.outdated
   const scrollRef = useOutdatedScroll(outdated)
@@ -1201,6 +1281,96 @@ function SpeechSection() {
           )}
         </>
       )}
+      <div className="flex flex-col gap-2 border-t pt-3">
+        <h4 className="text-sm font-medium">{copy.ttsModelTitle}</h4>
+        {ttsUnsupported ? (
+          <p className="text-xs leading-relaxed text-muted-foreground">{copy.ttsUnsupported}</p>
+        ) : (
+          <>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {copy.ttsModelDesc(ttsMb)}
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Badge variant={ttsCached ? 'secondary' : 'outline'} className="h-6 px-2 font-normal">
+                {ttsCached ? copy.speechCached : copy.speechNotCached}
+              </Badge>
+            </div>
+            {ttsBusy ? (
+              <>
+                <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+                  {ttsBusyAction === 'download'
+                    ? copy.speechSectionDownloading(ttsProgress)
+                    : copy.modelDeleting}
+                </p>
+                {ttsBusyAction === 'download' ? (
+                  <ModelProgress pct={ttsProgress} label={copy.speechSectionDownloading(ttsProgress)} />
+                ) : null}
+              </>
+            ) : null}
+            {ttsError ? (
+              <p className="text-xs text-destructive" role="alert">
+                {ttsError}
+              </p>
+            ) : null}
+            <p className="text-xs leading-relaxed text-muted-foreground">{copy.ttsSectionHint}</p>
+            {ttsConfirmDelete ? (
+              <div className="flex flex-col gap-2 rounded-md bg-muted/60 p-2">
+                <p className="text-xs leading-relaxed">{copy.modelDeleteConfirm}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-11 px-3 text-destructive hover:text-destructive sm:h-9"
+                    disabled={ttsBusy}
+                    onClick={() => void removeTts()}
+                  >
+                    {copy.modelDeleteYes}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-11 px-3 sm:h-9"
+                    disabled={ttsBusy}
+                    onClick={() => setTtsConfirmDelete(false)}
+                  >
+                    {copy.modelDeleteNo}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {!ttsCached ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-11 gap-1.5 px-3 sm:h-9"
+                    disabled={ttsBusy}
+                    onClick={() => void downloadTts()}
+                  >
+                    <Download className="size-3.5" aria-hidden="true" />
+                    {copy.speechSectionDownload(ttsMb)}
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-11 gap-1.5 px-3 text-destructive hover:text-destructive sm:h-9"
+                    disabled={ttsBusy}
+                    onClick={() => setTtsConfirmDelete(true)}
+                  >
+                    <Trash2 className="size-3.5" aria-hidden="true" />
+                    {copy.speechSectionDelete}
+                  </Button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
       <div className="flex items-center justify-between gap-3 border-t pt-3">
         <div className="min-w-0">
           <p className="text-sm">{copy.autoSpeak}</p>

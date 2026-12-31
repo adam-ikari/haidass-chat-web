@@ -1,4 +1,12 @@
 import { LANG, MODEL_KEY } from './config'
+import {
+  cancelTts,
+  isLocalTtsReady,
+  isLocalTtsSupported,
+  synthesizeSpeech,
+  voiceForLocale,
+  type TtsAudio,
+} from './tts'
 
 export function speechLocale(): string {
   return LANG === 'zh' ? 'zh-CN' : 'en-US'
@@ -10,6 +18,11 @@ export function isSpeechSynthesisSupported(): boolean {
     'speechSynthesis' in window &&
     typeof SpeechSynthesisUtterance !== 'undefined'
   )
+}
+
+/** Browser voice or local neural TTS can produce audible replies. */
+export function isSpeechOutputSupported(): boolean {
+  return isSpeechSynthesisSupported() || isLocalTtsSupported()
 }
 
 export function autoSpeakStorageKey(): string {
@@ -50,6 +63,9 @@ let speechEpoch = 0
 let currentUtteranceText = ''
 let recentSpokenText = ''
 let lastSpokenAt = 0
+let localPlaying = false
+let activeLocalSource: AudioBufferSourceNode | null = null
+let localAudioContext: AudioContext | null = null
 
 /**
  * Only audio that is currently speaking or was just audible can echo back
@@ -63,11 +79,30 @@ export function getSpokenEchoSource(): string {
 }
 
 export function isAssistantSpeaking(): boolean {
+  if (localPlaying) return true
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false
   try {
     return window.speechSynthesis.speaking || window.speechSynthesis.pending
   } catch {
     return false
+  }
+}
+
+function stopLocalAudio(): void {
+  const source = activeLocalSource
+  activeLocalSource = null
+  localPlaying = false
+  if (!source) return
+  source.onended = null
+  try {
+    source.stop()
+  } catch {
+    // already stopped
+  }
+  try {
+    source.disconnect()
+  } catch {
+    // ignore
   }
 }
 
@@ -78,6 +113,8 @@ export function stopAllSpeech(): void {
     lastSpokenAt = performance.now()
     currentUtteranceText = ''
   }
+  stopLocalAudio()
+  cancelTts()
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
   try {
     window.speechSynthesis.cancel()
@@ -110,8 +147,62 @@ function extractSpeech(buffer: string, final: boolean): { chunks: string[]; rest
   return { chunks, rest: buffer.slice(start) }
 }
 
-export function createSpeechStream(lang = speechLocale()): SpeechStream {
-  const epoch = speechEpoch
+function getLocalAudioContext(): AudioContext {
+  if (localAudioContext) return localAudioContext
+  const w = window as unknown as {
+    AudioContext?: typeof AudioContext
+    webkitAudioContext?: typeof AudioContext
+  }
+  const Ctor = w.AudioContext ?? w.webkitAudioContext
+  if (!Ctor) throw new Error('AudioContext unavailable')
+  localAudioContext = new Ctor()
+  return localAudioContext
+}
+
+function playLocalAudio(sample: TtsAudio, text: string, epoch: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const ctx = getLocalAudioContext()
+    void ctx.resume().catch(() => {})
+    const buffer = ctx.createBuffer(1, sample.audio.length, sample.sampleRate)
+    buffer.copyToChannel(sample.audio, 0)
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.connect(ctx.destination)
+    activeLocalSource = source
+    localPlaying = true
+    currentUtteranceText = text
+    lastSpokenAt = performance.now()
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      source.onended = null
+      try {
+        source.disconnect()
+      } catch {
+        // ignore
+      }
+      if (activeLocalSource === source) {
+        activeLocalSource = null
+        localPlaying = false
+      }
+      if (epoch === speechEpoch && currentUtteranceText === text) {
+        recentSpokenText = `${recentSpokenText}${text}`.slice(-ECHO_TAIL_LIMIT)
+        lastSpokenAt = performance.now()
+        currentUtteranceText = ''
+      }
+      resolve()
+    }
+    source.onended = finish
+    try {
+      source.start()
+    } catch {
+      finish()
+    }
+  })
+}
+
+function createBrowserSpeechStream(lang: string, epoch = speechEpoch): SpeechStream {
   let cancelled = false
   let buffer = ''
   let speaking = false
@@ -204,4 +295,108 @@ export function createSpeechStream(lang = speechLocale()): SpeechStream {
       stopAllSpeech()
     },
   }
+}
+
+function createLocalSpeechStream(lang: string, epoch: number): SpeechStream {
+  let cancelled = false
+  let buffer = ''
+  let synthesizing = false
+  let flushed = false
+  let delegated: SpeechStream | null = null
+  const queue: string[] = []
+  const voice = voiceForLocale(lang.startsWith('en') ? 'en' : 'zh')
+
+  const alive = () => !cancelled && epoch === speechEpoch
+
+  const delegateToBrowser = (first?: string) => {
+    if (delegated || !alive()) return
+    const rest = queue.splice(0)
+    delegated = createBrowserSpeechStream(lang, epoch)
+    if (first) delegated.push(first)
+    for (const item of rest) delegated.push(item)
+    if (buffer) {
+      const pending = buffer
+      buffer = ''
+      delegated.push(pending)
+    }
+    if (flushed) delegated.flush()
+  }
+
+  const enqueue = (text: string) => {
+    if (!alive() || !text.trim()) return
+    if (queue.length >= MAX_QUEUED_UTTERANCES) {
+      queue[queue.length - 1] = `${queue[queue.length - 1]} ${text}`
+    } else {
+      queue.push(text)
+    }
+    pump()
+  }
+
+  const pump = () => {
+    if (!alive() || synthesizing || delegated || queue.length === 0) return
+    const text = queue.shift()
+    if (!text) return
+    synthesizing = true
+    void (async () => {
+      try {
+        const sample = await synthesizeSpeech(text, voice)
+        if (!alive()) return
+        if (!sample) {
+          delegateToBrowser(text)
+          return
+        }
+        await playLocalAudio(sample, text, epoch)
+      } catch {
+        if (alive()) delegateToBrowser(text)
+      } finally {
+        synthesizing = false
+        if (alive() && !delegated) pump()
+      }
+    })()
+  }
+
+  return {
+    get cancelled() {
+      return !alive() || !!delegated?.cancelled
+    },
+    push(delta: string) {
+      if (delegated) {
+        delegated.push(delta)
+        return
+      }
+      if (!alive() || !delta) return
+      buffer += delta
+      const { chunks, rest } = extractSpeech(buffer, false)
+      buffer = rest
+      for (const chunk of chunks) enqueue(chunk)
+    },
+    flush() {
+      if (delegated) {
+        delegated.flush()
+        return
+      }
+      if (!alive()) return
+      flushed = true
+      const { chunks, rest } = extractSpeech(buffer, true)
+      buffer = ''
+      for (const chunk of chunks) enqueue(chunk)
+      if (rest.trim()) enqueue(rest)
+    },
+    cancel() {
+      if (delegated) {
+        delegated.cancel()
+        return
+      }
+      if (!alive()) return
+      cancelled = true
+      buffer = ''
+      queue.length = 0
+      stopAllSpeech()
+    },
+  }
+}
+
+export function createSpeechStream(lang = speechLocale()): SpeechStream {
+  if (isLocalTtsReady()) return createLocalSpeechStream(lang, speechEpoch)
+  return createBrowserSpeechStream(lang, speechEpoch)
 }

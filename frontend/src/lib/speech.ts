@@ -37,6 +37,7 @@ export {
   createSpeechStream,
   getSpokenEchoSource,
   isAssistantSpeaking,
+  isSpeechOutputSupported,
   isSpeechSynthesisSupported,
   loadAutoSpeak,
   saveAutoSpeak,

@@ -9,7 +9,7 @@ import { loadAttachmentBlob, type AttachmentMeta } from '@/lib/attachments'
 import { VISION_MODEL, getVisionStatus } from '@/lib/vision'
 import {
   isSpeechRecognitionSupported,
-  isSpeechSynthesisSupported,
+  isSpeechOutputSupported,
   getLocalSpeechState,
   installLocalSpeech,
   SPEECH_MODEL,
@@ -108,7 +108,7 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
     ready && !modelUpdating && (input.trim().length > 0 || pendingAttachments.length > 0)
   const listening = recPhase === 'listening'
   const canRecognize = isSpeechRecognitionSupported()
-  const canSpeak = isSpeechSynthesisSupported()
+  const canSpeak = isSpeechOutputSupported()
 
   useEffect(() => {
     if (ready && !busy) textareaRef.current?.focus()

@@ -180,6 +180,10 @@ export interface Copy {
   speechSectionDownloading: (pct: number) => string
   speechSectionDelete: string
   speechSectionUnsupported: string
+  ttsModelTitle: string
+  ttsModelDesc: (mb: string) => string
+  ttsSectionHint: string
+  ttsUnsupported: string
   autoSpeak: string
   autoSpeakHint: string
   errorLoadTitle: string
@@ -528,13 +532,17 @@ const zhResources = {
   speechTimeout: '语音识别未启动，请检查麦克风权限或网络后重试',
   speechSectionTitle: '语音',
   speechModelDesc: "语音输入使用本机下载的识别内容（约 {{mb}}）。",
-  speechSectionHint: '点击麦克风时会提示下载；下载后可随时在这里删除缓存。朗读回复只使用浏览器自带的语音。',
+  speechSectionHint: '点击麦克风时会提示下载；下载后可随时在这里删除缓存。',
   speechCached: '已缓存',
   speechNotCached: '未缓存',
   speechSectionDownload: "下载（约 {{mb}}）",
   speechSectionDownloading: "下载中… {{pct}}%",
   speechSectionDelete: '删除缓存',
   speechSectionUnsupported: '当前浏览器不支持麦克风语音输入。',
+  ttsModelTitle: '本地朗读模型',
+  ttsModelDesc: '朗读使用本机下载的中英神经语音（约 {{mb}}）；未下载时回退浏览器自带语音。',
+  ttsSectionHint: '确认下载后才启用本地神经语音；可在设置里随时删除缓存。朗读在本机合成，不发送文本到云端。',
+  ttsUnsupported: '当前浏览器不支持本地神经语音，朗读将使用浏览器自带语音。',
   autoSpeak: '朗读回复',
   autoSpeakHint: '生成回复时逐句朗读；开始说话或发送消息会打断当前朗读与生成',
   errorLoadTitle: '加载失败',
@@ -883,13 +891,17 @@ const enResources = {
   speechTimeout: 'Voice recognition did not start. Check microphone permission or network and try again',
   speechSectionTitle: 'Voice',
   speechModelDesc: "Voice input uses the recognition content downloaded on this device (~{{mb}}).",
-  speechSectionHint: 'Adding a microphone prompt offers the download; you can delete the cache here at any time. Read-aloud uses the browser voice.',
+  speechSectionHint: 'Adding a microphone prompt offers the download; you can delete the cache here at any time.',
   speechCached: 'Cached',
   speechNotCached: 'Not cached',
   speechSectionDownload: "Download (~{{mb}})",
   speechSectionDownloading: "Downloading… {{pct}}%",
   speechSectionDelete: 'Delete cache',
   speechSectionUnsupported: 'This browser does not support microphone voice input.',
+  ttsModelTitle: 'Local read-aloud model',
+  ttsModelDesc: 'Read-aloud uses the downloaded Chinese/English neural voice on this device (~{{mb}}); without it, the browser voice is used.',
+  ttsSectionHint: 'Local neural speech is enabled only after you confirm the download; you can delete the cache here at any time. Synthesis stays on this device and sends no text to a cloud.',
+  ttsUnsupported: 'This browser does not support local neural speech; read-aloud uses the browser voice.',
   autoSpeak: 'Read replies aloud',
   autoSpeakHint: 'Speaks replies sentence by sentence while they generate; speaking or sending interrupts reading and generation',
   errorLoadTitle: 'Failed to load',
