@@ -1119,6 +1119,7 @@ const DYNAMIC_SPECS: Record<string, readonly string[]> = {
   "speechPromptDesc": ["mb"],
   "speechPromptBusy": ["pct"],
   "speechModelDesc": ["mb"],
+  "ttsModelDesc": ["mb"],
   "speechSectionDownload": ["mb"],
   "speechSectionDownloading": ["pct"],
   "traceDecision": ["route", "orchestration", "knowledge", "image", "complexity"],
