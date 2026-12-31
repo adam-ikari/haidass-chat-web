@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [speech, tts, asr, duplex, web-speech]
 created: "2026-12-29T11:58:12"
-updated: "2026-12-31T00:41:05"
+updated: "2026-12-31T09:28:34"
 ---
 
 <!-- compiled_truth -->
@@ -13,11 +13,11 @@ updated: "2026-12-31T00:41:05"
 
 - 语音识别与朗读都要流式、全双工：AI 输出可被用户随时打断，语音输入与朗读并行；全程本地，无云端回退。
 - **流式 ASR**：`speech.ts` 的 `startRecognition` 使用本地 Whisper-Base q8（`onnx-community/whisper-base`，约 79.7MB，Transformers.js WASM 在 `speech-worker` 中，非浏览器 SpeechRecognition，不回退云端）；选择依据是 benchmark 中 tiny q8 WER 明显劣于 base q8，代价是下载与首次加载更慢。
-- **采集与分段**：`getUserMedia` 开启 `echoCancellation/noiseSuppression/autoGainControl`；优先用 AudioWorklet（`SpeechCaptureProcessor`，Blob URL addModule）在音频线程取 Float32 帧，不支持或失败回退 ScriptProcessorNode；16 kHz 重采样、RMS VAD 预滚 400ms、静音 1000ms finalize、interim 约 1400ms、最长 20 秒强制提交；interim 回填输入框，final 自动发送；`utteranceEpoch` 阻止旧 interim 在 finalize 后覆盖 UI；麦克风开启后持续监听直到手动停止；真实 interim/final 触发 `bargeIn()`。
+- **采集与分段**：`getUserMedia` 开启 `echoCancellation/noiseSuppression/autoGainControl`；优先用 AudioWorklet（`SpeechCaptureProcessor`，Blob URL addModule）在音频线程取 Float32 帧，不支持或失败回退 ScriptProcessorNode；16 kHz 重采样、RMS VAD 预滚 400ms、静音 1000ms finalize、interim 约 800ms、最长 20 秒强制提交；同一时刻最多一个在途 interim，说话期间只标记 pending，完成后仅在达到间隔时取最新缓冲，避免 ASR 队列堆积；interim 回填输入框，final 自动发送；`utteranceEpoch` 阻止旧 interim 在 finalize 后覆盖 UI；麦克风开启后持续监听直到手动停止。
 - **识别质量**：transcribe 选项 `temperature:0, do_sample:false, no_repeat_ngram_size:4`；中文通过 `decoder_input_ids` 注入 Whisper prompt（`以下是普通话的句子，请使用简体中文。`），输出清理 prompt 前缀并把中文后的 ASCII 标点规范为全角；实测 4.776s 中文音频输出简体 `您好，今天天气怎么样？请用简单的话回答我。`，两次一致。
 - **流式 TTS**：`speech-output.ts` 的 `createSpeechStream` 按句切分（。！？!?；; 换行、≥18 字符逗号），逐句 `speechSynthesis.speak`；`onstart/onboundary` 刷新可听时间，`onend/onerror` 与看门狗推进队列。队列上限 3 条 utterance；生成快于朗读时不再丢句，超出部分合并进队尾（`第 4 句 第 5 句 …`），保证完整朗读。`cancel` 清空队列并调用 `stopAllSpeech`。
 - **回显抑制**：`Composer` 的 `isLikelyEcho` 只使用 `getSpokenEchoSource()`（当前正在播放的 utterance + 最近 1.8s 内已播放的尾部 ≤600 字符），不再把尚未朗读的流式文本/历史消息视为回声；排队未说内容不会误拦截真实打断。transcript 包含于 source 或二元组命中 ≥0.65 判为回声。
-- **打断与排队**：文字输入不打断生成，发送/回车才打断并排队；语音 interim/final 和点击麦克风立即 `bargeIn`（停止朗读与当前生成，保留已显示部分）。自动朗读跟随稳定流式片段；`hd-autospeak-<MODEL_KEY>` 持久化；新对话/暂停/停止通过 `cancelSpeech` 同时取消流与系统朗读。
+- **打断与排队**：文字输入不打断生成，发送/回车才打断并排队；VAD 连续检测到语音约 180ms 即通过 `onSpeechStart` 触发 `bargeIn`，不等 ASR 结果（语音 interim/final 与点击麦克风也触发，并继续用回声文本过滤防止朗读回声误发）；`bargeIn` 立即取消 TTS、主模型 chat/stage 与慢模型，清空状态提示，保留已显示部分；麦克风继续监听以便后续语音。自动朗读跟随稳定流式片段；`hd-autospeak-<MODEL_KEY>` 持久化；新对话/暂停/停止通过 `cancelSpeech` 同时取消流与系统朗读。
 - **模块拆分**：ASR 留在 `speech.ts`（依赖 small-model/worker），TTS/autoSpeak/回显源在 `speech-output.ts`（无重依赖，便于独立验证）；`speech.ts` 重新导出原 API，调用方保持 `@/lib/speech`。
 
 ## 验证
@@ -25,6 +25,7 @@ updated: "2026-12-31T00:41:05"
 - 独立构建 `speech-output.ts` + Playwright stub `speechSynthesis`：一次推送 6 句并 flush，全部文本保留（队列 3 条上限触发合并，历史 utterance 依次播放无丢句）；播放中 `getSpokenEchoSource()` 仅返回当前句，不含尚未朗读的后续句；`cancel()` 调用一次系统 cancel、标记 cancelled，残留 onend 不会重启播放；cancel 后回显源保留最近可听尾部。
 - 真实中文 ASR 验证（构建产物 speech-worker + 真实 whisper-base 模型缓存 + 16k PCM）：4.776s 音频两次识别均为 `您好，今天天气怎么样？请用简单的话回答我。`；headless 缓存写入约 2.9s、worker init 约 7.2s、ASR 约 3.0–3.3s。AudioWorklet 真实麦克风采集路径尚未在硬件麦克风上验证（仅代码与构建检查）。
 - 真实浏览器（390×844，构建产物）：语音输入按钮与“朗读回复”按钮可见（朗读默认开启）、无横向溢出、控制台日志为空。
+- 实时打断验证（Playwright：假麦克风音频 + speech-worker stub 令 ASR 不返回 + 真 WASM 生成）：语音开始约 180ms 即触发 `speech-cancel`，随后立即清空状态；ASR 零返回仍能打断，持续说话期间只发出 1 个在途 interim（无堆积），控制台无错误。
 - 既有验证约束：文字发送打断排队、忙碌时新对话、整页暂停保留对话/思维链与语音取消逻辑保持。
 
 
@@ -107,3 +108,15 @@ updated: "2026-12-31T00:41:05"
   summary: "ASR 切到 Whisper-Base q8（约80MB）并加 AudioWorklet 采集、20s/1s/1400ms 分段；中文 prompt 简体+标点规范化，实测输出简体正确标点"
   source: "speech-spec.ts/speech-worker.ts/speech.ts; Playwright 真实模型验证"
   affects: [streaming-voice-duplex]
+
+- time: 2026-12-31T09:28:34
+  kind: decision
+  summary: "补充实时 VAD 打断与 interim 并发控制"
+  source: "2026-12-31 实时打断"
+  affects: [streaming-voice-duplex]
+
+- time: 2026-12-31T09:28:34
+  kind: note
+  summary: "VAD 持续语音约 180ms 即触发 onSpeechStart→bargeIn（不等 ASR），立即取消 TTS/主模型/慢模型并清空状态；interim 间隔 800ms 且同刻仅一个在途、后续仅保留最新快照。实测假麦克风+ASR 无返回仍能实时打断且无队列堆积。"
+  source: "2026-12-31 实时打断；README, speech.ts, Composer.tsx, slow-model.ts, useChatStore.ts"
+  affects: [streaming-voice-duplex, frontend-webgpu-duplex]

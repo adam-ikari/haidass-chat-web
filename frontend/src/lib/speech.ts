@@ -16,6 +16,8 @@ export interface RecognitionOptions {
   lang?: string
   onInterim: (text: string) => void
   onFinal: (text: string) => void
+  /** Fires after sustained voice activity, before ASR finishes, for barge-in. */
+  onSpeechStart?: () => void
   /** Only reports 'listening' after the microphone and model are ready. */
   onState?: (phase: RecognitionPhase) => void
   onError?: (error: string) => void
@@ -180,7 +182,8 @@ function transcribeAudio(audio: Float32Array): Promise<string> {
 
 const TARGET_RATE = 16000
 const SILENCE_MS = 1000
-const INTERIM_INTERVAL_MS = 1400
+const INTERIM_INTERVAL_MS = 800
+const SPEECH_CONFIRM_MS = 180
 const MAX_UTTERANCE_SEC = 20
 const PRE_ROLL_MS = 400
 const CAPTURE_CHUNK_SAMPLES = 4096
@@ -234,8 +237,11 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
   let lastInterimAt = 0
   let busy = false
   let transcribingInterim = false
+  let interimPending = false
   let lastInterimText = ''
   let utteranceEpoch = 0
+  let speechStartedAt = 0
+  let speechStartNotified = false
 
   const setPhase = (next: RecognitionPhase) => {
     if (phase === next) return
@@ -272,15 +278,7 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     options.onError?.(code)
   }
 
-  const emitInterim = async () => {
-    if (!active || !asrReady || busy || transcribingInterim) return
-    if (buffer.length < TARGET_RATE * 0.5) return
-    const now = performance.now()
-    if (now - lastInterimAt < INTERIM_INTERVAL_MS) return
-    lastInterimAt = now
-    transcribingInterim = true
-    const epoch = utteranceEpoch
-    const snapshot = Float32Array.from(buffer)
+  const runInterim = async (snapshot: Float32Array, epoch: number) => {
     try {
       const text = await transcribeAudio(snapshot)
       if (active && epoch === utteranceEpoch && text && text !== lastInterimText) {
@@ -290,8 +288,39 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     } catch {
       // interim failures are non-fatal; final pass retries
     } finally {
-      transcribingInterim = false
+      if (epoch === utteranceEpoch) {
+        transcribingInterim = false
+        if (
+          active &&
+          interimPending &&
+          speaking &&
+          !busy &&
+          buffer.length >= TARGET_RATE * 0.5 &&
+          performance.now() - lastInterimAt >= INTERIM_INTERVAL_MS
+        ) {
+          interimPending = false
+          transcribingInterim = true
+          lastInterimAt = performance.now()
+          const next = Float32Array.from(buffer)
+          void runInterim(next, epoch)
+        }
+      }
     }
+  }
+
+  const emitInterim = () => {
+    if (!active || !asrReady || busy) return
+    if (buffer.length < TARGET_RATE * 0.5) return
+    if (transcribingInterim) {
+      interimPending = true
+      return
+    }
+    const now = performance.now()
+    if (now - lastInterimAt < INTERIM_INTERVAL_MS) return
+    interimPending = false
+    lastInterimAt = now
+    transcribingInterim = true
+    void runInterim(Float32Array.from(buffer), utteranceEpoch)
   }
 
   const finalize = async () => {
@@ -303,6 +332,9 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     speaking = false
     silenceSamples = 0
     lastInterimAt = 0
+    transcribingInterim = false
+    interimPending = false
+    speechStartNotified = false
     if (snapshot.length < TARGET_RATE * 0.25) {
       if (lastInterimText) {
         lastInterimText = ''
@@ -351,12 +383,18 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     if (isSpeech) {
       if (!speaking) {
         speaking = true
+        speechStartedAt = performance.now()
+        speechStartNotified = false
         if (preRoll.length) buffer.push(...preRoll)
         preRoll = []
       }
       silenceSamples = 0
       for (let i = 0; i < chunk.length; i++) buffer.push(chunk[i])
-      void emitInterim()
+      if (!speechStartNotified && performance.now() - speechStartedAt >= SPEECH_CONFIRM_MS) {
+        speechStartNotified = true
+        options.onSpeechStart?.()
+      }
+      emitInterim()
     } else if (speaking) {
       for (let i = 0; i < chunk.length; i++) buffer.push(chunk[i])
       silenceSamples += chunk.length
@@ -473,6 +511,9 @@ export function startRecognition(options: RecognitionOptions): RecognitionContro
     }
     buffer = []
     preRoll = []
+    interimPending = false
+    transcribingInterim = false
+    speechStartNotified = false
     cleanup()
     setPhase('idle')
   }

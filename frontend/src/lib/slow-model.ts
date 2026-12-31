@@ -163,6 +163,11 @@ export async function isSlowModelCached(): Promise<boolean> {
   return (await getSlowModelStatus()).cached
 }
 
+/** Stop the active slow generation as soon as the user barges in. */
+export function cancelSlowReply(): void {
+  if (current) settleStop(current)
+}
+
 export async function disposeSlowModel(): Promise<void> {
   if (current) {
     const job = current

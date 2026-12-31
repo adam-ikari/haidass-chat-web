@@ -14,6 +14,7 @@ import {
   installLocalSpeech,
   SPEECH_MODEL,
   getSpokenEchoSource,
+  isAssistantSpeaking,
   startRecognition,
   type RecognitionController,
   type RecognitionPhase,
@@ -182,6 +183,10 @@ export function Composer({ textareaRef }: { textareaRef: RefObject<HTMLTextAreaE
         baseRef.current = ''
         setVoiceError(null)
         void send(text)
+      },
+      onSpeechStart: () => {
+        const state = useChatStore.getState()
+        if (state.busy || isAssistantSpeaking()) state.bargeIn()
       },
       onState: setRecPhase,
       onError: (error) => {

@@ -69,7 +69,7 @@ import {
   runOneOffCalculation,
 } from '@/lib/small-model'
 import { downloadVisionModel, getVisionStatus, observeImage } from '@/lib/vision'
-import { disposeSlowModel, generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
+import { cancelSlowReply, disposeSlowModel, generateSlowReply, isSlowModelCached } from '@/lib/slow-model'
 import { getOutdatedModelSignature } from '@/lib/model-updates'
 import {
   STORY_MODEL,
@@ -1308,6 +1308,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (get().busy) {
       stopActiveRun()
       chatClient?.cancelAll()
+      cancelSlowReply()
+      set({ status: '' })
     } else {
       scheduleContinuous(2000)
     }
